@@ -98,6 +98,9 @@ pub struct CommandSpec {
     /// the list get nothing.
     pub completes: Vec<Completes>,
     pub children: Vec<CommandSpec>,
+    /// True if only operators have the permission unless it is given to others. Admin
+    /// commands are always so.
+    pub ops_only: bool,
 }
 
 /// The ways a team command changes a player's rank.
@@ -132,7 +135,7 @@ pub enum Completes {
 
 impl CommandSpec {
     pub fn new(label: &'static str, permission: &'static str, only_player: bool, action: Action) -> Self {
-        Self { label, permission, only_player, action, locale_key: None, completes: Vec::new(), children: Vec::new() }
+        Self { label, permission, only_player, action, locale_key: None, completes: Vec::new(), children: Vec::new(), ops_only: false }
     }
 
     /// A command added by a game mode. `name` is handed back to
@@ -145,6 +148,12 @@ impl CommandSpec {
     /// somewhere other than `commands.<permission>`.
     pub fn key(mut self, locale_key: &'static str) -> Self {
         self.locale_key = Some(locale_key);
+        self
+    }
+
+    /// Makes this a command that only operators may use unless given its permission.
+    pub fn for_ops(mut self) -> Self {
+        self.ops_only = true;
         self
     }
 

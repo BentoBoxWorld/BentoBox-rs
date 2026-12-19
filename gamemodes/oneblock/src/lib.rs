@@ -341,16 +341,18 @@ impl OneBlock {
     /// The menu of phases, as Java AOneBlock lays it out: three rows of seven phases
     /// inside a border, with arrows at the sides when there are more pages. The phase the
     /// player's island is in shimmers.
-    fn phases_panel(&self, bentobox: &BentoBox<Self>, language: &str, player: &PlayerId, page: usize) -> Panel {
+    /// `can_set` is whether the player may use the setcount command, which is what a
+    /// click on a phase runs.
+    fn phases_panel(&self, bentobox: &BentoBox<Self>, language: &str, player: &PlayerId, can_set: bool, page: usize) -> Panel {
         const PER_PAGE: usize = 21;
         let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(language, &format!("aoneblock.gui.{key}"), vars);
         let island = bentobox.own_island(player).ok();
         let current = island.as_ref().map(|island| self.phases.locate(self.block_number(&island.unique_id)).0.name.clone());
-        // Once the island has been through every phase, the owner can go back to any.
+        // As in Java AOneBlock: an owner who may use setcount can go back to any phase the
+        // island has reached.
         let reached = island
-            .filter(|island| island.owner.as_ref() == Some(player))
-            .and_then(|island| self.islands.lock().unwrap().get(&island.unique_id).map(|r| r.lifetime))
-            .filter(|lifetime| *lifetime >= self.phases.total_length());
+            .filter(|island| can_set && island.owner.as_ref() == Some(player))
+            .and_then(|island| self.islands.lock().unwrap().get(&island.unique_id).map(|r| r.lifetime));
         let phases = &self.phases.phases;
         let pages = phases.len().div_ceil(PER_PAGE).max(1);
         let page = page.min(pages - 1);
@@ -396,7 +398,7 @@ impl OneBlock {
             if !blocks.is_empty() {
                 item = item.lore(&line);
             }
-            if reached.is_some_and(|lifetime| lifetime >= phase.start) && current.as_deref() != Some(phase.name.as_str()) {
+            if reached.is_some_and(|lifetime| lifetime > phase.start) && current.as_deref() != Some(phase.name.as_str()) {
                 item = item.lore(" ").lore(&tr("tips.click-to-change", &[])).id(&format!("phase:{}", phase.start));
             }
             items[slot] = item;
@@ -589,8 +591,9 @@ impl GameMode for OneBlock {
         match root {
             Root::Player => vec![
                 CommandSpec::game_mode("count", "count", true, "count", "aoneblock.commands.count"),
-                CommandSpec::game_mode("phases", "phases", false, "phases", "aoneblock.commands.phases"),
-                CommandSpec::game_mode("setcount", "island.setcount", true, "island-setcount", "aoneblock.commands.island.setcount"),
+                // As in Java AOneBlock, these two are for operators unless the permission is given.
+                CommandSpec::game_mode("phases", "phases", false, "phases", "aoneblock.commands.phases").for_ops(),
+                CommandSpec::game_mode("setcount", "island.setcount", true, "island-setcount", "aoneblock.commands.island.setcount").for_ops(),
                 CommandSpec::game_mode("bossbar", "island.bossbar", true, "bossbar", "aoneblock.commands.island.bossbar"),
                 CommandSpec::game_mode("actionbar", "island.actionbar", true, "actionbar", "aoneblock.commands.island.actionbar"),
                 CommandSpec::game_mode("respawnblock", "respawn-block", true, "respawn-block", "aoneblock.commands.respawn-block"),
@@ -621,7 +624,8 @@ impl GameMode for OneBlock {
             ("phases", []) if call.user.is_player() => {
                 // Players get the menu; the console gets the list below.
                 if let Some(player) = call.platform.player(&call.user.id()) {
-                    let panel = self.phases_panel(bentobox, &player.locale(), &player.id(), 0);
+                    let can_set = player.has_permission(&bentobox.permission_node("island.setcount")).await;
+                    let panel = self.phases_panel(bentobox, &player.locale(), &player.id(), can_set, 0);
                     bentobox.open_panel(call.platform, &player, panel).await;
                 }
                 Ok(())
@@ -821,7 +825,8 @@ impl GameMode for OneBlock {
         } else {
             return;
         };
-        let panel = self.phases_panel(bentobox, &player.locale(), &player.id(), page);
+        let can_set = player.has_permission(&bentobox.permission_node("island.setcount")).await;
+        let panel = self.phases_panel(bentobox, &player.locale(), &player.id(), can_set, page);
         bentobox.open_panel(platform, player, panel).await;
     }
 
@@ -1235,7 +1240,7 @@ mod tests {
         many.phases.extend(extra);
         let total = many.phases.len();
         let ob = OneBlock::new(Config::default(), many, Arc::new(MemoryStorage::default()), 1).unwrap();
-        let first = ob.phases_panel(&bb, "en_us", &alice.id(), 0);
+        let first = ob.phases_panel(&bb, "en_us", &alice.id(), false, 0);
         assert_eq!(first.items[18].icon, "minecraft:black_stained_glass_pane", "no page before the first");
         assert_eq!((plain(&first.items[26].name), first.items[26].id.as_str()), ("Next Page".to_string(), "page:1"));
         block_on(ob.on_panel_click(&bb, &platform, &alice, &first, "page:1", Click::Left));
@@ -1331,11 +1336,6 @@ mod tests {
         bb.game_mode.set_counts.lock().unwrap().clear();
         block_on(bb.command(&platform, &alice, Root::Player, &["phases"]));
         let shown = || platform.panels.borrow()[&alice.id()].clone();
-        // Not until the island has been through every phase once.
-        assert!(shown().items.iter().all(|item| item.id.is_empty()));
-        let all = bb.game_mode.phases.total_length();
-        bb.game_mode.set_count(&island.unique_id, 10, Some(all));
-        block_on(bb.command(&platform, &alice, Root::Player, &["phases"]));
         assert_eq!((shown().items[10].id.as_str(), shown().items[11].id.as_str()), ("", "phase:700"));
         assert!(bb.panel_click(&platform, &alice.id(), 11, Click::Left));
         platform.run_ticks();

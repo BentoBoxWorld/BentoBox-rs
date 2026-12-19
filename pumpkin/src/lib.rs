@@ -181,6 +181,7 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
             if !registered.insert(node.clone()) {
                 continue;
             }
+            let default = if spec.ops_only { PermissionDefault::Op(PermissionLevel::Two) } else { default };
             let description = bentobox_core::text::to_plain(&bentobox.tr(DEFAULT_LANGUAGE, &format!("{}.description", spec.locale_key()), &[]));
             if let Err(e) = context.register_permission(&Permission { node: node.clone(), description, default, children: vec![] }) {
                 warn!("could not register permission {node}: {e}");
