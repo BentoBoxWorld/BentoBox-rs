@@ -131,8 +131,14 @@ islands and go to its nether and end. See the roadmap for what is still to come.
   BentoBox, with its permissions (`admin.blueprint.*`). `pos1` and `pos2` mark the
   corners of a box where the admin stands; `copy [air] [nowater]` reads it into the
   admin's clipboard, a part each tick: blocks with their states, sign text on both
-  sides, container contents, spawner mobs and mobs with their names. `origin` sets the
-  place the copy is measured from, `paste` builds the clipboard where the admin stands
+  sides with its colours and styles, container contents (each item with its
+  enchantments, potion, name, description, wear and whether it is unbreakable), spawner
+  mobs, and mobs and other entities. An entity keeps what Java BentoBox keeps and the
+  server can tell: its name with colours, whether it is a baby, a sheep's or shulker's
+  colour, whether a wolf or cat is tame, a villager's profession, level and experience,
+  glowing, gravity, silence, invulnerability and fire, how high it stood in its block,
+  and the way an item frame or painting faces. `origin` sets the place the copy is
+  measured from to the block the admin is looking at, up to 20 blocks away, `paste` builds the clipboard where the admin stands
   with its `[spawn_here]` and `[start]` signs as they were copied, `save <name>` writes
   it to `<game mode>/blueprints/<name>.blueprint`, the plain JSON file Java BentoBox
   3.14 and later writes and reads, and `load <name>`, `list`, `rename <name> <new name>`
@@ -169,11 +175,10 @@ maps, and turning an old sign red when a new one replaces it; Level's top ten by
 blocks, chest contents, and nether and end; the
 most of the 150 flags (see the roadmap), command ranks;
 the admin `purge` commands; the blueprint bundle editor panel (bundles are edited in
-their `.json` files), showing the marked box with particles, setting a blueprint's
-origin by looking at a block, `blueprint sink`, copying biomes, sign text colours,
-item details other than enchantments, potions and names; blueprint
-costs and use limits; banners, item frames, villager trades and other details of
-blueprint mobs; the level of an island's nether and end parts; homes and PVP settings
+their `.json` files), showing the marked box with particles, `blueprint sink`,
+copying biomes, the dye a sign was coloured with, item details other than those listed
+above; blueprint costs and use limits; banners, what item frames hold, paintings'
+pictures, display entities, horses' looks and saddles, villager types and trades; the level of an island's nether and end parts; homes and PVP settings
 of their own for the nether and end; a vanilla nether or end for a game mode without
 islands there.
 

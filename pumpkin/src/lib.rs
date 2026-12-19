@@ -715,13 +715,13 @@ impl WorldAccess for PumpkinWorld {
         let mut mobs = Vec::new();
         for entity in self.world.get_entities_in_box((min[0], min[1], min[2]), (max[0], max[1], max[2])) {
             let kind = snake_case(&format!("{:?}", entity.get_type()));
-            // Only what is alive: not items on the ground, floating text and the like.
-            if kind == "player" || entity.as_living().is_none() {
+            // Not players, nor what only passes through, nor the text this plugin shows.
+            if matches!(kind.as_str(), "player" | "item" | "experience_orb") || entity.has_scoreboard_tag(HOLOGRAM_TAG) {
                 continue;
             }
             let (x, y, z) = entity.get_position();
-            let name = entity.get_custom_name().map(|name| name.get_text()).filter(|name| !name.is_empty());
-            mobs.push(bentobox_core::EntityAt { at: [x, y, z], kind: format!("minecraft:{kind}"), name });
+            let name = entity.get_custom_name().map(|name| legacy_line(&name.to_json())).filter(|name| !name.is_empty());
+            mobs.push(bentobox_core::EntityAt { at: [x, y, z], detail: entity_detail(&entity, &kind), kind: format!("minecraft:{kind}"), name });
         }
         mobs
     }
@@ -739,6 +739,16 @@ impl WorldAccess for PumpkinWorld {
         if let Some(name) = name.filter(|name| !name.trim().is_empty()) {
             entity.set_custom_name(text(name));
         }
+        true
+    }
+
+    async fn spawn_entity_with(&self, at: [f64; 3], entity: &str, name: Option<&str>, detail: &bentobox_core::EntityDetail) -> bool {
+        let Some(kind) = entity_types::entity_type(entity) else { return false };
+        let entity = self.world.spawn_entity(kind, (at[0], at[1], at[2])).await;
+        if let Some(name) = name.filter(|name| !name.trim().is_empty()) {
+            entity.set_custom_name(text(name));
+        }
+        apply_entity_detail(&entity, detail);
         true
     }
 
@@ -1046,6 +1056,12 @@ impl PlayerHandle for PumpkinPlayer {
     async fn held_item(&self) -> Option<String> {
         let stack = self.player.get_item_in_hand(Hand::Right)?;
         Some(stack.get_registry_key().await).filter(|key| !key.is_empty() && !key.ends_with(":air"))
+    }
+
+    fn looked_at_block(&self, reach: f64) -> Option<BlockPos> {
+        // Along the line from the player's eyes; water and lava are looked through.
+        let hit = self.player.as_entity().raycast(reach, false)?;
+        Some(BlockPos::new(hit.pos.x, hit.pos.y, hit.pos.z))
     }
 
     fn position(&self) -> [f64; 3] {
@@ -2005,6 +2021,38 @@ impl Nbt {
         self.add(NbtTag::Compound(entries))
     }
 
+    /// JSON as saved data: true and false become bytes and whole numbers ints.
+    fn json(&mut self, value: &serde_json::Value) -> u32 {
+        use serde_json::Value;
+        match value {
+            Value::Null => self.add(NbtTag::StringTag(String::new())),
+            Value::Bool(on) => self.add(NbtTag::Byte(i8::from(*on))),
+            Value::Number(n) => match n.as_i64() {
+                Some(whole) => self.add(NbtTag::Int(whole as i32)),
+                None => self.add(NbtTag::Double(n.as_f64().unwrap_or_default())),
+            },
+            Value::String(text) => self.add(NbtTag::StringTag(text.clone())),
+            Value::Array(items) => {
+                let items = items.iter().map(|item| self.json(item)).collect();
+                self.add(NbtTag::ListTag(items))
+            }
+            Value::Object(map) => {
+                let entries = map.iter().map(|(key, value)| NbtEntry { key: key.clone(), value: self.json(value) }).collect();
+                self.add(NbtTag::Compound(entries))
+            }
+        }
+    }
+
+    /// A name or a line of description: text as it is, or a text component when it has
+    /// legacy `§` codes for colours and styles.
+    fn line(&mut self, text: &str, always_component: bool) -> u32 {
+        if !text.contains('§') && !always_component {
+            return self.add(NbtTag::StringTag(text.to_string()));
+        }
+        let json = serde_json::from_str(&bentobox_core::text::legacy_to_json(text, None)).unwrap_or_else(|_| serde_json::json!({ "text": text }));
+        self.json(&json)
+    }
+
     /// A compound of enchantment id to level.
     fn levels(&mut self, enchantments: &[(String, u32)]) -> u32 {
         let entries = enchantments.iter().map(|(id, level)| (id.as_str(), self.add(NbtTag::Int(*level as i32)))).collect();
@@ -2029,7 +2077,18 @@ fn item_stack(item: &ChestItem) -> pumpkin_plugin_api::ItemStack {
         components.push(("minecraft:potion_contents", nbt.compound(vec![("potion", potion)])));
     }
     if let Some(name) = &item.name {
-        components.push(("minecraft:custom_name", nbt.add(NbtTag::StringTag(name.clone()))));
+        components.push(("minecraft:custom_name", nbt.line(name, false)));
+    }
+    if !item.lore.is_empty() {
+        // Every line the same kind of thing, as a list has to be.
+        let lines = item.lore.iter().map(|line| nbt.line(line, true)).collect();
+        components.push(("minecraft:lore", nbt.add(NbtTag::ListTag(lines))));
+    }
+    if item.damage > 0 {
+        components.push(("minecraft:damage", nbt.add(NbtTag::Int(item.damage as i32))));
+    }
+    if item.unbreakable {
+        components.push(("minecraft:unbreakable", nbt.compound(Vec::new())));
     }
     if components.is_empty() {
         return plain();
@@ -2117,6 +2176,27 @@ fn container_at(world: &World, pos: HostPos) -> Option<pumpkin_plugin_api::host:
     Some(container.get_inventory())
 }
 
+/// The part of saved data under `index` as JSON. Whole numbers of every size become
+/// numbers, so true and false come out as 1 and 0.
+fn tree_json(tree: &NbtTree, index: u32) -> serde_json::Value {
+    use serde_json::Value;
+    let Some(tag) = tree.tags.get(index as usize) else { return Value::Null };
+    match tag {
+        NbtTag::Byte(n) => (*n).into(),
+        NbtTag::Short(n) => (*n).into(),
+        NbtTag::Int(n) => (*n).into(),
+        NbtTag::Long(n) => (*n).into(),
+        NbtTag::Float(n) => f64::from(*n).into(),
+        NbtTag::Double(n) => (*n).into(),
+        NbtTag::StringTag(text) => text.clone().into(),
+        NbtTag::ListTag(items) => Value::Array(items.iter().map(|item| tree_json(tree, *item)).collect()),
+        NbtTag::Compound(entries) => Value::Object(entries.iter().map(|entry| (entry.key.clone(), tree_json(tree, entry.value))).collect()),
+        NbtTag::ByteArray(numbers) => Value::Array(numbers.iter().map(|n| (*n).into()).collect()),
+        NbtTag::IntArray(numbers) => Value::Array(numbers.iter().map(|n| (*n).into()).collect()),
+        NbtTag::LongArray(numbers) => Value::Array(numbers.iter().map(|n| (*n).into()).collect()),
+    }
+}
+
 /// The item in a stack, with the extra data that [`item_stack`] writes: the opposite of it.
 async fn chest_item(stack: &pumpkin_plugin_api::ItemStack, slot: u32) -> Option<ChestItem> {
     let item = stack.get_registry_key().await;
@@ -2154,19 +2234,220 @@ async fn chest_item(stack: &pumpkin_plugin_api::ItemStack, slot: u32) -> Option<
         out.stored_enchantments = levels(index);
     }
     out.potion = child(components, "minecraft:potion_contents").and_then(|index| child(index, "potion")).and_then(string);
+    // A name or a line is saved as text, as chat JSON or as a compound with the text and
+    // its style in it.
+    let line = |index: u32| match tag(index)? {
+        NbtTag::StringTag(text) => Some(legacy_line(text)),
+        NbtTag::Compound(_) => Some(legacy_line(&tree_json(&tree, index).to_string())),
+        _ => None,
+    };
     if let Some(index) = child(components, "minecraft:custom_name") {
-        // A name is saved as text, as chat JSON or as a compound with the text in it.
-        let name = string(index).map(|name| plain_line(&name)).or_else(|| child(index, "text").and_then(string));
-        out.name = name.filter(|name| !name.is_empty());
+        out.name = line(index).filter(|name| !name.is_empty());
     }
+    if let Some(NbtTag::ListTag(lines)) = child(components, "minecraft:lore").and_then(tag) {
+        out.lore = lines.iter().filter_map(|index| line(*index)).collect();
+    }
+    if let Some(index) = child(components, "minecraft:damage") {
+        out.damage = match tag(index) {
+            Some(NbtTag::Int(damage)) => (*damage).max(0) as u32,
+            Some(NbtTag::Short(damage)) => (*damage).max(0) as u32,
+            _ => 0,
+        };
+    }
+    out.unbreakable = child(components, "minecraft:unbreakable").is_some();
     Some(out)
 }
 
-/// The text of a line the server holds as a text component in JSON.
-fn plain_line(line: &str) -> String {
-    match serde_json::from_str::<serde_json::Value>(line) {
-        Ok(serde_json::Value::String(text)) => text,
-        _ => bentobox_core::items::plain_text(line),
+/// A line the server holds as a text component in JSON, as text with legacy `§` codes
+/// for its colours and styles. Text that is not such a component is given as it is.
+fn legacy_line(line: &str) -> String {
+    bentobox_core::text::component_to_legacy(line)
+}
+
+/// The dye colours by name, as the game and the API know them.
+const DYE_COLORS: [(&str, pumpkin_plugin_api::DyeColor); 16] = {
+    use pumpkin_plugin_api::DyeColor as C;
+    [
+        ("white", C::White),
+        ("orange", C::Orange),
+        ("magenta", C::Magenta),
+        ("light_blue", C::LightBlue),
+        ("yellow", C::Yellow),
+        ("lime", C::Lime),
+        ("pink", C::Pink),
+        ("gray", C::Gray),
+        ("light_gray", C::LightGray),
+        ("cyan", C::Cyan),
+        ("purple", C::Purple),
+        ("blue", C::Blue),
+        ("brown", C::Brown),
+        ("green", C::Green),
+        ("red", C::Red),
+        ("black", C::Black),
+    ]
+};
+
+fn dye_name(color: pumpkin_plugin_api::DyeColor) -> String {
+    snake_case(&format!("{color:?}"))
+}
+
+/// The villager professions by name.
+const PROFESSIONS: [(&str, pumpkin_plugin_api::VillagerProfession); 15] = {
+    use pumpkin_plugin_api::VillagerProfession as P;
+    [
+        ("none", P::None),
+        ("armorer", P::Armorer),
+        ("butcher", P::Butcher),
+        ("cartographer", P::Cartographer),
+        ("cleric", P::Cleric),
+        ("farmer", P::Farmer),
+        ("fisherman", P::Fisherman),
+        ("fletcher", P::Fletcher),
+        ("leatherworker", P::Leatherworker),
+        ("librarian", P::Librarian),
+        ("mason", P::Mason),
+        ("nitwit", P::Nitwit),
+        ("shepherd", P::Shepherd),
+        ("toolsmith", P::Toolsmith),
+        ("weaponsmith", P::Weaponsmith),
+    ]
+};
+
+/// Whether an entity of this kind hangs on a block and so faces a way.
+fn hangs(kind: &str) -> bool {
+    kind.contains("item_frame") || kind.contains("painting")
+}
+
+/// The way an entity that hangs on a block faces, from the way it is turned.
+fn facing_of(yaw: f32, pitch: f32) -> &'static str {
+    if pitch <= -45.0 {
+        return "up";
+    }
+    if pitch >= 45.0 {
+        return "down";
+    }
+    ["south", "west", "north", "east"][((yaw.rem_euclid(360.0) + 45.0) / 90.0) as usize % 4]
+}
+
+/// The turn, as yaw and pitch, of an entity that faces `facing`: the opposite of
+/// [`facing_of`].
+fn turn_of(facing: &str) -> Option<(f32, f32)> {
+    Some(match facing {
+        "up" => (0.0, -90.0),
+        "down" => (0.0, 90.0),
+        "south" => (0.0, 0.0),
+        "west" => (90.0, 0.0),
+        "north" => (180.0, 0.0),
+        "east" => (270.0, 0.0),
+        _ => return None,
+    })
+}
+
+/// What a blueprint keeps of an entity besides its kind and name: what Java BentoBox
+/// reads off one, as far as the server tells.
+fn entity_detail(entity: &pumpkin_plugin_api::host::world::Entity, kind: &str) -> bentobox_core::EntityDetail {
+    use pumpkin_plugin_api::MobData;
+    let mut detail = bentobox_core::EntityDetail {
+        glowing: Some(entity.is_glowing()),
+        gravity: Some(entity.has_gravity()),
+        visual_fire: Some(entity.has_visual_fire()),
+        silent: Some(entity.is_silent()),
+        invulnerable: Some(entity.is_invulnerable()),
+        fire_ticks: entity.get_fire_ticks(),
+        ..Default::default()
+    };
+    if hangs(kind) {
+        detail.facing = Some(facing_of(entity.get_yaw(), entity.get_pitch()).to_string());
+    }
+    // A mob that is still growing has an age below nothing.
+    if entity.as_living().is_some_and(|living| living.get_age() < 0) {
+        detail.adult = Some(false);
+    }
+    match entity.as_mob().map(|mob| mob.get_mob_data()) {
+        Some(MobData::Sheep(sheep)) => detail.color = Some(dye_name(sheep.color)),
+        Some(MobData::Shulker(shulker)) => detail.color = shulker.color.map(dye_name),
+        Some(MobData::Wolf(wolf)) => detail.tamed = Some(wolf.is_tamed),
+        Some(MobData::Cat(cat)) => detail.tamed = Some(cat.is_tamed),
+        Some(MobData::Zombie(zombie)) if zombie.is_baby => detail.adult = Some(false),
+        Some(MobData::Ageable(ageable)) if ageable.is_baby => detail.adult = Some(false),
+        Some(MobData::Villager(villager)) => {
+            detail.profession = Some(snake_case(&format!("{:?}", villager.profession)));
+            detail.level = Some(u32::from(villager.level));
+            detail.experience = Some(villager.experience);
+        }
+        _ => {}
+    }
+    detail
+}
+
+/// Makes a new entity what a blueprint says it was: the opposite of [`entity_detail`].
+/// What the blueprint does not say is left as the game made it.
+fn apply_entity_detail(entity: &pumpkin_plugin_api::host::world::Entity, detail: &bentobox_core::EntityDetail) {
+    use pumpkin_plugin_api::{AgeableData, MobData};
+    /// The age the game gives a newborn.
+    const BABY_AGE: i32 = -24000;
+    if let Some(glowing) = detail.glowing {
+        entity.set_glowing(glowing);
+    }
+    if let Some(gravity) = detail.gravity {
+        entity.set_has_gravity(gravity);
+    }
+    if let Some(fire) = detail.visual_fire {
+        entity.set_visual_fire(fire);
+    }
+    if let Some(silent) = detail.silent {
+        entity.set_silent(silent);
+    }
+    if let Some(invulnerable) = detail.invulnerable {
+        entity.set_invulnerable(invulnerable);
+    }
+    if detail.fire_ticks > 0 {
+        entity.set_fire_ticks(detail.fire_ticks);
+    }
+    if let Some((yaw, pitch)) = detail.facing.as_deref().and_then(turn_of) {
+        entity.set_rotation(yaw, pitch);
+    }
+    let Some(mob) = entity.as_mob() else { return };
+    let baby = detail.adult == Some(false);
+    let color = detail.color.as_deref().and_then(|name| DYE_COLORS.iter().find(|(known, _)| *known == name)).map(|(_, color)| *color);
+    let changed = match mob.get_mob_data() {
+        MobData::Sheep(mut sheep) => color.map(|color| {
+            sheep.color = color;
+            MobData::Sheep(sheep)
+        }),
+        MobData::Shulker(mut shulker) => color.map(|color| {
+            shulker.color = Some(color);
+            MobData::Shulker(shulker)
+        }),
+        MobData::Wolf(mut wolf) => detail.tamed.map(|tamed| {
+            wolf.is_tamed = tamed;
+            MobData::Wolf(wolf)
+        }),
+        MobData::Cat(mut cat) => detail.tamed.map(|tamed| {
+            cat.is_tamed = tamed;
+            MobData::Cat(cat)
+        }),
+        MobData::Zombie(mut zombie) => baby.then(|| {
+            zombie.is_baby = true;
+            MobData::Zombie(zombie)
+        }),
+        MobData::Villager(mut villager) => {
+            let named = detail.profession.as_deref().and_then(|name| PROFESSIONS.iter().find(|(known, _)| *known == name));
+            if let Some((_, profession)) = named {
+                villager.profession = *profession;
+            }
+            villager.level = detail.level.map_or(villager.level, |level| level.min(255) as u8);
+            villager.experience = detail.experience.unwrap_or(villager.experience);
+            Some(MobData::Villager(villager))
+        }
+        _ => None,
+    };
+    if let Some(data) = changed {
+        mob.set_mob_data(data);
+    }
+    // Being a baby is kept apart from the rest of what most mobs are.
+    if baby {
+        mob.set_mob_data(MobData::Ageable(AgeableData { is_baby: true, age: BABY_AGE, in_love_ticks: 0 }));
     }
 }
 
@@ -2175,7 +2456,8 @@ async fn block_contents(world: &World, pos: HostPos) -> bentobox_core::BlockCont
     use pumpkin_plugin_api::block_entity::{BlockEntityType, SignText};
     let mut contents = bentobox_core::BlockContents::default();
     let sign = |front: SignText, back: SignText| {
-        let lines = |side: &SignText| side.messages.iter().map(|line| plain_line(line)).collect();
+        // With their colours and styles, as Bukkit gives a sign's lines.
+        let lines = |side: &SignText| side.messages.iter().map(|line| legacy_line(line)).collect();
         bentobox_core::SignText { front: lines(&front), back: lines(&back), glowing: (front.has_glowing_text, back.has_glowing_text) }
     };
     match world.get_block_entity(pos) {
@@ -2221,7 +2503,37 @@ async fn fill_container(world: &World, pos: HostPos, items: &[ChestItem]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Clock, clock_to_follow, nbt_bytes, nbt_value, spawner_nbt};
+    use super::{Clock, Nbt, NbtTree, clock_to_follow, facing_of, legacy_line, nbt_bytes, nbt_value, spawner_nbt, tree_json, turn_of};
+
+    #[test]
+    fn a_styled_line_goes_into_saved_data_and_comes_back() {
+        // A coloured name is saved as a text component, and read back with its codes.
+        let mut nbt = Nbt::default();
+        let name = "§6§lOld §r§x§1§2§A§B§3§FFaithful";
+        let root = nbt.line(name, false);
+        let tree = NbtTree { root, tags: nbt.0 };
+        let saved = tree_json(&tree, tree.root);
+        assert_eq!(saved["extra"][0], serde_json::json!({ "text": "Old ", "color": "gold", "bold": 1 }));
+        assert_eq!(legacy_line(&saved.to_string()), name);
+        // A plain one is saved as it is, unless it is one line of several.
+        let mut nbt = Nbt::default();
+        let (plain, listed) = (nbt.line("Hoe", false), nbt.line("Hoe", true));
+        let tree = NbtTree { root: plain, tags: nbt.0 };
+        assert_eq!(tree_json(&tree, plain), serde_json::json!("Hoe"));
+        assert_eq!(legacy_line(&tree_json(&tree, listed).to_string()), "Hoe");
+        // A sign's line as the server holds it.
+        assert_eq!(legacy_line(r#"{"text":"","extra":[{"text":"[Welcome]","color":"green"}]}"#), "§a[Welcome]");
+    }
+
+    #[test]
+    fn a_hanging_thing_faces_the_way_it_is_turned() {
+        for facing in ["up", "down", "south", "west", "north", "east"] {
+            let (yaw, pitch) = turn_of(facing).unwrap();
+            assert_eq!(facing_of(yaw, pitch), facing);
+        }
+        assert_eq!(facing_of(-90.0, 10.0), "east");
+        assert_eq!(turn_of("sideways"), None);
+    }
 
     #[test]
     fn saved_data_is_read_back_as_it_was_written() {

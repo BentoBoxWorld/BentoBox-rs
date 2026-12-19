@@ -63,9 +63,15 @@ pub fn item_as_bukkit_text(item: &ChestItem) -> String {
     if item.count > 1 {
         let _ = writeln!(out, "  amount: {}", item.count);
     }
-    if item.enchantments.is_empty() && item.stored_enchantments.is_empty() && item.potion.is_none() && item.name.is_none() {
+    let bare = item.enchantments.is_empty() && item.stored_enchantments.is_empty() && item.potion.is_none() && item.name.is_none();
+    if bare && item.lore.is_empty() && item.damage == 0 && !item.unbreakable {
         return out;
     }
+    // Bukkit keeps a name or a line as chat JSON. In YAML a single quote is doubled.
+    let chat = |text: &str| {
+        let json = if text.contains('§') { crate::text::legacy_to_json(text, None) } else { serde_json::json!({ "text": text }).to_string() };
+        json.replace('\'', "''")
+    };
     let kind = if !item.stored_enchantments.is_empty() {
         "ENCHANTED"
     } else if item.potion.is_some() {
@@ -75,9 +81,13 @@ pub fn item_as_bukkit_text(item: &ChestItem) -> String {
     };
     let _ = writeln!(out, "  meta:\n    ==: ItemMeta\n    meta-type: {kind}");
     if let Some(name) = &item.name {
-        // Bukkit keeps a name as chat JSON. In YAML a single quote is doubled.
-        let json = serde_json::json!({ "text": name }).to_string();
-        let _ = writeln!(out, "    display-name: '{}'", json.replace('\'', "''"));
+        let _ = writeln!(out, "    display-name: '{}'", chat(name));
+    }
+    if !item.lore.is_empty() {
+        let _ = writeln!(out, "    lore:");
+        for line in &item.lore {
+            let _ = writeln!(out, "    - '{}'", chat(line));
+        }
     }
     for (key, levels) in [("enchants", &item.enchantments), ("stored-enchants", &item.stored_enchantments)] {
         if !levels.is_empty() {
@@ -89,6 +99,12 @@ pub fn item_as_bukkit_text(item: &ChestItem) -> String {
     }
     if let Some(potion) = &item.potion {
         let _ = writeln!(out, "    potion-type: {}", material_id(potion));
+    }
+    if item.unbreakable {
+        let _ = writeln!(out, "    Unbreakable: true");
+    }
+    if item.damage > 0 {
+        let _ = writeln!(out, "    Damage: {}", item.damage);
     }
     out
 }
@@ -108,7 +124,13 @@ fn item_meta(meta: &Value, item: &mut ChestItem) -> bool {
             Some("enchants") => item.enchantments = enchants(value),
             Some("stored-enchants") => item.stored_enchantments = enchants(value),
             Some("potion-type") => item.potion = as_str(value).map(|p| material_id(&p)),
-            Some("display-name") => item.name = as_str(value).map(|n| plain_text(&n)),
+            Some("display-name") => item.name = as_str(value).map(|n| crate::text::component_to_legacy(&n)),
+            Some("lore") => match value {
+                Value::Sequence(lines) => item.lore = lines.iter().filter_map(as_str).map(|line| crate::text::component_to_legacy(&line)).collect(),
+                _ => understood = false,
+            },
+            Some("Damage") => item.damage = as_u64(value).unwrap_or(0) as u32,
+            Some("Unbreakable") => item.unbreakable = as_str(value).as_deref() == Some("true"),
             _ => understood = false,
         }
     }
@@ -239,7 +261,20 @@ mod tests {
         let book =
             ChestItem { item: "minecraft:enchanted_book".into(), count: 1, stored_enchantments: vec![("minecraft:mending".into(), 1)], ..Default::default() };
         let potion = ChestItem { item: "minecraft:potion".into(), count: 3, potion: Some("minecraft:long_weakness".into()), ..Default::default() };
-        for item in [plain, fancy, book, potion] {
+        // A worn, named and described tool keeps its colours, its wear and its lines.
+        let worn = ChestItem {
+            item: "minecraft:iron_pickaxe".into(),
+            count: 1,
+            name: Some("§6§lOld §r§x§1§2§A§B§3§FFaithful".into()),
+            lore: vec!["§7It's seen better days".into(), "plain: line".into()],
+            damage: 37,
+            unbreakable: true,
+            ..Default::default()
+        };
+        let text = item_as_bukkit_text(&worn);
+        assert!(text.contains("    Damage: 37\n") && text.contains("    Unbreakable: true\n"), "{text}");
+        assert!(text.contains("    lore:\n    - '{\"extra\":[{\"color\":\"gray\",\"text\":\"It''s seen better days\"}],\"text\":\"\"}'\n"), "{text}");
+        for item in [plain, fancy, book, potion, worn] {
             assert_eq!(bukkit_item_text(&item_as_bukkit_text(&item)), Some((item, true)));
         }
         assert_eq!(entity_id("PIG_ZOMBIE"), "minecraft:zombified_piglin");

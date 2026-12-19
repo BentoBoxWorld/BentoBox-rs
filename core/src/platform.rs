@@ -42,13 +42,39 @@ pub struct BlockContents {
     pub spawner: Option<String>,
 }
 
-/// A mob or other entity in a world: where it is, its id, e.g. `minecraft:cow`, and its
-/// name if it was given one.
+/// What is known of a mob or other entity besides its kind and name: what Java BentoBox
+/// keeps of one in a blueprint. `None` is "not said", which leaves the entity as the
+/// game makes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EntityDetail {
+    /// False for a baby.
+    pub adult: Option<bool>,
+    /// The dye colour of a sheep or a shulker, e.g. `light_blue`.
+    pub color: Option<String>,
+    /// Whether a wolf or a cat is tame.
+    pub tamed: Option<bool>,
+    /// A villager's work, e.g. `farmer`, with its level and experience.
+    pub profession: Option<String>,
+    pub level: Option<u32>,
+    pub experience: Option<u32>,
+    pub glowing: Option<bool>,
+    pub gravity: Option<bool>,
+    pub visual_fire: Option<bool>,
+    pub silent: Option<bool>,
+    pub invulnerable: Option<bool>,
+    pub fire_ticks: i32,
+    /// The way an item frame or a painting faces, e.g. `north` or `up`.
+    pub facing: Option<String>,
+}
+
+/// A mob or other entity in a world: where it is, its id, e.g. `minecraft:cow`, its
+/// name if it was given one, as text with legacy `§` codes, and the rest that is known.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EntityAt {
     pub at: [f64; 3],
     pub kind: String,
     pub name: Option<String>,
+    pub detail: EntityDetail,
 }
 
 /// Access to one world.
@@ -94,6 +120,12 @@ pub trait WorldAccess {
         false
     }
 
+    /// Makes an entity as [`spawn_entity`](Self::spawn_entity) does and then makes it
+    /// what `detail` says, as far as the server can.
+    async fn spawn_entity_with(&self, at: [f64; 3], entity: &str, name: Option<&str>, _detail: &EntityDetail) -> bool {
+        self.spawn_entity(at, entity, name).await
+    }
+
     /// The name of the block at `pos`.
     fn get_block(&self, pos: BlockPos) -> String;
 
@@ -109,8 +141,9 @@ pub trait WorldAccess {
         BlockContents::default()
     }
 
-    /// The mobs in the box from `min` to `max`. Players, dropped items and other things
-    /// that are not alive are left out.
+    /// The mobs and other entities in the box from `min` to `max`: everything a blueprint
+    /// can keep. Players are left out, and so are things that only pass through, such as
+    /// dropped items.
     fn mobs_in(&self, _min: [f64; 3], _max: [f64; 3]) -> Vec<EntityAt> {
         Vec::new()
     }
@@ -261,6 +294,10 @@ pub trait PlayerHandle {
     fn show_title(&self, _title: &str, _subtitle: &str, _stay: u32) {}
     /// The id of the item in the player's main hand, e.g. `minecraft:stone`.
     async fn held_item(&self) -> Option<String> {
+        None
+    }
+    /// The block the player is looking at, if there is one within `reach` blocks.
+    fn looked_at_block(&self, _reach: f64) -> Option<BlockPos> {
         None
     }
     /// Where the player is standing.

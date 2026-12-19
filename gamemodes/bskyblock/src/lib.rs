@@ -343,12 +343,25 @@ mod tests {
             item: "minecraft:diamond_pickaxe".into(),
             count: 1,
             enchantments: vec![("minecraft:fortune".into(), 3)],
+            name: Some("§6§lOld §r§x§1§2§A§B§3§FFaithful".into()),
+            lore: vec!["§7It's seen better days".into()],
+            damage: 12,
             ..Default::default()
         };
         block_on(world.fill_container(BlockPos::new(x + 1, y + 1, z), std::slice::from_ref(&gift)));
         world.set_spawner(BlockPos::new(x, y + 1, z + 1), "minecraft:zombie");
         let lines = |text: [&str; 4]| text.map(String::from).to_vec();
-        world.set_sign(BlockPos::new(x + 1, y + 1, z + 1), &lines(["[start]", "", "", ""]), &lines(["Made by", "[name]", "", ""]), (false, true));
+        world.set_sign(BlockPos::new(x + 1, y + 1, z + 1), &lines(["[start]", "", "", ""]), &lines(["§2§lMade by", "[name]", "", ""]), (false, true));
+        // A blue lamb with a name stands on the stone, a little above the block's floor.
+        let lamb = bentobox_core::EntityDetail {
+            adult: Some(false),
+            color: Some("light_blue".into()),
+            glowing: Some(true),
+            gravity: Some(true),
+            silent: Some(false),
+            ..Default::default()
+        };
+        block_on(world.spawn_entity_with([f64::from(x) + 0.3, f64::from(y) + 2.25, f64::from(z) + 0.7], "minecraft:sheep", Some("§bBaa"), &lamb));
 
         // No bedrock in the box: it can be copied but not saved.
         let at = |dx: i32, dy: i32, dz: i32| [f64::from(x + dx) + 0.5, f64::from(y + dy), f64::from(z + dz) + 0.5];
@@ -360,16 +373,34 @@ mod tests {
 
         // The whole of it, without the water and without the air.
         assert_eq!(run(at(1, 2, 1), &["blueprint", "pos2"]), format!("Position 2 set at {},{},{}", x + 1, y + 2, z + 1));
+        // The origin is the block the admin is looking at.
+        assert_eq!(run(at(0, 3, 0), &["blueprint", "origin"]), "Look at block within 20 blocks to set");
+        admin.looking_at.set(Some(BlockPos::new(x, y + 1, z)));
         assert_eq!(run(at(0, 3, 0), &["blueprint", "origin"]), "Success!");
-        assert_eq!(run(at(0, 3, 0), &["blueprint", "copy", "nowater"]), "Copied 8 blocks to clipboard");
+        // 8 blocks and the place the lamb stands.
+        assert_eq!(run(at(0, 3, 0), &["blueprint", "copy", "nowater"]), "Copied 9 blocks to clipboard");
         // A bundle names the blueprint, so the save makes it one that players can choose.
         let bundle =
             r#"{"uniqueId":"tiny","icon":"STONE","displayName":"Tiny","description":[],"requirePermission":false,"blueprints":{"NORMAL":"tiny"},"slot":9}"#;
         std::fs::write(folder.join("tiny.json"), bundle).unwrap();
         assert_eq!(run(at(0, 3, 0), &["blueprint", "save", "tiny"]), "Success!");
         let saved = bentobox_core::Blueprint::read(&std::fs::read(folder.join("tiny.blueprint")).unwrap()).unwrap();
-        // Places are measured from where the admin stood when setting the origin.
-        assert_eq!(saved.bedrock, Some([0.0, -2.0, 0.0]));
+        // Places are measured from the block the admin looked at: the bedrock.
+        assert_eq!(saved.bedrock, Some([0.0, 0.0, 0.0]));
+        // The lamb is saved the way Java BentoBox writes one.
+        let file = String::from_utf8(std::fs::read(folder.join("tiny.blueprint")).unwrap()).unwrap();
+        for part in [
+            r#""type":"SHEEP""#,
+            r#""customName":"§bBaa""#,
+            r#""adult":false"#,
+            r#""color":"LIGHT_BLUE""#,
+            r#""glowing":true"#,
+            r#""gravity":true"#,
+            r#""y":0.25"#,
+        ] {
+            assert!(file.contains(part), "{part} in {file}");
+        }
+        assert!(file.contains("§2§lMade by") && file.contains("Damage: 12"), "{file}");
         assert_eq!((saved.blocks.len(), saved.attached.len()), (8, 1));
 
         // A player makes an island from it.
@@ -389,7 +420,13 @@ mod tests {
         assert_eq!(world.spawners.borrow().get(&here(0, 0, 1)).map(String::as_str), Some("minecraft:zombie"));
         // The welcome sign has the game mode's text on the front and the owner on the back.
         assert_eq!(world.signs.borrow().get(&here(1, 0, 1)).map(|lines| bentobox_core::text::to_plain(&lines[2])), Some("alice".to_string()));
-        assert_eq!(world.sign_backs.borrow().get(&here(1, 0, 1)), Some(&(lines(["Made by", "alice", "", ""]), (false, true))));
+        assert_eq!(world.sign_backs.borrow().get(&here(1, 0, 1)), Some(&(lines(["§2§lMade by", "alice", "", ""]), (false, true))));
+        // The lamb is on the new island as it was on the old: in the middle of its block.
+        let entities = world.entities.borrow();
+        let (n, (spot, kind, name)) = entities.iter().enumerate().next_back().unwrap();
+        assert_eq!((kind.as_str(), name.as_deref()), ("minecraft:sheep", Some("§bBaa")));
+        assert_eq!(*spot, [f64::from(center.x) + 0.5, f64::from(center.y) + 1.25, f64::from(center.z) + 0.5]);
+        assert_eq!(world.entity_details.borrow().get(&n), Some(&lamb));
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::BentoBox;
-use crate::blueprints::{BLUEPRINT_SUFFIX, Blueprint, BlueprintBlock, BlueprintEntity, LEGACY_BLUEPRINT_SUFFIX, bukkit_name};
+use crate::blueprints::{BLUEPRINT_SUFFIX, Blueprint, BlueprintBlock, BlueprintEntity, LEGACY_BLUEPRINT_SUFFIX};
 use crate::commands::{CommandCall, Fail};
 use crate::gamemode::GameMode;
 use crate::platform::{Platform, PlayerHandle, WorldAccess};
@@ -21,6 +21,8 @@ const COPY_BLOCKS_PER_TICK: u64 = 1000;
 /// How long a copy or paste waits for chunks to load.
 const MAX_CHUNK_WAIT_TICKS: u32 = 200;
 const AIR: &str = "minecraft:air";
+/// How far away the block that `origin` takes can be, as in Java BentoBox.
+const ORIGIN_REACH: f64 = 20.0;
 
 /// One of the blueprint commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,15 +212,17 @@ impl<G: GameMode> BentoBox<G> {
         Ok(())
     }
 
-    /// `origin`: the copy is measured from where the admin stands, and a paste puts that
-    /// place where the admin stands then.
+    /// `origin`: the copy is measured from the block the admin is looking at, and a paste
+    /// puts that block where the admin stands then.
     fn blueprint_origin<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let clipboard = self.clipboard(&call.user.id());
         if clipboard.pos1.is_none() || clipboard.pos2.is_none() {
             return Err(Fail::key("commands.admin.blueprint.need-pos1-pos2", &[]));
         }
-        let here = block_of(call.user.position());
-        self.change_clipboard(&call.user.id(), |clipboard| clipboard.origin = Some(here));
+        let Some(seen) = call.user.looked_at_block(ORIGIN_REACH) else {
+            return Err(Fail::key("commands.admin.blueprint.look-at-a-block", &[]));
+        };
+        self.change_clipboard(&call.user.id(), |clipboard| clipboard.origin = Some(seen));
         self.tell(call.user, "general.success", &[]);
         Ok(())
     }
@@ -303,8 +307,7 @@ impl<G: GameMode> BentoBox<G> {
             let (min, max) = (job.min, job.max);
             let found = world.mobs_in([min.x, min.y, min.z].map(f64::from), [max.x + 1, max.y + 1, max.z + 1].map(f64::from));
             for mob in found {
-                let entity = BlueprintEntity { kind: bukkit_name(&mob.kind), custom_name: mob.name };
-                job.mobs.entry(block_of(mob.at)).or_default().push(entity);
+                job.mobs.entry(block_of(mob.at)).or_default().push(BlueprintEntity::of(&mob));
             }
         }
         let total = job.total();
