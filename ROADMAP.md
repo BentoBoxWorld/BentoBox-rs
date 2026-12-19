@@ -17,8 +17,8 @@ missing the item is done as far as it can be and the gap goes in the Pumpkin bug
 
 | # | Item | Notes |
 |---|------|-------|
-| 1 | **Addon API** | Addons that are not game modes: their own commands under the game mode's command trees, config, locales, panels, saved data, and hooks for island and player events. Needed by everything below. |
-| 2 | **Level and Top Ten** | Island level from block values (`blockconfig.yml`), the level command, the top ten panel, level placeholders, and the hook OneBlock's phase requirements wait for. |
+| 1 | **Addon API** | Done. Hooks for player events are added as addons need them. |
+| 2 | **Level and Top Ten** | Done: level from `blockconfig.yml`, `level`, `top`, `value`, the admin commands, OneBlock's level requirement. Left for Tier 2: top ten by day, week and month; detail, value and donation panels; death penalty; underwater multiplier; chest contents; nether and end; custom formulas; `admin level setvalue` and `stats`. |
 | 3 | **Welcome Warp Signs** | A sign that makes a warp, the warps panel, `warp <player>`, removing warps when signs break or players leave. |
 | 4 | **Challenges** | Challenge and level files, the challenges panel, inventory, island and statistic requirements, rewards, repeats, admin editing. The largest of the three. |
 | 5 | **Full settings** | All three kinds of flag (protection, island settings, world settings) with their own tabs; `LOCK` and `CHANGE_SETTINGS`; hiding flags by shift-click; the basic, advanced and expert modes; default flags and hidden flags in the config; `COMMAND_RANKS` and its panel; the admin world settings panel. Java has 150 flags and this has 17: they are added in the groups below as their events allow. |

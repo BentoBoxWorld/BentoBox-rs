@@ -1,0 +1,18 @@
+[package]
+name = "bentobox-level"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Level addon for BentoBox-rs: island levels and the top ten"
+
+[dependencies]
+bentobox-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+include_dir.workspace = true
+
+[dev-dependencies]
+bentobox-core = { workspace = true, features = ["testing"] }
+bentobox-oneblock.workspace = true

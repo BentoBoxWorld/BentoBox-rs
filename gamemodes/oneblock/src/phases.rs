@@ -131,6 +131,9 @@ pub enum Requirement {
     Permission(String),
     /// This many seconds have passed since the island last changed phase.
     Cooldown(u64),
+    /// The island's level is at least this. Needs the Level addon: without it the
+    /// requirement is met.
+    Level(i64),
 }
 
 /// `GRASS_BLOCK` or `minecraft:grass_block` to `minecraft:grass_block`.
@@ -294,7 +297,8 @@ impl Loader<'_> {
                 match (key.as_str(), value) {
                     ("permission", value) => phase.requirements.extend(as_str(value).map(Requirement::Permission)),
                     ("cooldown", Value::Number(n)) => phase.requirements.extend(n.as_u64().map(Requirement::Cooldown)),
-                    ("level" | "bank-balance" | "economy-balance", _) => {
+                    ("level", Value::Number(n)) => phase.requirements.extend(n.as_i64().map(Requirement::Level)),
+                    ("bank-balance" | "economy-balance", _) => {
                         self.warn(file, format!("requirement '{key}' needs an addon that does not exist yet; ignored"));
                     }
                     _ => self.warn(file, format!("unknown requirement '{key}'; ignored")),

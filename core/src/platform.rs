@@ -47,6 +47,14 @@ pub trait WorldAccess {
     /// The name of the block at `pos`.
     fn get_block(&self, pos: BlockPos) -> String;
 
+    /// How many of each block there are in the columns from `(min_x, min_z)` to
+    /// `(max_x, max_z)`, air left out, by block name. The chunks must be loaded. This
+    /// reads every block under the highest one in each column, so ask for a chunk's worth
+    /// at a time.
+    fn count_blocks(&self, _min: (i32, i32), _max: (i32, i32)) -> std::collections::HashMap<String, u64> {
+        std::collections::HashMap::new()
+    }
+
     /// Deletes a chunk's saved contents so that it is generated afresh when next needed.
     /// Returns false if that cannot be done now because the chunk is in use; a chunk that
     /// was never generated counts as deleted. Platforms without it do nothing.
@@ -143,6 +151,10 @@ pub trait PlayerHandle {
     fn send_message(&self, message: &str);
     /// Shows a line above the hotbar for a moment.
     fn send_action_bar(&self, _message: &str) {}
+    /// The id of the item in the player's main hand, e.g. `minecraft:stone`.
+    async fn held_item(&self) -> Option<String> {
+        None
+    }
     /// Where the player is standing.
     fn position(&self) -> [f64; 3];
     /// The name of the world the player is in.

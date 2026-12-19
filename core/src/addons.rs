@@ -86,6 +86,9 @@ pub trait Addon: Send + Sync + Sized + 'static {
     ) {
     }
 
+    /// A new island has just been built.
+    fn on_island_created<G: GameMode, P: Platform>(&self, _bentobox: &Arc<BentoBox<G>>, _platform: &P, _island: &Island) {}
+
     /// An island was deleted or reset: forget what was kept about it.
     fn on_island_removed<G: GameMode>(&self, _bentobox: &BentoBox<G>, _island: &Island) {}
 
@@ -103,6 +106,8 @@ pub trait AddonSet: Send + Sync + Sized + 'static {
     fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String>;
     /// The names of the addons.
     fn names(&self) -> Vec<&'static str>;
+    /// The addon of type `T`, if it is one of these.
+    fn get<T: Addon>(&self) -> Option<&T>;
     fn commands(&self, root: Root) -> Vec<CommandSpec>;
     async fn command<G: GameMode, P: Platform, U: PlayerHandle>(
         &self,
@@ -126,6 +131,7 @@ pub trait AddonSet: Send + Sync + Sized + 'static {
         id: &str,
         click: Click,
     ) -> bool;
+    fn on_island_created<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island);
     fn on_island_removed<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island);
     fn request<G: GameMode>(&self, bentobox: &BentoBox<G>, key: &str, island: &Island) -> Option<String>;
 }
@@ -145,6 +151,13 @@ macro_rules! addon_set {
 
             fn names(&self) -> Vec<&'static str> {
                 vec![$($addon::NAME),*]
+            }
+
+            fn get<T: Addon>(&self) -> Option<&T> {
+                $(if let Some(addon) = (&self.$index as &dyn std::any::Any).downcast_ref::<T>() {
+                    return Some(addon);
+                })*
+                None
             }
 
             fn commands(&self, root: Root) -> Vec<CommandSpec> {
@@ -206,6 +219,10 @@ macro_rules! addon_set {
                 false
             }
 
+            fn on_island_created<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island) {
+                $(self.$index.on_island_created(bentobox, platform, island);)*
+            }
+
             fn on_island_removed<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island) {
                 $(self.$index.on_island_removed(bentobox, island);)*
             }
@@ -231,6 +248,11 @@ addon_set!(A 0, B 1, C 2, D 3, E 4, F 5, H 6);
 addon_set!(A 0, B 1, C 2, D 3, E 4, F 5, H 6, I 7);
 
 impl<G: GameMode> BentoBox<G> {
+    /// The addon of type `T`, if it runs with this game mode.
+    pub fn addon<T: Addon>(&self) -> Option<&T> {
+        self.addons.get::<T>()
+    }
+
     /// Asks the addons a question about an island: see [`Addon::request`].
     pub fn request(&self, key: &str, island: &Island) -> Option<String> {
         self.addons.request(self, key, island)

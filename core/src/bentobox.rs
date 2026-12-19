@@ -287,6 +287,9 @@ impl<G: GameMode> BentoBox<G> {
             }
         };
         self.busy.lock().unwrap().remove(&arrival.player);
+        if result.is_ok() && arrival.is_new {
+            self.addons.on_island_created(self, &platform, island);
+        }
         if result.is_err() && arrival.is_new {
             // Do not leave a record for an island that was never built.
             let _ = self.islands.lock().unwrap().abandon_island(island);

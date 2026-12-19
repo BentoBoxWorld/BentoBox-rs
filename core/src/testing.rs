@@ -99,6 +99,15 @@ impl WorldAccess for FakeWorld {
     fn get_block(&self, pos: BlockPos) -> String {
         self.blocks.borrow().get(&pos).cloned().unwrap_or_else(|| "minecraft:air".into())
     }
+    fn count_blocks(&self, min: (i32, i32), max: (i32, i32)) -> HashMap<String, u64> {
+        let mut counts = HashMap::new();
+        for (pos, block) in self.blocks.borrow().iter() {
+            if (min.0..=max.0).contains(&pos.x) && (min.1..=max.1).contains(&pos.z) && block != "minecraft:air" {
+                *counts.entry(block.clone()).or_default() += 1;
+            }
+        }
+        counts
+    }
     fn is_peaceful(&self) -> bool {
         self.peaceful
     }
@@ -157,6 +166,8 @@ pub struct FakePlayer {
     pub dead: Rc<RefCell<bool>>,
     /// Lines shown above the hotbar.
     pub action_bars: Rc<RefCell<Vec<String>>>,
+    /// What the player holds.
+    pub held: Rc<RefCell<Option<String>>>,
 }
 
 impl FakePlayer {
@@ -205,6 +216,9 @@ impl PlayerHandle for FakePlayer {
     }
     fn send_action_bar(&self, message: &str) {
         self.action_bars.borrow_mut().push(message.into());
+    }
+    async fn held_item(&self) -> Option<String> {
+        self.held.borrow().clone()
     }
     fn position(&self) -> [f64; 3] {
         self.at.borrow().as_ref().map_or([0.0; 3], |at| at.1)

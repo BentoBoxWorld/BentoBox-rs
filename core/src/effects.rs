@@ -180,7 +180,13 @@ impl<G: GameMode> BentoBox<G> {
         let online = player.and_then(|id| platform.player(id));
         let mut failed = Vec::new();
         for command in commands {
-            let command = command.replace("[player]", &player_name).replace("[owner]", &owner_name);
+            let mut command = command.replace("[player]", &player_name).replace("[owner]", &owner_name);
+            if command.contains("[level]") {
+                // The island's level, if an addon keeps one.
+                let island = owner.or(player).and_then(|id| self.own_island(id).ok());
+                let level = island.and_then(|island| self.request("level", &island)).unwrap_or_else(|| "0".into());
+                command = command.replace("[level]", &level);
+            }
             let ran = match command.strip_prefix("[SUDO]") {
                 Some(as_player) => match &online {
                     Some(player) => self.dispatch(platform, Some(player), as_player).await,

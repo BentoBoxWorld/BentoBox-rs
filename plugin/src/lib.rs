@@ -1,6 +1,10 @@
-//! The plugin binary: picks the game modes compiled in and hands them to the adapter.
+//! The plugin binary: picks the game modes and addons compiled in and hands them to the
+//! adapter. Each is a cargo feature; an addon is added to the tuple below.
 
-#[cfg(feature = "oneblock")]
+#[cfg(all(feature = "oneblock", feature = "level"))]
+bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlockWith<(bentobox_level::Level,)>);
+
+#[cfg(all(feature = "oneblock", not(feature = "level")))]
 bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlock);
 
 #[cfg(not(feature = "oneblock"))]

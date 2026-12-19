@@ -630,6 +630,32 @@ impl WorldAccess for PumpkinWorld {
         self.world.get_block(host_pos(pos)).name
     }
 
+    fn count_blocks(&self, min: (i32, i32), max: (i32, i32)) -> HashMap<String, u64> {
+        // Counted by number first: looking a block's name up is the slow part, and is
+        // needed once for each kind of block.
+        let mut by_id: HashMap<u16, (u64, HostPos)> = HashMap::new();
+        let bottom = self.world.get_min_y();
+        for x in min.0..=max.0 {
+            for z in min.1..=max.1 {
+                let top = self.world.get_top_block_y(x, z);
+                for y in bottom..=top.saturating_add(1) {
+                    let pos = HostPos { x, y, z };
+                    let id = self.world.get_block_id(pos);
+                    by_id.entry(id).or_insert((0, pos)).0 += 1;
+                }
+            }
+        }
+        let mut counts = HashMap::new();
+        for (count, pos) in by_id.into_values() {
+            let name = self.world.get_block(pos).name;
+            let bare = name.rsplit(':').next().unwrap_or(&name);
+            if bare != "air" && !bare.ends_with("_air") {
+                *counts.entry(name).or_default() += count;
+            }
+        }
+        counts
+    }
+
     fn is_peaceful(&self) -> bool {
         matches!(self.world.get_difficulty(), WorldDifficulty::Peaceful)
     }
@@ -781,6 +807,11 @@ impl PlayerHandle for PumpkinPlayer {
 
     fn send_action_bar(&self, message: &str) {
         self.player.show_actionbar(text(message));
+    }
+
+    async fn held_item(&self) -> Option<String> {
+        let stack = self.player.get_item_in_hand(Hand::Right)?;
+        Some(stack.get_registry_key().await).filter(|key| !key.is_empty() && !key.ends_with(":air"))
     }
 
     fn position(&self) -> [f64; 3] {

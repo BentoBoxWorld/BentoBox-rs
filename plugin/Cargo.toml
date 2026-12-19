@@ -11,9 +11,11 @@ name = "bentobox"
 crate-type = ["cdylib"]
 
 [features]
-default = ["oneblock"]
+default = ["oneblock", "level"]
 oneblock = ["dep:bentobox-oneblock"]
+level = ["dep:bentobox-level"]
 
 [dependencies]
 bentobox-pumpkin.workspace = true
 bentobox-oneblock = { workspace = true, optional = true }
+bentobox-level = { workspace = true, optional = true }

@@ -337,8 +337,7 @@ impl<A: AddonSet> OneBlockWith<A> {
             c.replace("[island]", island.name.as_deref().unwrap_or(""))
                 .replace("[phase]", phase)
                 .replace("[blocks]", &blocks.to_string())
-                // No Level, Bank or economy to ask yet.
-                .replace("[level]", "0")
+                // No Bank or economy to ask yet. The framework fills in `[level]`.
                 .replace("[bank-balance]", "0.0")
                 .replace("[eco-balance]", "0.0")
         };
@@ -823,6 +822,12 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
                         return refuse("cooldown", ("number", &(seconds - waited).to_string()));
                     }
                 }
+                Requirement::Level(needed) => {
+                    let level = bentobox.request("level", island).and_then(|level| level.parse::<i64>().ok());
+                    if level.is_some_and(|level| level < *needed) {
+                        return refuse("insufficient-level", ("number", &needed.to_string()));
+                    }
+                }
             }
         }
         Ok(())
@@ -1078,7 +1083,7 @@ mod tests {
                 other => panic!("{other:?}"),
             }).collect::<Vec<_>>()
         };
-        let (end, start) = (format!("say {} done at {}", first.name, second.start), format!("say welcome to {}, level 0", second.name));
+        let (end, start) = (format!("say {} done at {}", first.name, second.start), format!("say welcome to {}, level [level]", second.name));
         assert_eq!(commands(true), [end.clone(), "give [player] diamond".to_string(), start.clone()]);
         assert_eq!(commands(false), [end, start.clone()]);
         // A new island has no phase to end.

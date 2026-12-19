@@ -49,11 +49,21 @@ commands do not exist yet.
 - Phase holograms and biomes, a welcome hologram on a new island, and warning sounds
   before hostile mobs appear.
 - Reset and delete remove everything built on the old island.
+- **Level** addon: `/ob level` counts the blocks on an island against Java Level's
+  `blockconfig.yml` (values and limits) and `config.yml` (`levelcost`, `levelwait`,
+  `zero-new-island-levels`, `shorthand`, `disabled-game-modes`); `/ob level <player>`
+  shows a level; `/ob top` opens the top ten, laid out by Java's `top_panel.yml`;
+  `/ob value [hand|<block>]`; admin `level <player>`, `level sethandicap`,
+  `levelstatus`, `top` and `top remove`. A phase's `level` requirement and the
+  `[level]` placeholder in phase commands use it. Files are in
+  `plugins/data/bentobox/level/`.
 - Players who log out in the game world come back to it.
 
 ## Not done yet
 
-MythicMobs bosses in finales; a finale boss can still change blocks (creepers, withers); the level, bank and economy phase requirements; the
+MythicMobs bosses in finales; a finale boss can still change blocks (creepers, withers); the bank and economy phase requirements;
+Level's top ten by day, week and month, its detail, donation and value panels, death
+penalties, underwater multiplier, chest contents, nether and end, and custom formulas; the
 the settings menu's other tabs (island and world settings);
 most admin commands.
 
@@ -75,6 +85,22 @@ wrong-argument messages and confirmation for all of them:
   10 seconds.
 - A game mode adds its own commands to the same tree (`GameMode::commands`) and its own
   locale text (`GameMode::locales`), so they behave like every other command.
+
+## Addons
+
+An addon is a feature that works with any game mode, such as Level. It implements `Addon`
+(`core/src/addons.rs`) and gets what a game mode gets: commands in the game mode's command
+trees, locale files (`locales/<Addon>/`), panel templates and config in its own data
+folder (`<addon>/`), clicks on its panels, and hooks for islands made and removed. A game
+mode and other addons ask it questions with `bentobox.request("level", &island)` without
+depending on its crate.
+
+The plugin binary names the addons that run with a game mode as a tuple, so neither crate
+depends on the other:
+
+```rust
+bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlockWith<(bentobox_level::Level,)>);
+```
 
 ## Writing a game mode
 
@@ -130,8 +156,9 @@ to `plugins/data/bentobox/locales/`, where admins can edit them.
 | --- | --- |
 | `core/` | The framework: islands, grid, ranks, flags, storage, locales. Knows nothing about Pumpkin. |
 | `gamemodes/oneblock/` | The OneBlock game mode and its phase files (`resources/`). |
+| `addons/level/` | The Level addon: island levels and the top ten. |
 | `pumpkin/` | The adapter: the only crate that uses Pumpkin's plugin API. |
-| `plugin/` | Builds `bentobox.wasm`. Cargo features choose the game modes. |
+| `plugin/` | Builds `bentobox.wasm`. Cargo features choose the game modes and addons. |
 
 ## Build and test
 
