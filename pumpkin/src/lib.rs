@@ -164,6 +164,13 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
     let world = server.create_world(settings.world_name.clone(), Dimension::Overworld).await;
     world.set_chunk_generator(register_chunk_generator(VoidGenerator));
 
+    for (permission, description) in bentobox_core::EXTRA_PERMISSIONS {
+        let node = host_node(&bentobox.permission_node(permission));
+        let default = PermissionDefault::Op(PermissionLevel::Two);
+        if let Err(e) = context.register_permission(&Permission { node: node.clone(), description: description.to_string(), default, children: vec![] }) {
+            warn!("could not register permission {node}: {e}");
+        }
+    }
     // Both command trees are registered the same way, straight from the core's specs.
     for (root, default) in [(Root::Player, PermissionDefault::Allow), (Root::Admin, PermissionDefault::Op(PermissionLevel::Two))] {
         let tree = bentobox.command_tree(root);
@@ -266,6 +273,17 @@ impl Platform for PumpkinPlatform {
                 true
             }
         }
+    }
+
+    async fn send_to_spawn(&self, player: &PumpkinPlayer) -> Result<(), PlatformError> {
+        let game_world = player.player.get_world().get_name();
+        let Some(world) = main_world(&self.server, &game_world) else {
+            return Err(PlatformError("the server has no other world to send them to".into()));
+        };
+        let spawn = world.get_spawn_location().pos;
+        let at = (f64::from(spawn.x) + 0.5, f64::from(spawn.y), f64::from(spawn.z) + 0.5);
+        player.player.teleport_world(world, at, None, None).await;
+        Ok(())
     }
 
     fn log(&self, is_error: bool, message: &str) {

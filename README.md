@@ -20,7 +20,7 @@ commands do not exist yet.
   first run and can be edited there.
 - Player commands: `/ob go [home]`, `sethome [home]`, `homes`, `deletehome`, `reset`, `settings`, `info`, `help`, and teams (`team`, `team invite`,
   `accept`, `reject`, `leave`, `kick`, `trust`, `untrust`, `coop`, `uncoop`, `promote`,
-  `demote`, `setowner`).
+  `demote`, `setowner`), and `ban`, `unban`, `banlist` and `expel`.
 - Admin commands: `/oba info`, `delete`, `setrange`, `help`. They also work from the console.
 - OneBlock commands: `/ob count`, `/ob phases`, `/oba setcount`.
 - Protection: break, place, bucket and block-use flags by rank inside the island's

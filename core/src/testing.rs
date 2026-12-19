@@ -178,7 +178,8 @@ impl PlayerHandle for FakePlayer {
         !self.console
     }
     async fn has_permission(&self, node: &str) -> bool {
-        self.admin || !node.contains(".admin")
+        // Everyone has the player permissions; admin and moderator ones are for admins.
+        self.admin || !(node.contains(".admin") || node.contains(".mod."))
     }
     async fn set_game_mode(&self, mode: &str) {
         *self.game_mode.borrow_mut() = mode.to_string();
@@ -282,6 +283,10 @@ impl Platform for FakePlatform {
     }
     async fn close_panel(&self, player: &FakePlayer) {
         self.panels.borrow_mut().remove(&player.id());
+    }
+    async fn send_to_spawn(&self, player: &FakePlayer) -> Result<(), PlatformError> {
+        *player.at.borrow_mut() = Some(("world".into(), [0.0, 64.0, 0.0]));
+        Ok(())
     }
     async fn run_command(&self, by: Option<&FakePlayer>, command: &str) -> bool {
         self.commands.borrow_mut().push(format!("{}: {command}", by.map_or("console", |p| p.id)));

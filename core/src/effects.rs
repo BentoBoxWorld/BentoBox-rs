@@ -11,6 +11,7 @@ use crate::bentobox::BentoBox;
 use crate::commands::Root;
 use crate::gamemode::GameMode;
 use crate::platform::{Platform, PlayerHandle, WorldAccess};
+use crate::ranks::RanksManager;
 use crate::types::{BlockPos, PlayerId};
 
 /// One thing to do in a world.
@@ -141,6 +142,15 @@ impl<G: GameMode> BentoBox<G> {
             let Some(island) = self.island_at(world_name, BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32)) else {
                 continue;
             };
+            // A banned player who has got onto the island is sent away.
+            if island.rank_of(&player.id()) == RanksManager::BANNED_RANK
+                && island.on_island(at[0].floor() as i32, at[2].floor() as i32)
+                && !player.has_permission(&self.permission_node("mod.bypassban")).await
+            {
+                self.tell(&player, "commands.island.ban.you-are-banned", &[]);
+                self.send_away(platform, &player).await;
+                continue;
+            }
             let chunk = (island.center.x >> 4, island.center.z >> 4);
             if seen.insert(island.unique_id.clone()) {
                 if world.chunks_loaded(chunk, chunk) {

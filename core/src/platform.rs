@@ -167,6 +167,11 @@ pub trait Platform: Sized + 'static {
     async fn teleport(&self, player: &Self::Player, world: &str, pos: [f64; 3]) -> Result<(), PlatformError>;
 
     /// Writes to the server log, as an error or as information.
+    /// Sends a player to where new players arrive on the server.
+    async fn send_to_spawn(&self, _player: &Self::Player) -> Result<(), PlatformError> {
+        Ok(())
+    }
+
     fn log(&self, _error: bool, _message: &str) {}
 
     /// Runs a server command, as the console or as a player. Returns false if it could

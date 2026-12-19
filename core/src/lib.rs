@@ -29,7 +29,7 @@ mod tests;
 
 pub use bentobox::BentoBox;
 pub use bosses::{BOSS_TICKS, BossSpec, Hurt, MobId, MobSpec, MobState};
-pub use commands::{Action, CommandCall, CommandSpec, Completes, Fail, RankChange, Root};
+pub use commands::{Action, CommandCall, CommandSpec, Completes, EXTRA_PERMISSIONS, Fail, RankChange, Root};
 pub use effects::{Effect, set_biome_around};
 pub use flags::Flag;
 pub use gamemode::{BreakOutcome, ChestItem, Env, GameMode, Replacement, WorldSettings};

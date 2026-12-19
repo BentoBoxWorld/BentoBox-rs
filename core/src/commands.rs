@@ -45,6 +45,10 @@ pub enum Action {
     Homes,
     DeleteHome,
     Settings,
+    Ban,
+    Unban,
+    BanList,
+    Expel,
     Reset,
     Team,
     /// A command that changes one player's rank on the sender's island.
@@ -105,6 +109,8 @@ pub enum Completes {
     TeamMembers,
     /// The named homes of the sender's island.
     Homes,
+    /// The players banned from the sender's island.
+    Banned,
     /// Whatever the game mode's [`complete`](crate::GameMode::complete) returns.
     GameMode,
 }
@@ -174,6 +180,10 @@ impl CommandSpec {
                 c("demote", "island.team.demote", true, Action::TeamRank(RankChange::Demote)).completing(&[Completes::TeamMembers]),
                 c("setowner", "island.team.setowner", true, Action::TeamRank(RankChange::SetOwner)).completing(&[Completes::TeamMembers]),
             ]),
+            c("ban", "island.ban", true, Action::Ban).completing(&[Completes::Players]),
+            c("unban", "island.unban", true, Action::Unban).completing(&[Completes::Banned]),
+            c("banlist", "island.banlist", true, Action::BanList),
+            c("expel", "island.expel", true, Action::Expel).completing(&[Completes::Players]),
             c("info", "island.info", false, Action::Info).completing(&[Completes::Players]),
             c("help", "island.help", false, Action::Help).key("commands.help"),
         ])
@@ -208,6 +218,16 @@ impl CommandSpec {
         all
     }
 }
+
+/// Permissions that belong to no command, with what each allows. They are for operators
+/// by default. Like command permissions they go through
+/// [`BentoBox::permission_node`].
+pub const EXTRA_PERMISSIONS: [(&str, &str); 4] = [
+    ("admin.settings", "change the settings of any island"),
+    ("admin.noban", "cannot be banned from islands"),
+    ("admin.noexpel", "cannot be expelled from islands"),
+    ("mod.bypassban", "may be on islands they are banned from"),
+];
 
 /// Why a command did not go through.
 #[derive(Debug, PartialEq, Eq)]
@@ -331,6 +351,10 @@ impl<G: GameMode> BentoBox<G> {
                 let island = self.island_of(&me);
                 island.map(|i| i.team().filter(|m| **m != me).map(|m| self.name_of(m)).collect()).unwrap_or_default()
             }
+            Some(Completes::Banned) => {
+                let island = self.island_of(&user.id());
+                island.map(|i| self.banned(&i).iter().map(|b| self.name_of(b)).collect()).unwrap_or_default()
+            }
             Some(Completes::Homes) => {
                 let island = self.island_of(&user.id());
                 island.map(|i| i.homes.keys().filter(|h| !h.is_empty()).cloned().collect()).unwrap_or_default()
@@ -397,6 +421,10 @@ impl<G: GameMode> BentoBox<G> {
             Action::Go => self.go(call),
             Action::SetHome => self.set_home(call),
             Action::Homes => self.homes(call),
+            Action::Ban => self.ban(call).await,
+            Action::Unban => self.unban(call),
+            Action::BanList => self.ban_list(call),
+            Action::Expel => self.expel(call).await,
             Action::Settings => {
                 if !call.args.is_empty() {
                     return Err(Fail::Usage);
@@ -737,7 +765,7 @@ impl<G: GameMode> BentoBox<G> {
             ],
         );
         // Members under a heading for each rank, highest rank first.
-        let mut ranks: Vec<i32> = island.members.values().copied().collect();
+        let mut ranks: Vec<i32> = island.members.values().copied().filter(|rank| *rank > RanksManager::VISITOR_RANK).collect();
         ranks.sort_unstable_by(|a, b| b.cmp(a));
         ranks.dedup();
         for rank in ranks {
@@ -954,6 +982,122 @@ impl<G: GameMode> BentoBox<G> {
         if let (Some(key), Some(target)) = (told_target, call.platform.player(&target)) {
             self.tell(&target, &team(key), &[("name", &call.user.name())]);
         }
+        Ok(())
+    }
+
+    // ----- keeping players off an island ---------------------------------------------
+
+    fn banned(&self, island: &Island) -> Vec<PlayerId> {
+        island.members.iter().filter(|(_, rank)| **rank == RanksManager::BANNED_RANK).map(|(p, _)| p.clone()).collect()
+    }
+
+    /// Sends a player off someone else's island: to their own if they have one, else to
+    /// where new players arrive.
+    pub async fn send_away<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player) {
+        if self.island_of(&player.id()).is_some() {
+            self.island_command(platform, player);
+        } else if let Err(error) = platform.send_to_spawn(player).await {
+            platform.log(true, &format!("Could not send {} to spawn: {error}", player.name()));
+        }
+    }
+
+    fn stands_on<U: PlayerHandle>(player: &U, island: &Island) -> bool {
+        let at = player.position();
+        player.world() == island.world && island.on_island(at[0].floor() as i32, at[2].floor() as i32)
+    }
+
+    async fn ban<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let [name] = call.args else { return Err(Fail::Usage) };
+        let id = call.user.id();
+        let mut island = self.owned_island(&id)?;
+        let target = self.id_of(name)?;
+        let fail = |key: &str| Err(Fail::key(&format!("commands.island.ban.{key}"), &[]));
+        if target == id {
+            return fail("cannot-ban-yourself");
+        }
+        if island.is_team_member(&target) {
+            return fail("cannot-ban-member");
+        }
+        if island.rank_of(&target) == RanksManager::BANNED_RANK {
+            return fail("player-already-banned");
+        }
+        let online = call.platform.player(&target);
+        if let Some(online) = &online
+            && online.has_permission(&self.permission_node("admin.noban")).await
+        {
+            return fail("cannot-ban");
+        }
+        island.members.insert(target.clone(), RanksManager::BANNED_RANK);
+        self.save_island(island.clone())?;
+        self.tell(call.user, "commands.island.ban.player-banned", &[("name", &self.name_of(&target))]);
+        if let Some(online) = online {
+            self.tell(&online, "commands.island.ban.owner-banned-you", &[("name", &call.user.name())]);
+            if Self::stands_on(&online, &island) {
+                self.send_away(call.platform, &online).await;
+            }
+        }
+        Ok(())
+    }
+
+    fn unban<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let [name] = call.args else { return Err(Fail::Usage) };
+        let id = call.user.id();
+        let mut island = self.owned_island(&id)?;
+        let target = self.id_of(name)?;
+        if target == id {
+            return Err(Fail::key("commands.island.unban.cannot-unban-yourself", &[]));
+        }
+        if island.rank_of(&target) != RanksManager::BANNED_RANK {
+            return Err(Fail::key("commands.island.unban.player-not-banned", &[]));
+        }
+        island.members.remove(&target);
+        self.save_island(island)?;
+        self.tell(call.user, "commands.island.unban.player-unbanned", &[("name", &self.name_of(&target))]);
+        if let Some(online) = call.platform.player(&target) {
+            self.tell(&online, "commands.island.unban.you-are-unbanned", &[("name", &call.user.name())]);
+        }
+        Ok(())
+    }
+
+    fn ban_list<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        if !call.args.is_empty() {
+            return Err(Fail::Usage);
+        }
+        let island = self.own_island(&call.user.id())?;
+        let mut names: Vec<String> = self.banned(&island).iter().map(|b| self.name_of(b)).collect();
+        if names.is_empty() {
+            self.tell(call.user, "commands.island.banlist.noone", &[]);
+            return Ok(());
+        }
+        names.sort();
+        self.tell(call.user, "commands.island.banlist.the-following", &[]);
+        self.tell(call.user, "commands.island.banlist.names", &[("line", &names.join(", "))]);
+        Ok(())
+    }
+
+    async fn expel<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let [name] = call.args else { return Err(Fail::Usage) };
+        let id = call.user.id();
+        let island = self.owned_island(&id)?;
+        let Some(target) = call.platform.player_by_name(name) else {
+            return Err(Fail::key("general.errors.offline-player", &[]));
+        };
+        let fail = |key: &str| Err(Fail::key(&format!("commands.island.expel.{key}"), &[]));
+        if target.id() == id {
+            return fail("cannot-expel-yourself");
+        }
+        if island.is_team_member(&target.id()) {
+            return fail("cannot-expel-member");
+        }
+        if !Self::stands_on(&target, &island) {
+            return fail("not-on-island");
+        }
+        if target.has_permission(&self.permission_node("admin.noexpel")).await {
+            return fail("cannot-expel");
+        }
+        self.tell(call.user, "commands.island.expel.success", &[("name", &target.name())]);
+        self.tell(&target, "commands.island.expel.player-expelled-you", &[("name", &call.user.name())]);
+        self.send_away(call.platform, &target).await;
         Ok(())
     }
 

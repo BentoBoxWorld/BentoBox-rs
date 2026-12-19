@@ -837,6 +837,57 @@ fn the_settings_panel_shows_each_flag_and_a_click_changes_its_rank() {
 }
 
 #[test]
+fn banned_and_expelled_players_are_sent_off_the_island() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let carol = platform.join("carol");
+    run(&bb, &platform, &carol, &["team"]); // so that her name is known
+    let visit = |player: &FakePlayer| *player.at.borrow_mut() = Some(("test_world".into(), [3.5, 121.0, 0.5]));
+    let whereabouts = |player: &FakePlayer| player.at.borrow().clone().unwrap();
+    let at_home = |player: &FakePlayer| {
+        let (world, at) = whereabouts(player);
+        let island = bb.islands.lock().unwrap().island_of("Test", &player.id()).cloned().unwrap();
+        world == island.world && island.on_island(at[0].floor() as i32, at[2].floor() as i32)
+    };
+
+    // Expelling sends a visitor to their own island, or to spawn if they have none.
+    assert_eq!(run(&bb, &platform, &alice, &["expel", "bob"]), "That player is not on your island!");
+    visit(&bob);
+    visit(&carol);
+    assert_eq!(run(&bb, &platform, &alice, &["expel", "bob"]), "You expelled bob from the island.");
+    assert!(bob.heard().contains("alice expelled you from the island!"), "{}", bob.heard());
+    assert!(at_home(&bob), "back on his own island");
+    run(&bb, &platform, &alice, &["expel", "carol"]);
+    assert_eq!(whereabouts(&carol).0, "world");
+    assert_eq!(run(&bb, &platform, &alice, &["expel", "alice"]), "You cannot expel yourself!");
+
+    // Banning does the same and keeps them off.
+    visit(&bob);
+    assert_eq!(run(&bb, &platform, &alice, &["ban", "bob"]), "bob is now banned from your island.");
+    assert!(bob.heard().contains("alice banned you from their island!"));
+    assert!(at_home(&bob));
+    assert_eq!(run(&bb, &platform, &alice, &["ban", "bob"]), "Player is already banned.");
+    assert_eq!(run(&bb, &platform, &alice, &["banlist"]), "bob");
+    assert_eq!(bb.tab_complete(&platform, &alice, Root::Player, &["unban"], 0, ""), vec!["bob"]);
+    visit(&bob);
+    block_on(bb.ambient(&platform));
+    platform.run_ticks();
+    assert!(bob.heard().contains("You are banned from this island!"));
+    assert!(at_home(&bob));
+    assert!(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", false, Flag::CraftingTable).is_err(), "not even what visitors may do");
+    // The team list does not show the banned.
+    run(&bb, &platform, &alice, &["team"]);
+    assert!(!alice.heard().contains("Banned"), "{}", alice.heard());
+
+    assert_eq!(run(&bb, &platform, &alice, &["unban", "bob"]), "bob is now unbanned from your island.");
+    assert_eq!(bob.last_message(), "alice unbanned you from their island!");
+    assert_eq!(run(&bb, &platform, &alice, &["banlist"]), "No one is banned on this island.");
+    // A team member is kicked first.
+    run(&bb, &platform, &alice, &["team", "invite", "carol"]);
+    run(&bb, &platform, &carol, &["team", "accept"]);
+    assert_eq!(run(&bb, &platform, &alice, &["ban", "carol"]), "Kick the team member first, then ban.");
+}
+
+#[test]
 fn json_file_storage_round_trips_and_rejects_bad_keys() {
     let dir = std::env::temp_dir().join(format!("bentobox-core-test-{}", std::process::id()));
     let s = JsonFileStorage::new(&dir);
