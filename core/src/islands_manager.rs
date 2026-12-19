@@ -54,6 +54,11 @@ impl IslandsManager {
         self.islands.is_empty()
     }
 
+    /// Every island.
+    pub fn all(&self) -> impl Iterator<Item = &Island> {
+        self.islands.values()
+    }
+
     pub fn get(&self, id: &str) -> Option<&Island> {
         self.islands.get(id)
     }

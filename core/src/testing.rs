@@ -238,6 +238,13 @@ impl FakePlatform {
         player
     }
 
+    /// Adds an online player who has every permission.
+    pub fn join_admin(&self, id: &'static str) -> FakePlayer {
+        let player = FakePlayer { admin: true, ..FakePlayer::named(id) };
+        self.online.borrow_mut().push(player.clone());
+        player
+    }
+
     /// Plays server ticks until no scheduled work is left. Requested chunks arrive at the
     /// start of each tick, between callbacks, as on the real server.
     pub fn run_ticks(&self) -> u32 {

@@ -63,6 +63,16 @@ pub enum Action {
     AdminInfo,
     AdminDelete,
     AdminSetRange,
+    AdminTeleport,
+    AdminGetRank,
+    AdminSetRank,
+    AdminSettings,
+    AdminResetFlags,
+    AdminVersion,
+    AdminTeamAdd,
+    AdminTeamKick,
+    AdminTeamSetOwner,
+    AdminTeamDisband,
     /// A command added by the game mode, named by it.
     GameMode(&'static str),
 }
@@ -111,6 +121,8 @@ pub enum Completes {
     Homes,
     /// The players banned from the sender's island.
     Banned,
+    /// The ranks an admin can give.
+    Ranks,
     /// Whatever the game mode's [`complete`](crate::GameMode::complete) returns.
     GameMode,
 }
@@ -196,6 +208,18 @@ impl CommandSpec {
             c("info", "admin.info", false, Action::AdminInfo).completing(&[Completes::Players]),
             c("delete", "admin.delete", false, Action::AdminDelete).completing(&[Completes::Players]),
             c("setrange", "admin.setrange", false, Action::AdminSetRange).completing(&[Completes::Players]),
+            c("tp", "admin.tp", true, Action::AdminTeleport).completing(&[Completes::Players]),
+            c("getrank", "admin.getrank", false, Action::AdminGetRank).completing(&[Completes::Players, Completes::Players]),
+            c("setrank", "admin.setrank", false, Action::AdminSetRank).completing(&[Completes::Players, Completes::Ranks, Completes::Players]),
+            c("settings", "admin.settings", true, Action::AdminSettings).completing(&[Completes::Players]),
+            c("resetflags", "admin.resetflags", false, Action::AdminResetFlags),
+            c("version", "admin.version", false, Action::AdminVersion),
+            c("team", "admin.team", false, Action::Help).with(vec![
+                c("add", "admin.team.add", false, Action::AdminTeamAdd).completing(&[Completes::Players, Completes::Players]),
+                c("kick", "admin.team.kick", false, Action::AdminTeamKick).completing(&[Completes::Players]),
+                c("setowner", "admin.team.setowner", false, Action::AdminTeamSetOwner).completing(&[Completes::Players]),
+                c("disband", "admin.team.disband", false, Action::AdminTeamDisband).completing(&[Completes::Players]),
+            ]),
             c("help", "admin.help", false, Action::Help).key("commands.help"),
         ])
     }
@@ -218,6 +242,10 @@ impl CommandSpec {
         all
     }
 }
+
+/// The ranks the admin setrank command gives.
+const SETTABLE_RANKS: [i32; 4] =
+    [RanksManager::COOP_RANK, RanksManager::TRUSTED_RANK, RanksManager::MEMBER_RANK, RanksManager::SUB_OWNER_RANK];
 
 /// Permissions that belong to no command, with what each allows. They are for operators
 /// by default. Like command permissions they go through
@@ -351,6 +379,7 @@ impl<G: GameMode> BentoBox<G> {
                 let island = self.island_of(&me);
                 island.map(|i| i.team().filter(|m| **m != me).map(|m| self.name_of(m)).collect()).unwrap_or_default()
             }
+            Some(Completes::Ranks) => SETTABLE_RANKS.iter().map(|rank| RanksManager::name(*rank).to_string()).collect(),
             Some(Completes::Banned) => {
                 let island = self.island_of(&user.id());
                 island.map(|i| self.banned(&i).iter().map(|b| self.name_of(b)).collect()).unwrap_or_default()
@@ -452,6 +481,16 @@ impl<G: GameMode> BentoBox<G> {
             Action::AdminInfo => self.info(call, true),
             Action::AdminDelete => self.admin_delete(call).await,
             Action::AdminSetRange => self.admin_set_range(call),
+            Action::AdminTeleport => self.admin_teleport(call),
+            Action::AdminGetRank => self.admin_get_rank(call),
+            Action::AdminSetRank => self.admin_set_rank(call),
+            Action::AdminSettings => self.admin_settings(call).await,
+            Action::AdminResetFlags => self.admin_reset_flags(call),
+            Action::AdminVersion => self.admin_version(call),
+            Action::AdminTeamAdd => self.admin_team_add(call),
+            Action::AdminTeamKick => self.admin_team_kick(call),
+            Action::AdminTeamSetOwner => self.admin_team_set_owner(call),
+            Action::AdminTeamDisband => self.admin_team_disband(call),
             Action::GameMode(name) => self.game_mode.command(name, self, &call).await,
         }
     }
@@ -1182,6 +1221,231 @@ impl<G: GameMode> BentoBox<G> {
         island.protection_range = range;
         self.save_island(island)?;
         self.tell(call.user, "commands.admin.setrange.range-updated", &[("number", &range.to_string())]);
+        Ok(())
+    }
+
+    /// `tp <player> [home]`: go to a player's island.
+    fn admin_teleport<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let (name, home) = match call.args {
+            [name] => (name, ""),
+            [name, home] => (name, *home),
+            _ => return Err(Fail::Usage),
+        };
+        let island = self.island_of_named(name)?;
+        if !home.is_empty() && !island.homes.contains_key(home) {
+            return Err(Fail::key("commands.island.go.unknown-home", &[]));
+        }
+        self.send_to_island(call.platform, call.user, island, home);
+        Ok(())
+    }
+
+    /// The island a rank command is about: the named owner's, or else the player's own.
+    fn island_for_rank(&self, player: &PlayerId, owner: Option<&&str>) -> Result<Island, Fail> {
+        match owner {
+            Some(owner) => self.island_of_named(owner),
+            None => self.island_of(player).ok_or_else(|| Fail::key("general.errors.player-has-no-island", &[])),
+        }
+    }
+
+    fn owner_name(&self, island: &Island) -> String {
+        island.owner.as_ref().map(|owner| self.name_of(owner)).unwrap_or_default()
+    }
+
+    fn admin_get_rank<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let [name, owner @ ..] = call.args else { return Err(Fail::Usage) };
+        if owner.len() > 1 {
+            return Err(Fail::Usage);
+        }
+        let target = self.id_of(name)?;
+        let island = self.island_for_rank(&target, owner.first())?;
+        let rank = self.rank_name(&call.user.locale(), island.rank_of(&target));
+        self.tell(call.user, "commands.admin.getrank.rank-is", &[("rank", &rank), ("name", &self.owner_name(&island))]);
+        Ok(())
+    }
+
+    fn admin_set_rank<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        use RanksManager as R;
+        let [name, rank, owner @ ..] = call.args else { return Err(Fail::Usage) };
+        if owner.len() > 1 {
+            return Err(Fail::Usage);
+        }
+        let target = self.id_of(name)?;
+        let key = |key: &str| format!("commands.admin.setrank.{key}");
+        let language = call.user.locale();
+        // A rank is named as the locale files name it, in any language, or by its key.
+        let wanted = [R::BANNED_RANK, R::VISITOR_RANK, R::COOP_RANK, R::TRUSTED_RANK, R::MEMBER_RANK, R::SUB_OWNER_RANK, R::OWNER_RANK]
+            .into_iter()
+            .find(|r| R::name(*r).eq_ignore_ascii_case(rank) || crate::text::to_plain(&self.rank_name(&language, *r)).eq_ignore_ascii_case(rank));
+        let Some(wanted) = wanted else {
+            let ranks: Vec<&str> = SETTABLE_RANKS.iter().map(|r| R::name(*r)).collect();
+            return Err(Fail::key(&key("unknown-rank"), &[("rank", rank), ("ranks", &ranks.join(", "))]));
+        };
+        if wanted <= R::VISITOR_RANK {
+            return Err(Fail::key(&key("not-possible"), &[]));
+        }
+        let mut island = self.island_for_rank(&target, owner.first())?;
+        let current = island.rank_of(&target);
+        if wanted >= R::OWNER_RANK || current >= R::OWNER_RANK {
+            return Err(Fail::key(&key("cannot-set-owner"), &[]));
+        }
+        let rank_name = self.rank_name(&language, wanted);
+        if current == wanted {
+            return Err(Fail::key(&key("already-rank"), &[("name", &self.name_of(&target)), ("rank", &rank_name)]));
+        }
+        // Nobody is on two teams.
+        if wanted >= R::MEMBER_RANK && self.island_of(&target).is_some_and(|other| other.unique_id != island.unique_id) {
+            return Err(Fail::key("commands.admin.team.add.name-has-island", &[("name", &self.name_of(&target))]));
+        }
+        island.members.insert(target.clone(), wanted);
+        let owner = self.owner_name(&island);
+        self.save_island(island)?;
+        let from = self.rank_name(&language, current);
+        self.tell(call.user, &key("rank-set"), &[("from", &from), ("to", &rank_name), ("name", &owner)]);
+        if let Some(online) = call.platform.player(&target) {
+            let rank_name = self.rank_name(&online.locale(), wanted);
+            self.tell(&online, &key("admin-changed-rank"), &[("name", &owner), ("rank", &rank_name)]);
+        }
+        Ok(())
+    }
+
+    /// `settings <player>`: open the settings of a player's island.
+    async fn admin_settings<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let [name] = call.args else { return Err(Fail::Usage) };
+        let island = self.island_of_named(name)?;
+        let Some(player) = call.platform.player(&call.user.id()) else {
+            return Err(Fail::key("general.errors.use-in-game", &[]));
+        };
+        self.open_settings(call.platform, &player, &island).await;
+        Ok(())
+    }
+
+    /// `resetflags [flag]`: put every island's settings, or one of them, back to default.
+    fn admin_reset_flags<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let flag = match call.args {
+            [] => None,
+            [flag] => Some(crate::Flag::ALL.into_iter().find(|f| f.id().eq_ignore_ascii_case(flag)).ok_or_else(|| Fail::key("commands.admin.settings.unknown-setting", &[]))?),
+            _ => return Err(Fail::Usage),
+        };
+        self.ask_confirmation(&call, Some("commands.admin.resetflags.confirm"))?;
+        let changed: Vec<Island> = self.islands.lock().unwrap().all().filter(|i| i.game_mode == self.game_mode.name() && !i.flags.is_empty()).cloned().collect();
+        for mut island in changed {
+            match flag {
+                Some(flag) => drop(island.flags.remove(flag.id())),
+                None => island.flags.clear(),
+            }
+            self.save_island(island)?;
+        }
+        match flag {
+            Some(flag) => self.tell(call.user, "commands.admin.resetflags.success-one", &[("name", flag.id())]),
+            None => self.tell(call.user, "commands.admin.resetflags.success", &[]),
+        }
+        Ok(())
+    }
+
+    fn admin_version<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let islands = self.islands.lock().unwrap().all().filter(|i| i.game_mode == self.game_mode.name()).count();
+        call.user.send_message(&format!("<gold>BentoBox-rs</gold> <aqua>{}</aqua>", env!("CARGO_PKG_VERSION")));
+        let settings = self.game_mode.settings();
+        call.user.send_message(&format!("<gold>{}</gold> <aqua>{}</aqua>: {islands} islands", settings.friendly_name, settings.world_name));
+        Ok(())
+    }
+
+    /// `team add <owner> <player>`
+    fn admin_team_add<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let [owner, name] = call.args else { return Err(Fail::Usage) };
+        let (owner_id, target) = (self.id_of(owner)?, self.id_of(name)?);
+        let mut island = self.island_of_named(owner)?;
+        if island.owner.as_ref() != Some(&owner_id) {
+            return Err(Fail::key("commands.admin.team.add.name-not-owner", &[("name", &self.name_of(&owner_id))]));
+        }
+        if self.island_of(&target).is_some() {
+            return Err(Fail::key("commands.admin.team.add.name-has-island", &[("name", &self.name_of(&target))]));
+        }
+        island.members.insert(target.clone(), RanksManager::MEMBER_RANK);
+        self.save_island(island)?;
+        let vars = [("name", self.name_of(&target)), ("owner", self.name_of(&owner_id))];
+        let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        self.tell(call.user, "commands.admin.team.add.success", &vars);
+        Ok(())
+    }
+
+    /// `team kick <player>`
+    fn admin_team_kick<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let [name] = call.args else { return Err(Fail::Usage) };
+        let target = self.id_of(name)?;
+        let key = |key: &str| format!("commands.admin.team.kick.{key}");
+        let Some(mut island) = self.island_of(&target).filter(|island| island.team().count() > 1) else {
+            return Err(Fail::key(&key("not-in-team"), &[]));
+        };
+        if island.owner.as_ref() == Some(&target) {
+            return Err(Fail::key(&key("cannot-kick-owner"), &[]));
+        }
+        island.members.remove(&target);
+        let owner = self.owner_name(&island);
+        self.save_island(island)?;
+        self.tell(call.user, &key("success"), &[("name", &self.name_of(&target)), ("owner", &owner)]);
+        if let Some(online) = call.platform.player(&target) {
+            self.tell(&online, &key("admin-kicked"), &[]);
+        }
+        Ok(())
+    }
+
+    /// `team setowner <player> [island owner]`: the player's own team island, or the
+    /// named owner's island, becomes the player's. The old owner stays as sub-owner.
+    fn admin_team_set_owner<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let [name, owner @ ..] = call.args else { return Err(Fail::Usage) };
+        if owner.len() > 1 {
+            return Err(Fail::Usage);
+        }
+        let target = self.id_of(name)?;
+        let key = |key: &str| format!("commands.admin.team.setowner.{key}");
+        let mut island = match (owner.first(), self.island_of(&target)) {
+            (Some(owner), _) => self.island_of_named(owner)?,
+            (None, Some(island)) => island,
+            (None, None) => return Err(Fail::key(&key("specify-island"), &[])),
+        };
+        let name = self.name_of(&target);
+        if island.owner.as_ref() == Some(&target) {
+            return Err(Fail::key(&key("already-owner"), &[("name", &name)]));
+        }
+        if self.island_of(&target).is_some_and(|other| other.unique_id != island.unique_id) {
+            return Err(Fail::key("commands.admin.team.add.name-has-island", &[("name", &name)]));
+        }
+        if let Some(old) = island.owner.replace(target.clone()) {
+            island.members.insert(old, RanksManager::SUB_OWNER_RANK);
+        }
+        island.members.insert(target.clone(), RanksManager::OWNER_RANK);
+        self.save_island(island)?;
+        self.tell(call.user, &key("success"), &[("name", &name)]);
+        if let Some(online) = call.platform.player(&target) {
+            self.tell(&online, "commands.island.team.setowner.you-are-the-owner", &[]);
+        }
+        Ok(())
+    }
+
+    /// `team disband <owner>`: everyone but the owner leaves the team.
+    fn admin_team_disband<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let [name] = call.args else { return Err(Fail::Usage) };
+        let target = self.id_of(name)?;
+        let mut island = self.island_of_named(name)?;
+        let key = |key: &str| format!("commands.admin.team.disband.{key}");
+        if island.owner.as_ref() != Some(&target) {
+            return Err(Fail::key(&key("use-disband-owner"), &[("owner", &self.owner_name(&island))]));
+        }
+        let team: Vec<PlayerId> = island.team().filter(|member| **member != target).cloned().collect();
+        if team.is_empty() {
+            return Err(Fail::key("general.errors.no-team", &[]));
+        }
+        for member in &team {
+            island.members.remove(member);
+        }
+        self.save_island(island)?;
+        for member in team.iter().chain([&target]) {
+            if let Some(online) = call.platform.player(member) {
+                self.tell(&online, &key("disbanded"), &[]);
+            }
+        }
+        self.tell(call.user, &key("success"), &[("name", &self.name_of(&target))]);
         Ok(())
     }
 }

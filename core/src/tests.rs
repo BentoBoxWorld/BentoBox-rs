@@ -888,6 +888,69 @@ fn banned_and_expelled_players_are_sent_off_the_island() {
 }
 
 #[test]
+fn admins_can_visit_islands_and_change_ranks_teams_and_settings() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let carol = platform.join("carol");
+    run(&bb, &platform, &carol, &["team"]); // so that her name is known
+    let admin = platform.join_admin("admin");
+    let adm = |args: &[&str]| {
+        block_on(bb.command(&platform, &admin, Root::Admin, args));
+        platform.run_ticks();
+        admin.last_message()
+    };
+    let island_of = |player: &FakePlayer| bb.islands.lock().unwrap().island_of("Test", &player.id()).cloned();
+
+    // Going to a player's island.
+    adm(&["tp", "bob"]);
+    assert_eq!(admin.at.borrow().as_ref().unwrap().1, [0.5, 121.0, 800.5]);
+    assert_eq!(adm(&["tp", "carol"]), "That player has no island!");
+
+    // Ranks.
+    assert_eq!(adm(&["getrank", "bob"]), "Rank is Owner on bob's island.");
+    assert_eq!(adm(&["getrank", "carol", "alice"]), "Rank is Visitor on alice's island.");
+    assert_eq!(adm(&["setrank", "carol", "trusted", "alice"]), "Rank set from Visitor to Trusted on alice's island.");
+    assert_eq!(carol.last_message(), "An admin set your rank on alice's island to Trusted.");
+    assert_eq!(adm(&["setrank", "carol", "Trusted", "alice"]), "carol is already Trusted on this island.");
+    assert_eq!(adm(&["setrank", "carol", "visitor", "alice"]), "Rank must be higher than visitor.");
+    assert!(adm(&["setrank", "carol", "king", "alice"]).starts_with("Unknown rank king. Choose one of: coop, trusted, member, sub-owner"));
+    assert!(adm(&["setrank", "alice", "member"]).starts_with("You cannot set or change the owner's rank."));
+    assert_eq!(adm(&["setrank", "bob", "member", "alice"]), "bob has an island. Unregister or delete them first!");
+    assert_eq!(bb.tab_complete(&platform, &admin, Root::Admin, &["setrank"], 1, "s"), vec!["sub-owner"]);
+
+    // Teams.
+    assert_eq!(adm(&["team", "add", "alice", "bob"]), "bob has an island. Unregister or delete them first!");
+    assert_eq!(adm(&["team", "add", "alice", "carol"]), "carol has been added to alice's island.");
+    assert_eq!(island_of(&carol).unwrap().unique_id, island_of(&alice).unwrap().unique_id);
+    assert!(adm(&["team", "kick", "alice"]).starts_with("You cannot kick the owner."));
+    assert_eq!(adm(&["team", "setowner", "carol"]), "carol is now the owner of this island.");
+    let island = island_of(&alice).unwrap();
+    assert_eq!((island.owner.clone(), island.rank_of(&alice.id())), (Some(carol.id()), RanksManager::SUB_OWNER_RANK));
+    assert_eq!(adm(&["team", "setowner", "carol"]), "carol is already the owner of this island!");
+    assert_eq!(adm(&["team", "disband", "alice"]), "Not owner! Use disband carol.");
+    assert_eq!(adm(&["team", "disband", "carol"]), "carol's team has been disbanded.");
+    assert_eq!(alice.last_message(), "Admin disbanded your team!");
+    assert!(island_of(&alice).is_none());
+    assert_eq!(adm(&["team", "add", "carol", "alice"]), "alice has been added to carol's island.");
+    assert_eq!(adm(&["team", "kick", "alice"]), "alice has been kicked from carol's island.");
+    assert_eq!(adm(&["team", "kick", "alice"]), "This player is not in a team.");
+
+    // Settings: an admin opens and changes any island's, and can put them all back.
+    adm(&["settings", "bob"]);
+    let slot = platform.panels.borrow()[&admin.id()].items.iter().find(|i| !i.id.is_empty()).map(|i| i.slot).unwrap();
+    assert!(bb.panel_click(&platform, &admin.id(), slot, Click::Left));
+    platform.run_ticks();
+    assert_eq!(island_of(&bob).unwrap().flags.len(), 1);
+    adm(&["resetflags"]);
+    assert!(admin.heard().contains("This will reset the flag(s) to default for all Islands!"), "{}", admin.heard());
+    assert_eq!(adm(&["resetflags"]), "Successfully reset all Islands' flags to the default settings.");
+    assert!(island_of(&bob).unwrap().flags.is_empty());
+    assert_eq!(adm(&["resetflags", "nonsense"]), "Unknown setting");
+
+    block_on(bb.command(&platform, &admin, Root::Admin, &["version"]));
+    assert!(admin.heard().contains("BentoBox-rs"));
+}
+
+#[test]
 fn json_file_storage_round_trips_and_rejects_bad_keys() {
     let dir = std::env::temp_dir().join(format!("bentobox-core-test-{}", std::process::id()));
     let s = JsonFileStorage::new(&dir);

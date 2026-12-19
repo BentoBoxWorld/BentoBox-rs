@@ -186,6 +186,24 @@ impl<G: GameMode> BentoBox<G> {
         Ok(())
     }
 
+    /// Sends a player to someone's island: to the named home if it has one, else to its
+    /// main home. The island's chunk is loaded first, so the player arrives a moment
+    /// later and is told when they do.
+    pub fn send_to_island<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U, island: Island, home: &str) {
+        let id = player.id();
+        let Some(world) = platform.world(&island.world) else {
+            self.tell(player, "bentobox-rs.errors.no-world", &[("gamemode", &self.game_mode.settings().friendly_name)]);
+            return;
+        };
+        if !self.busy.lock().unwrap().insert(id.clone()) {
+            self.tell(player, "commands.island.go.in-progress", &[]);
+            return;
+        }
+        let chunk = (island.center.x >> 4, island.center.z >> 4);
+        world.request_chunks(chunk, chunk);
+        self.finish_later(platform, Arrival { island, is_new: false, first_ever: false, player: id, home: home.to_string(), tries: 0 });
+    }
+
     fn finish_later<P: Platform>(self: &Arc<Self>, platform: &P, arrival: Arrival) {
         let this = self.clone();
         platform.run_later(1, Box::new(move |platform: P| Box::pin(async move { this.finish(platform, arrival).await })));
