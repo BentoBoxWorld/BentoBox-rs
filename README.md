@@ -42,6 +42,10 @@ commands do not exist yet.
   (`admin_settings_panel.yml`): world settings, what is allowed outside islands, and the
   defaults for islands. The config's `flags`, `default-island-flags`,
   `default-island-settings` and `hidden-flags` give the starting values. `/ob phases` is a menu too.
+- Dialogs, as in Java BentoBox: Confirm and Cancel buttons instead of typing a command
+  again, Accept and Decline for a team invitation, and a button for each home when `go`
+  has several to choose from. Each can be turned off under `[world.dialogs]`, and a
+  player who cannot be shown one gets the chat messages instead.
 - Progress through the phase in a bar across the top of the screen and above the hotbar
   (`/ob bossbar` and `/ob actionbar` turn them off for a player), and `/ob setcount` to go
   back to a count the island has reached, also by clicking a phase in `/ob phases`.

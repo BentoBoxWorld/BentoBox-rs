@@ -49,7 +49,7 @@ Flags still to add, as the server's events allow:
 | 6 | **Remaining player commands** | `lock`, `near`, `spawn`, `language` (with its panel), `renamehome`, `team uninvite`, the team and invite panels, the homes panel. |
 | 7 | **Remaining admin commands** | `register`, `unregister`, `switch`, `why`, `tpuser`, `setspawn`, `setspawnpoint`, `setprotectionlocation`, `maxhomes`, `resethome`, `deletehomes`, `reload`, the `range`, `resets`, `deaths` and `purge` groups, `team setmaxsize`, `team disbandall`. |
 | 8 | **Limits kept per island and player** | Reset limits, death counts, team, coop and trust size limits by permission, home limits by permission, protection range bonuses. |
-| 9 | **Dialogs** | A dialog service in core for confirmations and text entry, replacing chat prompts where Java BentoBox has moved to dialogs. Java Edition only; chat stays as the fallback. |
+| 9 | **Dialogs** | Done: a dialog service in core, used as Java BentoBox uses it for confirmations, team invitations and the go picker, each with its config switch and chat as the fallback. Left: typed input in a dialog (names, numbers), which the server's dialogs cannot return yet (see `PUMPKIN-BUGS`), and the choose-your-game dialog, which needs a second game mode. |
 | 10 | **Placeholders** | The island, team and game mode placeholders Java BentoBox registers, usable in locale text, panels and holograms, with a way for addons to add their own. |
 | 11 | **Things lost at restart** | Team invitations, the look-ahead queue of blocks, pending confirmations. |
 

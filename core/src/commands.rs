@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::addons::AddonSet;
 use crate::bentobox::BentoBox;
+use crate::dialogs::DialogAction;
 use crate::gamemode::GameMode;
 use crate::island::Island;
 use crate::platform::{Platform, PlayerHandle};
@@ -309,11 +310,13 @@ impl From<String> for Fail {
 
 /// How long a sender has to repeat a command to confirm it.
 pub const CONFIRM_SECONDS: u64 = 10;
+/// How long a confirmation dialog may stay open before its answer no longer counts.
+pub const DIALOG_CONFIRM_SECONDS: u64 = 300;
 
 /// A command waiting to be confirmed.
 pub(crate) struct Pending {
-    command: String,
-    expires_ms: u64,
+    pub(crate) command: String,
+    pub(crate) expires_ms: u64,
 }
 
 pub(crate) const PLAYERS: &str = "Players";
@@ -568,7 +571,25 @@ impl<G: GameMode> BentoBox<G> {
             }
             _ => {}
         }
-        pending.insert(id, Pending { command: call.line.clone(), expires_ms: now + CONFIRM_SECONDS * 1000 });
+        // A dialog waits for its answer; the chat prompt gives a few seconds.
+        let dialog = self.uses_dialog(call.user, |d| d.confirmations);
+        let seconds = if dialog { DIALOG_CONFIRM_SECONDS } else { CONFIRM_SECONDS };
+        pending.insert(id.clone(), Pending { command: call.line.clone(), expires_ms: now + seconds * 1000 });
+        drop(pending);
+        if dialog {
+            let tr = |key: &str| self.tr(&call.user.locale(), key, &[]);
+            // The command as typed: its first word says which tree it is in.
+            let mut words = call.line.split_whitespace().map(str::to_string);
+            let label = words.next().unwrap_or_default();
+            let root = if self.game_mode.settings().admin_command_aliases.contains(&label) { Root::Admin } else { Root::Player };
+            let body = prompt.map(tr).into_iter().chain([tr("commands.confirmation.dialog-body")]).collect();
+            let buttons = vec![
+                (tr("commands.confirmation.buttons.confirm"), DialogAction::Run { root, words: words.collect(), twice: false }),
+                (tr("commands.confirmation.buttons.cancel"), DialogAction::Cancel),
+            ];
+            self.show_dialog(call.platform, &id, tr("commands.confirmation.title"), body, buttons, true);
+            return Err(Fail::Told);
+        }
         if let Some(prompt) = prompt {
             self.tell(call.user, prompt, &[]);
         }
@@ -720,6 +741,15 @@ impl<G: GameMode> BentoBox<G> {
 
     fn go<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         match call.args {
+            // With several homes to choose from, ask which.
+            [] if self.uses_dialog(call.user, |d| d.go_picker) && self.island_of(&call.user.id()).is_some_and(|i| i.homes.keys().any(|h| !h.is_empty())) => {
+                let island = self.own_island(&call.user.id())?;
+                let language = call.user.locale();
+                let default = self.tr(&language, "bentobox-rs.homes.default", &[]);
+                let names = std::iter::once("").chain(island.homes.keys().filter(|name| !name.is_empty()).map(String::as_str));
+                let buttons = names.map(|name| (if name.is_empty() { default.clone() } else { name.to_string() }, DialogAction::Home(name.to_string()))).collect();
+                self.show_dialog(call.platform, &call.user.id(), self.tr(&language, "commands.island.go.picker.title", &[]), Vec::new(), buttons, true);
+            }
             [] => self.island_command(call.platform, call.user),
             // A home's name may be several words.
             words => {
@@ -892,8 +922,19 @@ impl<G: GameMode> BentoBox<G> {
         self.tell(&target, "commands.island.team.invite.name-has-invited-you", &[("name", &call.user.name())]);
         let label = self.root_label(Root::Player);
         self.tell(&target, "commands.island.team.invite.to-accept-or-reject", &[("label", &label)]);
-        if self.island_of(&target.id()).is_some() {
+        let loses = self.island_of(&target.id()).is_some();
+        if loses {
             self.tell(&target, "commands.island.team.invite.you-will-lose-your-island", &[]);
+        }
+        // As well as the messages, buttons to answer with.
+        if self.uses_dialog(&target, |d| d.team_invites) {
+            let name = call.user.name();
+            let tr = |key: &str| self.tr(&target.locale(), &format!("commands.island.team.invite.{key}"), &[("name", &name)]);
+            let body = [tr("dialog.body")].into_iter().chain(loses.then(|| tr("you-will-lose-your-island"))).collect();
+            let run = |word: &str, twice: bool| DialogAction::Run { root: Root::Player, words: vec!["team".into(), word.into()], twice };
+            // The dialog has said what accepting costs, so its button also confirms.
+            let buttons = vec![(tr("dialog.accept"), run("accept", true)), (tr("dialog.decline"), run("reject", false))];
+            self.show_dialog(call.platform, &target.id(), tr("dialog.title"), body, buttons, true);
         }
         Ok(())
     }

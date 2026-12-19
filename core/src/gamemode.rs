@@ -42,6 +42,8 @@ pub struct WorldSettings {
     /// The game mode players are put in when they start an island or join a team:
     /// SURVIVAL, CREATIVE, ADVENTURE or SPECTATOR.
     pub default_game_mode: String,
+    /// Which dialogs players are shown.
+    pub dialogs: crate::dialogs::DialogSettings,
     /// World settings by flag id, such as `ISLAND_RESPAWN = true`, and the protection
     /// flags allowed outside islands. Flags left out keep their usual value.
     pub flags: std::collections::BTreeMap<String, bool>,
@@ -74,6 +76,7 @@ impl Default for WorldSettings {
             name_max_length: 20,
             name_uniqueness: false,
             default_game_mode: "SURVIVAL".into(),
+            dialogs: Default::default(),
             flags: Default::default(),
             default_island_flags: Default::default(),
             default_island_settings: Default::default(),

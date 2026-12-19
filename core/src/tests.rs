@@ -1338,3 +1338,84 @@ fn admins_hide_flags_and_set_the_worlds_settings() {
     let text = toml::to_string(&world).unwrap();
     assert_eq!(crate::gamemode::parse_config::<WorldSettings>(&text).unwrap(), world);
 }
+
+#[test]
+fn dialogs_confirm_invite_and_pick_a_home_and_chat_is_the_fallback() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let last = |player: &FakePlayer| player.dialogs.borrow().last().cloned().expect("a dialog");
+    let press = |player: &FakePlayer, button: usize| {
+        let id = last(player).buttons[button].1.clone();
+        assert!(bb.dialog_click(&platform, &player.id(), &id));
+        platform.run_ticks();
+    };
+    let plain = |lines: &[String]| lines.iter().map(|l| text::to_plain(l)).collect::<Vec<_>>();
+
+    // Without dialogs a reset is confirmed by typing it again.
+    assert_eq!(run(&bb, &platform, &alice, &["reset"]), "Type command again within 10s to confirm.");
+    assert!(alice.dialogs.borrow().is_empty());
+    platform.advance(11_000); // too late to confirm
+
+    // With them the question is a dialog, and nothing is said in chat.
+    alice.can_see_dialogs.set(true);
+    bob.can_see_dialogs.set(true);
+    alice.messages.borrow_mut().clear();
+    run(&bb, &platform, &alice, &["reset"]);
+    let dialog = last(&alice);
+    assert_eq!(text::to_plain(&dialog.title), "Are you sure?");
+    assert_eq!(plain(&dialog.body).last().unwrap(), "Confirm to proceed, or cancel to abort.");
+    assert_eq!(dialog.buttons.iter().map(|(label, _)| text::to_plain(label)).collect::<Vec<_>>(), ["Confirm", "Cancel"]);
+    assert!(dialog.buttons[0].1.starts_with("bentobox:dialog/test/") && dialog.closable);
+    assert!(!alice.heard().contains("Type command again"), "{}", alice.heard());
+    // Cancel forgets it.
+    let before = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().unique_id.clone();
+    let island_id = || bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().unique_id.clone();
+    press(&alice, 1);
+    assert_eq!(alice.last_message(), "Confirmation timeout - request cancelled.");
+    assert_eq!(island_id(), before);
+    // A button works once, and an old dialog's buttons not at all.
+    let stale = dialog.buttons[0].1.clone();
+    assert!(bb.dialog_click(&platform, &alice.id(), &stale));
+    platform.run_ticks();
+    assert_eq!(island_id(), before);
+    // Confirm does what typing the command again does.
+    run(&bb, &platform, &alice, &["reset"]);
+    press(&alice, 0);
+    assert_ne!(island_id(), before, "the island was reset");
+    // Other plugins' buttons are not ours.
+    assert!(!bb.dialog_click(&platform, &alice.id(), "other:thing/1/0"));
+    assert!(!bb.dialog_click(&platform, &alice.id(), "bentobox:dialog/other/1/0"));
+
+    // An invitation comes with buttons, as well as the messages. Declining tells both.
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+    let dialog = last(&bob);
+    assert_eq!(text::to_plain(&dialog.title), "Team invite from alice");
+    assert_eq!(plain(&dialog.body).len(), 2, "the invitation, and that his island will go: {:?}", dialog.body);
+    assert_eq!(dialog.buttons.iter().map(|(label, _)| text::to_plain(label)).collect::<Vec<_>>(), ["Accept", "Decline"]);
+    assert!(bob.heard().contains("alice has invited you") && bob.heard().contains("team accept to accept"), "{}", bob.heard());
+    press(&bob, 1);
+    assert!(!bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().is_team_member(&bob.id()));
+    // Accepting from the dialog needs no second confirmation: it said what it costs.
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+    let shown = bob.dialogs.borrow().len();
+    press(&bob, 0);
+    assert!(bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().is_team_member(&bob.id()));
+    assert_eq!(bob.dialogs.borrow().len(), shown, "no confirmation dialog on top");
+
+    // With one home, go goes; with several it asks which.
+    let shown = alice.dialogs.borrow().len();
+    run(&bb, &platform, &alice, &["go"]);
+    assert_eq!(alice.dialogs.borrow().len(), shown);
+    run(&bb, &platform, &alice, &["sethome", "the", "farm"]);
+    run(&bb, &platform, &alice, &["go"]);
+    let dialog = last(&alice);
+    assert_eq!(text::to_plain(&dialog.title), "Where would you like to go?");
+    assert_eq!(dialog.buttons.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(), ["default", "the farm"]);
+    *alice.at.borrow_mut() = Some(("world".into(), [0.0, 64.0, 0.0]));
+    press(&alice, 1);
+    assert_eq!(alice.at.borrow().clone().unwrap().0, "test_world");
+
+    // Each kind can be turned off in the config.
+    let off = "[dialogs]\nconfirmations = false\ngo-picker = false\n";
+    let world: WorldSettings = crate::gamemode::parse_config(off).unwrap();
+    assert_eq!(world.dialogs, DialogSettings { confirmations: false, team_invites: true, go_picker: false });
+}

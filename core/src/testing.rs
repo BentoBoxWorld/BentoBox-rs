@@ -197,6 +197,9 @@ pub struct FakePlayer {
     pub stats: Rc<RefCell<HashMap<String, i64>>>,
     /// Titles shown, as `title|subtitle`.
     pub titles: Rc<RefCell<Vec<String>>>,
+    /// The dialogs shown to the player, if their client can show them.
+    pub dialogs: Rc<RefCell<Vec<crate::dialogs::Dialog>>>,
+    pub can_see_dialogs: Rc<std::cell::Cell<bool>>,
 }
 
 impl FakePlayer {
@@ -274,6 +277,12 @@ impl PlayerHandle for FakePlayer {
     fn statistic(&self, name: &str) -> Option<i64> {
         self.stats.borrow().get(name).copied()
     }
+    fn supports_dialogs(&self) -> bool {
+        self.can_see_dialogs.get()
+    }
+    async fn show_dialog(&self, dialog: &crate::dialogs::Dialog) {
+        self.dialogs.borrow_mut().push(dialog.clone());
+    }
     fn show_title(&self, title: &str, subtitle: &str, _stay: u32) {
         self.titles.borrow_mut().push(format!("{title}|{subtitle}"));
     }
@@ -296,9 +305,16 @@ pub struct FakePlatform {
     pub bars: Rc<RefCell<HashMap<String, (String, f32, Vec<PlayerId>)>>>,
     /// The panel each player has on screen.
     pub panels: Rc<RefCell<HashMap<PlayerId, Panel>>>,
+    /// How far the clock has been moved on, in milliseconds.
+    pub later_ms: Rc<std::cell::Cell<u64>>,
 }
 
 impl FakePlatform {
+    /// Moves the clock on.
+    pub fn advance(&self, ms: u64) {
+        self.later_ms.set(self.later_ms.get() + ms);
+    }
+
     pub fn with_world(world: FakeWorld) -> Self {
         Self { world: Some(world), ..Default::default() }
     }
@@ -381,7 +397,7 @@ impl Platform for FakePlatform {
         Ok(())
     }
     fn now_ms(&self) -> u64 {
-        1_800_000_000_000
+        1_800_000_000_000 + self.later_ms.get()
     }
     fn run_later(&self, ticks: u64, task: Task<Self>) {
         // Long waits (retrying something seconds later) are outside what a test plays through.

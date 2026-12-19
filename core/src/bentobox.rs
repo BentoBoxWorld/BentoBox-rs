@@ -42,6 +42,9 @@ pub struct BentoBox<G: GameMode> {
     pub(crate) settings_modes: Mutex<HashMap<PlayerId, crate::flags::Mode>>,
     /// When each island last changed a setting that has a cool down, by island and flag.
     pub(crate) setting_changes: Mutex<HashMap<(String, &'static str), std::time::Instant>>,
+    /// The buttons of the dialog each player was last shown, with the number it was
+    /// given, and the last number given out.
+    pub(crate) dialogs: Mutex<(HashMap<PlayerId, (u64, Vec<crate::dialogs::DialogAction>)>, u64)>,
     /// Players on a locked island who were told that they may be there.
     pub(crate) lock_bypassed: Mutex<HashSet<PlayerId>>,
     /// The addons that run with the game mode.
@@ -157,6 +160,7 @@ impl<G: GameMode> BentoBox<G> {
             world_flags: std::sync::RwLock::new(Self::load_world_flags(&*storage, game_mode.name())),
             settings_modes: Default::default(),
             lock_bypassed: Default::default(),
+            dialogs: Default::default(),
             setting_changes: Default::default(),
             storage: storage.clone(),
             players: Mutex::new(players),

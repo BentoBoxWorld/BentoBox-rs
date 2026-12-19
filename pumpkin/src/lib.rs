@@ -25,8 +25,9 @@ use pumpkin_plugin_api::events::{
     BlockPlaceEvent, EntityChangeBlockEvent, EntityExplodeEvent, EventHandler, EventPriority, EventRef,
     PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
     PlayerSpawnLocationEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, PlayerDeathEvent,
-    InventoryClickEvent, InventoryCloseEvent, PlayerDropItemEvent, SignChangeEvent,
+    DialogClickActionEvent, InventoryClickEvent, InventoryCloseEvent, PlayerDropItemEvent, SignChangeEvent,
 };
+use pumpkin_plugin_api::java_dialog::{Action, ActionButton, CustomClickAction, Dialog as HostDialog, DialogBody, DialogType};
 use pumpkin_plugin_api::host::common::ClickType;
 use pumpkin_plugin_api::host::gui::Gui;
 use pumpkin_plugin_api::host::inventory::Inventory;
@@ -215,6 +216,7 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
     });
     context.register_event_handler::<InventoryClickEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<InventoryCloseEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler::<DialogClickActionEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     let bosses = bentobox.clone();
     scheduler::schedule_repeating_task(BOSS_TICKS, BOSS_TICKS, move |server| {
         let bentobox = bosses.clone();
@@ -871,6 +873,39 @@ impl PlayerHandle for PumpkinPlayer {
         custom_statistic(name).map(|stat| i64::from(self.player.get_custom_statistic(stat)))
     }
 
+    /// Java Edition has dialogs; Bedrock players get the chat messages.
+    fn supports_dialogs(&self) -> bool {
+        self.player.as_java().is_some()
+    }
+
+    async fn show_dialog(&self, dialog: &bentobox_core::Dialog) {
+        let buttons: Vec<ActionButton> = dialog
+            .buttons
+            .iter()
+            .map(|(label, id)| ActionButton {
+                text: text(label),
+                tooltip: None,
+                width: None,
+                action: Action::CustomClick(CustomClickAction { id: id.clone(), payload: None }),
+            })
+            .collect();
+        let shown = HostDialog {
+            title: text(&dialog.title),
+            // Two buttons are a yes and a no; more are a list to pick from.
+            type_: if buttons.len() == 2 { DialogType::Confirmation } else { DialogType::MultiAction },
+            body: dialog.body.iter().map(|line| DialogBody::PlainMessage(text(line))).collect(),
+            inputs: Vec::new(),
+            buttons,
+            links: Vec::new(),
+            after_action: None,
+            can_close_with_escape: dialog.closable,
+            external_title: None,
+        };
+        if let Some(java) = self.player.as_java() {
+            java.show_dialog(shown).await;
+        }
+    }
+
     fn show_title(&self, title: &str, subtitle: &str, stay: u32) {
         self.player.send_title_animation(10, i32::try_from(stay).unwrap_or(70), 20);
         self.player.show_subtitle(text(subtitle));
@@ -1073,6 +1108,15 @@ impl<G: GameMode> EventHandler<InventoryCloseEvent> for Menus<G> {
             let id = PlayerId(data.player.get_id().to_string());
             self.bentobox.panel_closed(&id);
             MENUS.with(|menus| menus.borrow_mut().remove(&id));
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<DialogClickActionEvent> for Menus<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, DialogClickActionEvent>) {
+        if let Ok(data) = event.get() {
+            let id = PlayerId(data.player.get_id().to_string());
+            self.bentobox.dialog_click(&PumpkinPlatform { server }, &id, &data.id);
         }
     }
 }
