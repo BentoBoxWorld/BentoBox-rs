@@ -409,6 +409,13 @@ impl<G: GameMode> EventHandler<BlockBreakEvent> for BreakHandler<G> {
                     let entity = data.player.as_ref().map(|p| p.as_entity());
                     drops = world.get_block_drops(data.block_pos, tool, entity).await;
                 }
+                // A broken container spills what it holds, as in vanilla. Emptying it also
+                // stops the items carrying over when the new block is a container too.
+                if let Some(inventory) = container_at(world, data.block_pos) {
+                    for slot in 0..inventory.get_size() {
+                        drops.extend(inventory.remove_item(slot).await);
+                    }
+                }
                 let _ = event.update(|e| e.cancelled = true);
                 let flags = BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS | BlockFlags::FORCE_STATE;
                 if !world.set_block_by_name(data.block_pos, new.block.clone(), flags).await {
@@ -674,19 +681,24 @@ fn item_stack(item: &ChestItem) -> pumpkin_plugin_api::ItemStack {
     })
 }
 
+/// The inventory of the container block at `pos`, if there is one.
+fn container_at(world: &World, pos: HostPos) -> Option<pumpkin_plugin_api::host::inventory::Inventory> {
+    use pumpkin_plugin_api::block_entity::BlockEntityType;
+    let container = match world.get_block_entity(pos)? {
+        BlockEntityType::ChestBlockEntity(chest) => chest.get_container(),
+        BlockEntityType::TrappedChestBlockEntity(chest) => chest.get_container(),
+        BlockEntityType::BarrelBlockEntity(barrel) => barrel.get_container(),
+        _ => return None,
+    };
+    Some(container.get_inventory())
+}
+
 /// Puts items in the container block at `pos`, if there is one.
 async fn fill_container(world: &World, pos: HostPos, items: &[ChestItem]) {
-    use pumpkin_plugin_api::block_entity::BlockEntityType;
-    let container = match world.get_block_entity(pos) {
-        Some(BlockEntityType::ChestBlockEntity(chest)) => chest.get_container(),
-        Some(BlockEntityType::TrappedChestBlockEntity(chest)) => chest.get_container(),
-        Some(BlockEntityType::BarrelBlockEntity(barrel)) => barrel.get_container(),
-        _ => {
-            warn!("no container at {},{},{} to fill", pos.x, pos.y, pos.z);
-            return;
-        }
+    let Some(inventory) = container_at(world, pos) else {
+        warn!("no container at {},{},{} to fill", pos.x, pos.y, pos.z);
+        return;
     };
-    let inventory = container.get_inventory();
     let size = inventory.get_size();
     for item in items.iter().filter(|i| i.slot < size) {
         let stack = item_stack(item);

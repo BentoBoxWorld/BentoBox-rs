@@ -1,6 +1,6 @@
 # OneBlock messages. Keys follow Java AOneBlock's locale file.
 "aoneblock.commands.count.description" = "show the block count and phase"
-"aoneblock.commands.count.info" = "&aYou are on block &b[number] in the &a[name] phase"
+"aoneblock.commands.count.info" = "&aYou are on block &b[number] &ain the &b[name] &aphase"
 "aoneblock.commands.phases.description" = "show a list of all the phases"
 "aoneblock.commands.phases.title" = "&2OneBlock Phases"
 "aoneblock.commands.phases.syntax" = "&a[name] &7- &b[number] blocks"
