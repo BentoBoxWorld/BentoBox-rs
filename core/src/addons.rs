@@ -19,7 +19,8 @@ use crate::commands::{CommandCall, CommandSpec, Fail, Root};
 use crate::gamemode::{Env, GameMode};
 use crate::island::Island;
 use crate::panels::{Click, Panel};
-use crate::platform::{Platform, PlayerHandle};
+use crate::platform::{Platform, PlayerHandle, WorldAccess};
+use crate::types::BlockPos;
 
 /// One addon. Every method but `load` has a default that does nothing.
 #[allow(async_fn_in_trait)]
@@ -86,6 +87,35 @@ pub trait Addon: Send + Sync + Sized + 'static {
     ) {
     }
 
+    /// Permissions that are not a command's, as `(node, description, allowed by default)`.
+    /// The node is written like a command's: `island.addwarp`. One that is not allowed
+    /// by default is for operators.
+    fn permissions(&self) -> Vec<(&'static str, &'static str, bool)> {
+        Vec::new()
+    }
+
+    /// A player wrote on a sign in the game mode's world. Returns the lines to put on
+    /// the sign in place of theirs, or `None` to leave them.
+    async fn on_sign_change<G: GameMode, P: Platform>(
+        &self,
+        _bentobox: &Arc<BentoBox<G>>,
+        _platform: &P,
+        _player: &P::Player,
+        _pos: BlockPos,
+        _lines: &[String],
+    ) -> Option<Vec<String>> {
+        None
+    }
+
+    /// Whether a block in the game mode's world may be broken. `Err` holds what to tell
+    /// the player. `player` is `None` when something else breaks it.
+    async fn may_break<G: GameMode, U: PlayerHandle>(&self, _bentobox: &Arc<BentoBox<G>>, _pos: BlockPos, _player: Option<&U>) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// A block in the game mode's world was broken.
+    fn on_block_broken<G: GameMode>(&self, _bentobox: &BentoBox<G>, _pos: BlockPos) {}
+
     /// A new island has just been built.
     fn on_island_created<G: GameMode, P: Platform>(&self, _bentobox: &Arc<BentoBox<G>>, _platform: &P, _island: &Island) {}
 
@@ -131,6 +161,17 @@ pub trait AddonSet: Send + Sync + Sized + 'static {
         id: &str,
         click: Click,
     ) -> bool;
+    fn permissions(&self) -> Vec<(&'static str, &'static str, bool)>;
+    async fn on_sign_change<G: GameMode, P: Platform>(
+        &self,
+        bentobox: &Arc<BentoBox<G>>,
+        platform: &P,
+        player: &P::Player,
+        pos: BlockPos,
+        lines: &[String],
+    ) -> Option<Vec<String>>;
+    async fn may_break<G: GameMode, U: PlayerHandle>(&self, bentobox: &Arc<BentoBox<G>>, pos: BlockPos, player: Option<&U>) -> Result<(), String>;
+    fn on_block_broken<G: GameMode>(&self, bentobox: &BentoBox<G>, pos: BlockPos);
     fn on_island_created<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island);
     fn on_island_removed<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island);
     fn request<G: GameMode>(&self, bentobox: &BentoBox<G>, key: &str, island: &Island) -> Option<String>;
@@ -219,6 +260,37 @@ macro_rules! addon_set {
                 false
             }
 
+            fn permissions(&self) -> Vec<(&'static str, &'static str, bool)> {
+                let mut all: Vec<(&'static str, &'static str, bool)> = Vec::new();
+                $(all.extend(self.$index.permissions());)*
+                all
+            }
+
+            async fn on_sign_change<G: GameMode, P: Platform>(
+                &self,
+                bentobox: &Arc<BentoBox<G>>,
+                platform: &P,
+                player: &P::Player,
+                pos: BlockPos,
+                lines: &[String],
+            ) -> Option<Vec<String>> {
+                // Each addon sees what the one before it made of the sign.
+                let mut changed: Option<Vec<String>> = None;
+                $(if let Some(new) = self.$index.on_sign_change(bentobox, platform, player, pos, changed.as_deref().unwrap_or(lines)).await {
+                    changed = Some(new);
+                })*
+                changed
+            }
+
+            async fn may_break<G: GameMode, U: PlayerHandle>(&self, bentobox: &Arc<BentoBox<G>>, pos: BlockPos, player: Option<&U>) -> Result<(), String> {
+                $(self.$index.may_break(bentobox, pos, player).await?;)*
+                Ok(())
+            }
+
+            fn on_block_broken<G: GameMode>(&self, bentobox: &BentoBox<G>, pos: BlockPos) {
+                $(self.$index.on_block_broken(bentobox, pos);)*
+            }
+
             fn on_island_created<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island) {
                 $(self.$index.on_island_created(bentobox, platform, island);)*
             }
@@ -251,6 +323,65 @@ impl<G: GameMode> BentoBox<G> {
     /// The addon of type `T`, if it runs with this game mode.
     pub fn addon<T: Addon>(&self) -> Option<&T> {
         self.addons.get::<T>()
+    }
+
+    /// Permissions that are not a command's, the framework's and the addons', as
+    /// `(node, description, allowed by default)`.
+    pub fn extra_permissions(&self) -> Vec<(&'static str, &'static str, bool)> {
+        let mut all: Vec<(&'static str, &'static str, bool)> =
+            crate::commands::EXTRA_PERMISSIONS.iter().map(|(node, description)| (*node, *description, false)).collect();
+        all.extend(self.addons.permissions());
+        all
+    }
+
+    /// A player wrote on a sign: see [`Addon::on_sign_change`]. Returns the lines to put
+    /// on the sign in place of theirs, if an addon changes them.
+    pub async fn sign_changed<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player, world: &str, pos: BlockPos, lines: &[String]) -> Option<Vec<String>> {
+        if world != self.game_mode.settings().world_name {
+            return None;
+        }
+        self.addons.on_sign_change(self, platform, player, pos, lines).await
+    }
+
+    /// Runs `then` once the chunk at `pos` is loaded, with `true`, or with `false` if it
+    /// does not load in time or the world is gone. The chunk is no longer held when
+    /// `then` runs, so it must read what it needs before it waits on anything.
+    pub fn with_chunk<P, F, Fut>(self: &Arc<Self>, platform: &P, world: &str, pos: BlockPos, then: F)
+    where
+        P: Platform,
+        F: FnOnce(P, bool) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + 'static,
+    {
+        if let Some(world) = platform.world(world) {
+            let chunk = (pos.x >> 4, pos.z >> 4);
+            world.request_chunks(chunk, chunk);
+        }
+        Self::with_chunk_later(platform, world.to_string(), pos, 0, then);
+    }
+
+    fn with_chunk_later<P, F, Fut>(platform: &P, world_name: String, pos: BlockPos, tries: u32, then: F)
+    where
+        P: Platform,
+        F: FnOnce(P, bool) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + 'static,
+    {
+        platform.run_later(
+            1,
+            Box::new(move |platform: P| {
+                Box::pin(async move {
+                    let chunk = (pos.x >> 4, pos.z >> 4);
+                    let Some(world) = platform.world(&world_name) else { return then(platform, false).await };
+                    let loaded = world.chunks_loaded(chunk, chunk);
+                    if !loaded && tries < crate::bentobox::MAX_CHUNK_WAIT_TICKS {
+                        return Self::with_chunk_later(&platform, world_name, pos, tries + 1, then);
+                    }
+                    // Let go first: `then` owns the platform from here, and what it reads
+                    // it reads before the server has a chance to unload anything.
+                    world.release_chunks(chunk, chunk);
+                    then(platform, loaded).await;
+                })
+            }),
+        );
     }
 
     /// Asks the addons a question about an island: see [`Addon::request`].

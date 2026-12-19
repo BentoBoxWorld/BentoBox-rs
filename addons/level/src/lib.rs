@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
-    Addon, BentoBox, Button, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform, PlayerHandle, PlayerId, Root,
+    Addon, BentoBox, Button, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform, PlayerHandle, PlayerId, Root,
     WorldAccess,
 };
 use serde::{Deserialize, Serialize};
@@ -415,14 +415,15 @@ impl Level {
                         members.push_str(&tr("buttons.island.member", &[("player", &bentobox.name_of(member))]));
                     }
                 }
-                Some(
-                    Button::new("minecraft:player_head", &tr("buttons.island.name", &[("name", &name)]))
-                        .var("name", &name)
-                        .var("owner", &tr("buttons.island.owner", &[("player", &owner)]))
-                        .var("members", &members)
-                        .var("place", &tr("buttons.island.place", &[("number", &place.to_string())]))
-                        .var("level", &tr("buttons.island.level", &[("number", &self.format(*level))])),
-                )
+                let head = Button::new("minecraft:player_head", &tr("buttons.island.name", &[("name", &name)]))
+                    .var("name", &name)
+                    .var("owner", &tr("buttons.island.owner", &[("player", &owner)]))
+                    .var("members", &members)
+                    .var("place", &tr("buttons.island.place", &[("number", &place.to_string())]))
+                    .var("level", &tr("buttons.island.level", &[("number", &self.format(*level))]));
+                // With the Warps addon, a click goes to the owner's warp sign.
+                let has_warp = bentobox.request("has-warp", island).as_deref() == Some("true");
+                Some(if has_warp { head.id(&format!("warp:{owner}")) } else { head })
             }
             // The fallback of a place nobody holds.
             "" => Some(Button::new("minecraft:lime_stained_glass_pane", " ").var("name", &place.to_string())),
@@ -616,6 +617,22 @@ impl Addon for Level {
 
     fn load_warnings(&self) -> Vec<String> {
         self.warnings.clone()
+    }
+
+    async fn on_panel_click<G: GameMode, P: Platform>(
+        &self,
+        bentobox: &Arc<BentoBox<G>>,
+        platform: &P,
+        player: &P::Player,
+        _panel: &Panel,
+        id: &str,
+        click: Click,
+    ) {
+        // The top ten's heads: the Warps addon's warp command does the work.
+        if let (Some(owner), Click::Left) = (id.strip_prefix("warp:"), click) {
+            platform.close_panel(player).await;
+            bentobox.command(platform, player, Root::Player, &["warp", owner]).await;
+        }
     }
 
     fn on_island_created<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island) {

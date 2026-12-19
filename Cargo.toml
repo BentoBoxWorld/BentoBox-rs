@@ -1,8 +1,8 @@
 # BentoBox-rs workspace. Build the plugin with ./build.sh; test with `cargo test`.
 [workspace]
 resolver = "3"
-members = ["core", "pumpkin", "gamemodes/oneblock", "addons/level", "plugin"]
-default-members = ["core", "gamemodes/oneblock", "addons/level"]
+members = ["core", "pumpkin", "gamemodes/oneblock", "addons/level", "addons/warps", "plugin"]
+default-members = ["core", "gamemodes/oneblock", "addons/level", "addons/warps"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,6 +15,7 @@ bentobox-core = { path = "core" }
 bentobox-pumpkin = { path = "pumpkin" }
 bentobox-oneblock = { path = "gamemodes/oneblock" }
 bentobox-level = { path = "addons/level" }
+bentobox-warps = { path = "addons/warps" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"

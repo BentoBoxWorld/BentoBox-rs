@@ -57,12 +57,20 @@ commands do not exist yet.
   `levelstatus`, `top` and `top remove`. A phase's `level` requirement and the
   `[level]` placeholder in phase commands use it. Files are in
   `plugins/data/bentobox/level/`.
+- **Welcome Warp Signs** addon: a sign whose first line is `[Welcome]`, placed on your
+  island, makes your warp (the line turns green; red if it was refused). `/ob warp
+  <player>` goes to one, `/ob warps` opens the panel laid out by Java's
+  `warps_panel.yml`, `/ob togglewarp` hides or shows yours. One warp each; a new sign
+  takes over from the old one. Only the owner, or a player with `mod.removesign`, can
+  break a warp sign. With Level, `warplevelrestriction` in `warps/config.yml` sets the
+  island level needed, and the top ten's heads warp to their owners' signs.
 - Players who log out in the game world come back to it.
 
 ## Not done yet
 
 MythicMobs bosses in finales; a finale boss can still change blocks (creepers, withers); the bank and economy phase requirements;
-Level's top ten by day, week and month, its detail, donation and value panels, death
+Warps' `PLACE_WARP` flag (team members may place signs), warps in other worlds and on
+maps, and turning an old sign red when a new one replaces it; Level's top ten by day, week and month, its detail, donation and value panels, death
 penalties, underwater multiplier, chest contents, nether and end, and custom formulas; the
 the settings menu's other tabs (island and world settings);
 most admin commands.
@@ -91,7 +99,8 @@ wrong-argument messages and confirmation for all of them:
 An addon is a feature that works with any game mode, such as Level. It implements `Addon`
 (`core/src/addons.rs`) and gets what a game mode gets: commands in the game mode's command
 trees, locale files (`locales/<Addon>/`), panel templates and config in its own data
-folder (`<addon>/`), clicks on its panels, and hooks for islands made and removed. A game
+folder (`<addon>/`), clicks on its panels, its own permissions, and hooks for islands
+made and removed, signs written and blocks broken. A game
 mode and other addons ask it questions with `bentobox.request("level", &island)` without
 depending on its crate.
 
@@ -99,7 +108,7 @@ The plugin binary names the addons that run with a game mode as a tuple, so neit
 depends on the other:
 
 ```rust
-bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlockWith<(bentobox_level::Level,)>);
+bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlockWith<(bentobox_level::Level, bentobox_warps::Warps)>);
 ```
 
 ## Writing a game mode
@@ -157,6 +166,7 @@ to `plugins/data/bentobox/locales/`, where admins can edit them.
 | `core/` | The framework: islands, grid, ranks, flags, storage, locales. Knows nothing about Pumpkin. |
 | `gamemodes/oneblock/` | The OneBlock game mode and its phase files (`resources/`). |
 | `addons/level/` | The Level addon: island levels and the top ten. |
+| `addons/warps/` | The Welcome Warp Signs addon. |
 | `pumpkin/` | The adapter: the only crate that uses Pumpkin's plugin API. |
 | `plugin/` | Builds `bentobox.wasm`. Cargo features choose the game modes and addons. |
 

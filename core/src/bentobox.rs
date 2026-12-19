@@ -54,7 +54,7 @@ static CORE_PANELS: [(&str, &str); 1] = [("settings_panel", include_str!("../pan
 static CORE_LOCALES_RS: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales-rs");
 
 /// How long to wait for an island's chunk before giving up (10 seconds).
-const MAX_CHUNK_WAIT_TICKS: u32 = 200;
+pub(crate) const MAX_CHUNK_WAIT_TICKS: u32 = 200;
 
 /// A player on their way to an island, waiting for its chunk.
 struct Arrival {
@@ -346,6 +346,9 @@ impl<G: GameMode> BentoBox<G> {
     /// Asks the game mode whether a block may be broken at all. See
     /// [`GameMode::may_break`]. Call before [`block_break`](Self::block_break).
     pub async fn may_break<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, world: &str, pos: BlockPos, player: Option<&U>) -> Result<(), String> {
+        if world == self.game_mode.settings().world_name {
+            self.addons.may_break(self, pos, player).await?;
+        }
         match self.island_at(world, pos) {
             Some(island) => self.game_mode.may_break(self, platform, &island, pos, player).await,
             None => Ok(()),
@@ -358,6 +361,7 @@ impl<G: GameMode> BentoBox<G> {
         if world != settings.world_name {
             return BreakOutcome::Allow;
         }
+        self.addons.on_block_broken(self, pos);
         let island = self.islands.lock().unwrap().island_at(world, pos.x, pos.z, settings).cloned();
         match island {
             Some(island) => self.game_mode.on_block_break(&island, pos),
@@ -365,7 +369,7 @@ impl<G: GameMode> BentoBox<G> {
         }
     }
 
-    pub(crate) fn island_at(&self, world: &str, pos: BlockPos) -> Option<Island> {
+    pub fn island_at(&self, world: &str, pos: BlockPos) -> Option<Island> {
         let settings = self.game_mode.settings();
         if world != settings.world_name {
             return None;

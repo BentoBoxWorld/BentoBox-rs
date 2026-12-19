@@ -1,0 +1,60 @@
+---
+warp:
+  help:
+    description: teleportuje cię do tabliczki innego gracza
+    parameters: "<gracz>"
+warps:
+  deactivate: <red>Stary teleport został zdezaktywowany!</red>
+  error:
+    does-not-exist: <red>Ten teleport nie istnieje.</red>
+    no-permission: <red>Brak uprawnień!</red>
+    no-remove: <red>Nie możesz usunąć tej tabliczki!</red>
+    no-warps-yet: <red>Nie ma jeszcze stworzonych teleportów.</red>
+    not-enough-level: <red>Twój poziom wyspy nie jest wystarczająco wysoki!</red>
+    not-on-island: <red>Musisz być na wyspie, by to zrobić.</red>
+    not-safe: <red>Ten teleport nie jest bezpieczny!</red>
+    your-level-is: <red>Twój poziom wyspy to [level], a musi wynosić co najmniej [required]. Użyj komendy /is level.</red>
+    not-correct-rank: <red>Nie masz odpowiedniej rangi, aby ustawić warp!</red>
+  help:
+    description: otwiera panel warpów
+  player-warped: <dark_green>[name] teleportował się do twojej tabliczki!</dark_green>
+  sign-removed: <red>Usunięto tabliczkę!</red>
+  success: <green>Sukces!</green>
+  warpTip: <gold>Postaw tabliczkę z napisem [text]</gold>
+  warpToPlayersSign: <gold>Teleportowanie do tabliczki gracza [player]</gold>
+  gui:
+    titles:
+      warp-title: <black><bold>Lista dostępnych wysp</bold></black>
+    buttons:
+      previous:
+        name: <white><bold>Poprzednia strona</bold></white>
+        description: <gray>Przełącz na stronę [number]</gray>
+      next:
+        name: <white><bold>następna strona</bold></white>
+        description: <gray>Przełącz na stronę [number]</gray>
+      warp:
+        name: <white><bold>[name]</bold></white>
+        description: "[sign_text]"
+      random:
+        name: <white><bold>Losowa wyspa</bold></white>
+        description: <gray>Hmm, gdzie się pojawię?</gray>
+    tips:
+      click-to-previous: <yellow>Kliknij </yellow><gray>, aby wyświetlić poprzednią stronę.</gray>
+      click-to-next: <yellow>Kliknij </yellow><gray>, aby wyświetlić następną stronę.</gray>
+      click-to-warp: <yellow>Kliknij </yellow><gray>, aby przenieść.</gray>
+  conversations:
+    prefix: '<gold><bold>[BentoBox]: </bold></gold><reset>'
+togglewarp:
+  help:
+    description: przełącz tabliczkę warp
+  enabled: <green>Twój warp jest teraz widoczny!</green>
+  disabled: <red>Twój warp jest teraz ukryty!</red>
+  error:
+    no-permission: <red>Brak uprawnień!</red>
+    generic: <red>Wystąpił błąd podczas przełączania twojego warpu.</red>
+    no-warp: <red>Nie masz warpu do przełączenia!</red>
+protection:
+  flags:
+    PLACE_WARP:
+      name: Ustaw Warp
+      description: Zezwól na postawienie tabliczki warp

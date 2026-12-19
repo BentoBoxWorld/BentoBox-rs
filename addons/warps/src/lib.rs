@@ -1,0 +1,643 @@
+//! Welcome Warp Signs: a player makes a warp to their island by placing a sign with
+//! `[Welcome]` on its first line. Others go there with the warp command or from the warps
+//! panel. A port of Java BentoBox's Warps addon, with its `config.yml`, locale files and
+//! warps panel.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use bentobox_core::ranks::RanksManager;
+use bentobox_core::safety::safe_spot_near;
+use bentobox_core::storage::{self, Storage};
+use bentobox_core::templates::ButtonTemplate;
+use bentobox_core::{
+    Addon, BentoBox, BlockPos, Button, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform, PlayerHandle,
+    PlayerId, Root, WorldAccess,
+};
+use serde::{Deserialize, Serialize};
+use serde_yaml_ng::Value;
+
+/// The table warps are saved in, one record for each player's warp.
+const TABLE: &str = "Warps";
+/// The colours that mark a sign as a warp, and as one that was refused.
+const ACTIVE: &str = "§a";
+const REFUSED: &str = "§c";
+
+static CONFIG: &str = include_str!("../resources/config.yml");
+static LOCALES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales");
+
+/// The settings in `config.yml` that this port uses.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Config {
+    /// The island level a player needs to make a warp. Needs the Level addon.
+    pub warp_level_restriction: i64,
+    /// What the first line of a sign must say.
+    pub welcome_line: String,
+    /// Game modes the addon stays out of.
+    pub disabled_game_modes: Vec<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { warp_level_restriction: 10, welcome_line: "[Welcome]".into(), disabled_game_modes: Vec::new() }
+    }
+}
+
+impl Config {
+    fn parse(yaml: &str) -> Result<Self, String> {
+        let root: Value = serde_yaml_ng::from_str(yaml).map_err(|e| format!("config.yml: {e}"))?;
+        let mut config = Self::default();
+        if let Some(level) = root.get("warplevelrestriction").and_then(Value::as_i64) {
+            config.warp_level_restriction = level;
+        }
+        if let Some(line) = root.get("welcomeLine").and_then(Value::as_str).filter(|line| !line.trim().is_empty()) {
+            config.welcome_line = line.trim().to_string();
+        }
+        if let Some(Value::Sequence(names)) = root.get("disabled-gamemodes") {
+            config.disabled_game_modes = names.iter().filter_map(|n| n.as_str().map(str::to_string)).collect();
+        }
+        Ok(config)
+    }
+}
+
+/// A player's warp sign.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Warp {
+    pub owner: PlayerId,
+    pub world: String,
+    pub pos: BlockPos,
+    /// False when the owner has hidden it with the togglewarp command.
+    pub enabled: bool,
+    /// The sign's other lines, shown in the warps panel.
+    #[serde(default)]
+    pub text: Vec<String>,
+}
+
+pub struct Warps {
+    config: Config,
+    /// False in a game mode the config turns the addon off for.
+    enabled: bool,
+    storage: Arc<dyn Storage>,
+    warps: Mutex<BTreeMap<PlayerId, Warp>>,
+    warnings: Vec<String>,
+}
+
+/// A sign line without colour codes, as the player typed it.
+fn plain(line: &str) -> String {
+    let mut out = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '§' {
+            chars.next();
+        } else {
+            out.push(c);
+        }
+    }
+    out.trim().to_string()
+}
+
+impl Warps {
+    pub fn new(config: Config, storage: Arc<dyn Storage>) -> Result<Self, String> {
+        let saved = storage::load_all::<Warp>(&*storage, TABLE).map_err(|e| format!("loading {TABLE}: {e}"))?;
+        Ok(Self {
+            config,
+            enabled: true,
+            storage,
+            warps: Mutex::new(saved.into_iter().map(|w| (w.owner.clone(), w)).collect()),
+            warnings: Vec::new(),
+        })
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// A player's warp, if they have one.
+    pub fn warp_of(&self, owner: &PlayerId) -> Option<Warp> {
+        self.warps.lock().unwrap().get(owner).cloned()
+    }
+
+    /// The warp whose sign is at `pos`.
+    pub fn warp_at(&self, world: &str, pos: BlockPos) -> Option<Warp> {
+        self.warps.lock().unwrap().values().find(|w| w.pos == pos && w.world == world).cloned()
+    }
+
+    /// The warps players can use, with their owners' names, in name order.
+    pub fn listed<G: GameMode>(&self, bentobox: &BentoBox<G>) -> Vec<(String, Warp)> {
+        let mut all: Vec<(String, Warp)> =
+            self.warps.lock().unwrap().values().filter(|w| w.enabled).map(|w| (bentobox.name_of(&w.owner), w.clone())).collect();
+        all.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        all
+    }
+
+    fn save(&self, warp: &Warp) {
+        let _ = storage::save(&*self.storage, TABLE, &warp.owner.0, warp);
+    }
+
+    fn remove(&self, owner: &PlayerId) -> Option<Warp> {
+        let removed = self.warps.lock().unwrap().remove(owner);
+        if removed.is_some() {
+            let _ = self.storage.delete(TABLE, &owner.0);
+        }
+        removed
+    }
+
+    /// Sends a player to a warp: loads the sign's chunk, checks the sign is still there
+    /// and that there is somewhere safe to stand by it, then teleports.
+    fn warp_to<G: GameMode, P: Platform, U: PlayerHandle>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, player: &U, warp: Warp) {
+        let (this, id) = (bentobox.clone(), player.id());
+        bentobox.with_chunk(platform, &warp.world.clone(), warp.pos, move |platform: P, loaded| async move {
+            let (Some(warps), Some(player)) = (this.addon::<Warps>(), platform.player(&id)) else { return };
+            let Some(world) = platform.world(&warp.world).filter(|_| loaded) else {
+                return this.tell(&player, "warps.error.not-safe", &[]);
+            };
+            // The sign may have gone without anybody breaking it, and its owner may have
+            // left the island it is on.
+            let island = this.island_at(&warp.world, warp.pos);
+            let still_theirs = island.as_ref().is_some_and(|island| island.is_team_member(&warp.owner));
+            if !world.get_block(warp.pos).ends_with("_sign") || !still_theirs {
+                warps.remove(&warp.owner);
+                return this.tell(&player, "warps.error.does-not-exist", &[]);
+            }
+            if island.is_some_and(|island| island.rank_of(&id) == RanksManager::BANNED_RANK) {
+                return this.tell(&player, "commands.island.ban.you-are-banned", &[]);
+            }
+            let Some(spot) = safe_spot_near(&world, warp.pos) else {
+                return this.tell(&player, "warps.error.not-safe", &[]);
+            };
+            if platform.teleport(&player, &warp.world, spot).await.is_err() {
+                return this.tell(&player, "warps.error.not-safe", &[]);
+            }
+            world.play_sound(spot, "minecraft:entity.bat.takeoff", 1.0, 1.0);
+            this.tell(&player, "warps.warpToPlayersSign", &[("player", &this.name_of(&warp.owner))]);
+            if let Some(owner) = platform.player(&warp.owner).filter(|_| warp.owner != id) {
+                let gamemode = this.game_mode.settings().friendly_name.clone();
+                this.tell(&owner, "warps.player-warped", &[("name", &this.name_of(&id)), ("gamemode", &gamemode)]);
+            }
+        });
+    }
+
+    /// The warps panel, laid out by the `warps_panel` template. Its button types are
+    /// `WARP` (the next warp), `PREVIOUS`, `NEXT` and `RANDOM`.
+    fn panel<G: GameMode>(&self, bentobox: &BentoBox<G>, language: &str, page: usize) -> Panel {
+        let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(language, &format!("warps.gui.{key}"), vars);
+        let warps = self.listed(bentobox);
+        let per_page = bentobox.template("warps_panel").map_or(0, |t| t.count("WARP")).max(1);
+        let pages = warps.len().div_ceil(per_page).max(1);
+        let page = page.min(pages - 1);
+        let turn = |button: &ButtonTemplate, which: &str, to: usize| {
+            let number = (to + 1).to_string();
+            let mut arrow = Button::new("minecraft:arrow", &tr(&format!("buttons.{which}.name"), &[])).var("number", &number).id(&format!("page:{to}"));
+            if button.data("indexing") == Some("true") {
+                arrow.count = u8::try_from(to + 1).unwrap_or(64).min(64);
+            }
+            arrow
+        };
+        bentobox.build_panel("warps_panel", &Self::panel_name("warps"), &page.to_string(), language, &[], |button, nth| match button.kind().as_str() {
+            "WARP" => {
+                let (name, warp) = warps.get(page * per_page + nth)?;
+                let text = warp.text.iter().filter(|line| !line.is_empty()).cloned().collect::<Vec<_>>().join("\n");
+                Some(Button::new("minecraft:player_head", name).var("name", name).var("sign_text", &text).id(&format!("warp:{}", warp.owner)))
+            }
+            "PREVIOUS" if page > 0 => Some(turn(button, "previous", page - 1)),
+            "NEXT" if page + 1 < pages => Some(turn(button, "next", page + 1)),
+            "RANDOM" if warps.len() > 1 => Some(Button::new("minecraft:dropper", &tr("buttons.random.name", &[])).id("random")),
+            _ => None,
+        })
+    }
+}
+
+impl Addon for Warps {
+    const NAME: &'static str = "Warps";
+
+    fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String> {
+        let dir = env.data_dir.join("warps");
+        let mut warnings = Vec::new();
+        let text = if env.data_dir.is_dir() {
+            let path = dir.join("config.yml");
+            std::fs::read_to_string(&path).unwrap_or_else(|_| {
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::fs::write(&path, CONFIG);
+                CONFIG.to_string()
+            })
+        } else {
+            CONFIG.to_string()
+        };
+        let config = Config::parse(&text).unwrap_or_else(|e| {
+            warnings.push(format!("{e}; using the default settings"));
+            Config::default()
+        });
+        let enabled = !config.disabled_game_modes.iter().any(|name| name.eq_ignore_ascii_case(game_mode.name()));
+        Ok(Self { enabled, warnings, ..Self::new(config, env.storage.clone())? })
+    }
+
+    fn commands(&self, root: Root) -> Vec<CommandSpec> {
+        if !self.enabled || root == Root::Admin {
+            return Vec::new();
+        }
+        vec![
+            CommandSpec::addon("warp", "island.warp", true, "Warps:warp", "warp.help").completing(&[Completes::GameMode]),
+            CommandSpec::addon("warps", "island.warps", true, "Warps:warps", "warps.help"),
+            CommandSpec::addon("togglewarp", "island.togglewarp", true, "Warps:toggle", "togglewarp.help"),
+        ]
+    }
+
+    fn permissions(&self) -> Vec<(&'static str, &'static str, bool)> {
+        vec![("island.addwarp", "may make a welcome warp sign", true), ("mod.removesign", "may break other players' warp signs", false)]
+    }
+
+    fn complete<G: GameMode>(&self, bentobox: &BentoBox<G>, name: &str, _index: usize) -> Vec<String> {
+        match name {
+            "warp" => self.listed(bentobox).into_iter().map(|(name, _)| name).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    async fn command<G: GameMode, P: Platform, U: PlayerHandle>(
+        &self,
+        name: &str,
+        bentobox: &Arc<BentoBox<G>>,
+        call: &CommandCall<'_, P, U>,
+    ) -> Result<(), Fail> {
+        let tell = |key: &str, vars: &[(&str, &str)]| bentobox.tell(call.user, key, vars);
+        match (name, call.args) {
+            ("warp", [wanted]) => {
+                let warps = self.listed(bentobox);
+                if warps.is_empty() {
+                    return Err(Fail::key("warps.error.no-warps-yet", &[]));
+                }
+                // The name, or the start of one if only one warp starts so.
+                let lower = wanted.to_lowercase();
+                let exact = warps.iter().find(|(name, _)| name.to_lowercase() == lower);
+                let mut starting = warps.iter().filter(|(name, _)| name.to_lowercase().starts_with(&lower));
+                let found = exact.or_else(|| starting.next().filter(|_| starting.next().is_none()));
+                let (_, warp) = found.ok_or_else(|| Fail::key("warps.error.does-not-exist", &[]))?;
+                self.warp_to(bentobox, call.platform, call.user, warp.clone());
+                Ok(())
+            }
+            ("warps", []) => {
+                if self.listed(bentobox).is_empty() {
+                    tell("warps.error.no-warps-yet", &[]);
+                    tell("warps.warpTip", &[("text", &self.config.welcome_line)]);
+                } else if let Some(player) = call.platform.player(&call.user.id()) {
+                    let panel = self.panel(bentobox, &player.locale(), 0);
+                    bentobox.open_panel(call.platform, &player, panel).await;
+                }
+                Ok(())
+            }
+            ("toggle", []) => {
+                let id = call.user.id();
+                let toggled = {
+                    let mut warps = self.warps.lock().unwrap();
+                    warps.get_mut(&id).map(|warp| {
+                        warp.enabled = !warp.enabled;
+                        warp.clone()
+                    })
+                };
+                let warp = toggled.ok_or_else(|| Fail::key("togglewarp.error.no-warp", &[]))?;
+                self.save(&warp);
+                tell(if warp.enabled { "togglewarp.enabled" } else { "togglewarp.disabled" }, &[]);
+                Ok(())
+            }
+            _ => Err(Fail::Usage),
+        }
+    }
+
+    fn locales(&self) -> Vec<(&'static str, &'static str)> {
+        let files = LOCALES.files().filter(|f| f.path().extension().is_some_and(|e| e == "yml"));
+        files.filter_map(|f| Some((f.path().file_stem()?.to_str()?, f.contents_utf8()?))).collect()
+    }
+
+    fn panels(&self) -> Vec<(&'static str, &'static str)> {
+        vec![("warps_panel", include_str!("../panels/warps_panel.yml"))]
+    }
+
+    fn load_warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
+
+    async fn on_panel_click<G: GameMode, P: Platform>(
+        &self,
+        bentobox: &Arc<BentoBox<G>>,
+        platform: &P,
+        player: &P::Player,
+        panel: &Panel,
+        id: &str,
+        _click: Click,
+    ) {
+        if let Some(page) = id.strip_prefix("page:") {
+            let panel = self.panel(bentobox, &player.locale(), page.parse().unwrap_or(0));
+            return bentobox.open_panel(platform, player, panel).await;
+        }
+        let warp = match id.strip_prefix("warp:") {
+            Some(owner) => self.warp_of(&PlayerId(owner.to_string())).filter(|w| w.enabled),
+            // Any warp but the player's own.
+            None if id == "random" => {
+                let others: Vec<Warp> = self.listed(bentobox).into_iter().map(|(_, w)| w).filter(|w| w.owner != player.id()).collect();
+                (!others.is_empty()).then(|| others[(platform.now_ms() % others.len() as u64) as usize].clone())
+            }
+            None => return,
+        };
+        let _ = panel;
+        platform.close_panel(player).await;
+        match warp {
+            Some(warp) => self.warp_to(bentobox, platform, player, warp),
+            None => bentobox.tell(player, "warps.error.does-not-exist", &[]),
+        }
+    }
+
+    async fn on_sign_change<G: GameMode, P: Platform>(
+        &self,
+        bentobox: &Arc<BentoBox<G>>,
+        _platform: &P,
+        player: &P::Player,
+        pos: BlockPos,
+        lines: &[String],
+    ) -> Option<Vec<String>> {
+        if !self.enabled {
+            return None;
+        }
+        let world = bentobox.game_mode.settings().world_name.clone();
+        let first = lines.first().map(|line| plain(line)).unwrap_or_default();
+        if !first.eq_ignore_ascii_case(&self.config.welcome_line) {
+            // A warp sign that no longer says so is no longer a warp.
+            if let Some(warp) = self.warp_at(&world, pos) {
+                self.remove(&warp.owner);
+                bentobox.tell(player, "warps.sign-removed", &[]);
+            }
+            return None;
+        }
+        let id = player.id();
+        if !player.has_permission(&bentobox.permission_node("island.addwarp")).await {
+            bentobox.tell(player, "warps.error.no-permission", &[]);
+            return None;
+        }
+        let with_first = |colour: &str| {
+            let mut new = lines.to_vec();
+            new[0] = format!("{colour}{}", self.config.welcome_line);
+            Some(new)
+        };
+        // The sign must be on an island the player is on the team of.
+        // (Java asks the PLACE_WARP flag, which is member rank unless changed.)
+        let Some(island) = bentobox.island_at(&world, pos).filter(|island| island.on_island(pos.x, pos.z)) else {
+            bentobox.tell(player, "warps.error.not-on-island", &[]);
+            return with_first(REFUSED);
+        };
+        if island.rank_of(&id) < RanksManager::MEMBER_RANK {
+            bentobox.tell(player, "warps.error.not-correct-rank", &[]);
+            return with_first(REFUSED);
+        }
+        // With the Level addon, the island must be of a level.
+        let needed = self.config.warp_level_restriction;
+        if let Some(level) = bentobox.request("level", &island).and_then(|level| level.parse::<i64>().ok()).filter(|level| *level < needed) {
+            bentobox.tell(player, "warps.error.not-enough-level", &[]);
+            bentobox.tell(player, "warps.error.your-level-is", &[("level", &level.to_string()), ("required", &needed.to_string())]);
+            return with_first(REFUSED);
+        }
+        // One warp each: a new sign takes over from the old one.
+        if self.warp_of(&id).is_some_and(|old| old.pos != pos) {
+            bentobox.tell(player, "warps.deactivate", &[]);
+        }
+        let warp = Warp { owner: id.clone(), world, pos, enabled: true, text: lines.iter().skip(1).map(|line| plain(line)).collect() };
+        self.save(&warp);
+        self.warps.lock().unwrap().insert(id, warp);
+        bentobox.tell(player, "warps.success", &[]);
+        with_first(ACTIVE)
+    }
+
+    async fn may_break<G: GameMode, U: PlayerHandle>(&self, bentobox: &Arc<BentoBox<G>>, pos: BlockPos, player: Option<&U>) -> Result<(), String> {
+        let world = &bentobox.game_mode.settings().world_name;
+        let (Some(warp), Some(player)) = (self.warp_at(world, pos), player) else { return Ok(()) };
+        if warp.owner != player.id() && !player.has_permission(&bentobox.permission_node("mod.removesign")).await {
+            return Err(bentobox.tr(&player.locale(), "warps.error.no-remove", &[]));
+        }
+        bentobox.tell(player, "warps.sign-removed", &[]);
+        Ok(())
+    }
+
+    fn on_block_broken<G: GameMode>(&self, bentobox: &BentoBox<G>, pos: BlockPos) {
+        if let Some(warp) = self.warp_at(&bentobox.game_mode.settings().world_name, pos) {
+            self.remove(&warp.owner);
+        }
+    }
+
+    fn on_island_removed<G: GameMode>(&self, _bentobox: &BentoBox<G>, island: &Island) {
+        let gone: Vec<PlayerId> = {
+            let warps = self.warps.lock().unwrap();
+            warps.values().filter(|w| w.world == island.world && island.in_island_space(w.pos.x, w.pos.z)).map(|w| w.owner.clone()).collect()
+        };
+        for owner in gone {
+            self.remove(&owner);
+        }
+    }
+
+    fn request<G: GameMode>(&self, _bentobox: &BentoBox<G>, key: &str, island: &Island) -> Option<String> {
+        // Whether the island's owner has a warp others can use.
+        match key {
+            "has-warp" if self.enabled => Some(island.owner.as_ref().is_some_and(|o| self.warp_of(o).is_some_and(|w| w.enabled)).to_string()),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bentobox_core::storage::MemoryStorage;
+    use bentobox_core::testing::{FakePlatform, FakePlayer, FakeWorld, block_on};
+    use bentobox_core::text::to_plain;
+    use bentobox_level::Level;
+    use bentobox_oneblock::OneBlockWith;
+
+    type Mode = OneBlockWith<(Warps,)>;
+
+    fn env(test: &str) -> (Env, std::path::PathBuf) {
+        let data_dir = std::env::temp_dir().join(format!("bentobox-warps-test-{}-{test}", std::process::id()));
+        (Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() }, data_dir)
+    }
+
+    /// OneBlock with Warps on a fake server, and a player with an island.
+    fn loaded(test: &str) -> (Arc<BentoBox<Mode>>, FakePlatform, FakePlayer, Island) {
+        let (env, data_dir) = env(test);
+        let bentobox = Arc::new(BentoBox::<Mode>::load(&env).unwrap());
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let platform = FakePlatform::with_world(FakeWorld::default());
+        let alice = platform.join("alice");
+        bentobox.island_command(&platform, &alice);
+        platform.run_ticks();
+        let island = bentobox.own_island(&alice.id()).ok().unwrap();
+        (bentobox, platform, alice, island)
+    }
+
+    fn run<G: GameMode>(bentobox: &Arc<BentoBox<G>>, platform: &FakePlatform, player: &FakePlayer, words: &[&str]) -> String {
+        block_on(bentobox.command(platform, player, Root::Player, words));
+        platform.run_ticks();
+        to_plain(&player.heard())
+    }
+
+    /// Puts a sign on a block beside the island's centre and has the player write on it.
+    fn write_sign<G: GameMode>(bentobox: &Arc<BentoBox<G>>, platform: &FakePlatform, player: &FakePlayer, island: &Island, dx: i32, lines: [&str; 4]) -> (BlockPos, Option<Vec<String>>) {
+        let world = platform.world.as_ref().unwrap();
+        let pos = BlockPos::new(island.center.x + dx, island.center.y + 1, island.center.z + 2);
+        world.blocks.borrow_mut().insert(BlockPos::new(pos.x, pos.y - 1, pos.z), "minecraft:stone".into());
+        world.blocks.borrow_mut().insert(pos, "minecraft:oak_sign".into());
+        let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        let changed = block_on(bentobox.sign_changed(platform, player, &island.world, pos, &lines));
+        (pos, changed)
+    }
+
+    #[test]
+    fn config_parses() {
+        assert_eq!(Config::parse(CONFIG).unwrap(), Config::default());
+        let config = Config::parse("warplevelrestriction: 0\nwelcomeLine: '[Hi]'\ndisabled-gamemodes: [BSkyBlock]").unwrap();
+        assert_eq!(config, Config { warp_level_restriction: 0, welcome_line: "[Hi]".into(), disabled_game_modes: vec!["BSkyBlock".into()] });
+        assert_eq!(plain("§a[Welcome] "), "[Welcome]");
+    }
+
+    #[test]
+    fn a_welcome_sign_makes_a_warp_others_can_use() {
+        let (bentobox, platform, alice, island) = loaded("warp");
+        let warps = bentobox.addon::<Warps>().unwrap();
+        let bob = platform.join("bob");
+        // Nothing to warp to yet.
+        let heard = run(&bentobox, &platform, &bob, &["warps"]);
+        assert!(heard.contains("There are no warps available yet") && heard.contains("Place a warp sign with [Welcome] on the top"), "{heard}");
+
+        // Any other sign is left alone.
+        let (_, changed) = write_sign(&bentobox, &platform, &alice, &island, 1, ["Hello", "", "", ""]);
+        assert_eq!(changed, None);
+        assert!(warps.warp_of(&alice.id()).is_none());
+
+        let (pos, changed) = write_sign(&bentobox, &platform, &alice, &island, 1, ["[WELCOME]", "Come in", "", "Free cake"]);
+        assert_eq!(changed.unwrap()[0], "§a[Welcome]");
+        assert!(to_plain(&alice.heard()).contains("Success!"));
+        let warp = warps.warp_of(&alice.id()).unwrap();
+        assert_eq!((warp.pos, warp.enabled, warp.text.clone()), (pos, true, vec!["Come in".to_string(), String::new(), "Free cake".to_string()]));
+
+        // Bob warps by the start of the name and lands on the sign's block.
+        let heard = run(&bentobox, &platform, &bob, &["warp", "ali"]);
+        assert!(heard.contains("Warping to alice's sign"), "{heard}");
+        assert_eq!(bob.at.borrow().clone(), Some((island.world.clone(), [f64::from(pos.x) + 0.5, f64::from(pos.y), f64::from(pos.z) + 0.5])));
+        assert!(to_plain(&alice.heard()).contains("bob warped to your OneBlock warp sign!"), "{}", to_plain(&alice.heard()));
+        assert!(platform.world.as_ref().unwrap().requested.borrow().is_empty(), "chunk let go");
+
+        // The panel lists the warp with the sign's text.
+        block_on(bentobox.command(&platform, &bob, Root::Player, &["warps"]));
+        let panel = platform.panels.borrow().get(&bob.id()).cloned().expect("warps panel opened");
+        assert_eq!(panel.name, "Warps:warps");
+        let head = panel.items.iter().find(|i| i.icon == "minecraft:player_head").expect("a warp button");
+        assert_eq!(to_plain(&head.name), "alice");
+        let lore: Vec<String> = head.lore.iter().map(|l| to_plain(l)).collect();
+        assert!(lore.contains(&"Come in".to_string()) && lore.contains(&"Free cake".to_string()), "{lore:?}");
+        *bob.at.borrow_mut() = None;
+        assert!(bentobox.panel_click(&platform, &bob.id(), head.slot, Click::Left), "the head takes clicks");
+        platform.run_ticks();
+        assert!(bob.at.borrow().is_some(), "clicking the head warps");
+
+        // Hidden warps cannot be used.
+        let heard = run(&bentobox, &platform, &alice, &["togglewarp"]);
+        assert!(heard.contains("Your warp is now hidden!"), "{heard}");
+        let heard = run(&bentobox, &platform, &bob, &["warp", "alice"]);
+        assert!(heard.contains("There are no warps available yet"), "{heard}");
+        let heard = run(&bentobox, &platform, &alice, &["togglewarp"]);
+        assert!(heard.contains("Your warp is now visible!"), "{heard}");
+    }
+
+    #[test]
+    fn signs_are_refused_off_the_players_island() {
+        let (bentobox, platform, alice, island) = loaded("refused");
+        let warps = bentobox.addon::<Warps>().unwrap();
+        let bob = platform.join("bob");
+        let (_, changed) = write_sign(&bentobox, &platform, &bob, &island, 1, ["[Welcome]", "", "", ""]);
+        assert_eq!(changed.unwrap()[0], "§c[Welcome]");
+        assert!(to_plain(&bob.heard()).contains("You do not have the correct rank to set a warp!"), "{}", to_plain(&bob.heard()));
+        assert!(warps.warp_of(&bob.id()).is_none());
+        // No warp of your own to toggle.
+        let heard = run(&bentobox, &platform, &bob, &["togglewarp"]);
+        assert!(heard.contains("You do not have a warp to toggle!"), "{heard}");
+        let _ = alice;
+    }
+
+    #[test]
+    fn only_the_owner_or_a_moderator_breaks_a_warp_sign() {
+        let (bentobox, platform, alice, island) = loaded("break");
+        let warps = bentobox.addon::<Warps>().unwrap();
+        let (pos, _) = write_sign(&bentobox, &platform, &alice, &island, 1, ["[Welcome]", "", "", ""]);
+        let bob = platform.join("bob");
+        let refused = block_on(bentobox.may_break(&platform, &island.world, pos, Some(&bob))).unwrap_err();
+        assert_eq!(to_plain(&refused), "You cannot remove that sign!");
+        assert!(warps.warp_of(&alice.id()).is_some());
+        // The owner may, and the warp goes with the sign.
+        assert_eq!(block_on(bentobox.may_break(&platform, &island.world, pos, Some(&alice))), Ok(()));
+        bentobox.block_break(&island.world, pos);
+        assert!(warps.warp_of(&alice.id()).is_none());
+        assert!(to_plain(&alice.heard()).contains("Warp sign removed!"));
+
+        // A second sign takes over from the first, and rewriting a sign ends its warp.
+        let (first, _) = write_sign(&bentobox, &platform, &alice, &island, 1, ["[Welcome]", "", "", ""]);
+        let (second, _) = write_sign(&bentobox, &platform, &alice, &island, -1, ["[Welcome]", "", "", ""]);
+        assert!(to_plain(&alice.heard()).contains("Old warp sign deactivated!"));
+        assert!(warps.warp_at(&island.world, first).is_none());
+        assert_eq!(warps.warp_of(&alice.id()).unwrap().pos, second);
+        let lines: Vec<String> = ["Shop", "", "", ""].iter().map(|l| l.to_string()).collect();
+        block_on(bentobox.sign_changed(&platform, &alice, &island.world, second, &lines));
+        assert!(warps.warp_of(&alice.id()).is_none());
+    }
+
+    #[test]
+    fn a_missing_sign_or_unsafe_spot_stops_the_warp() {
+        let (bentobox, platform, alice, island) = loaded("gone");
+        let warps = bentobox.addon::<Warps>().unwrap();
+        let (pos, _) = write_sign(&bentobox, &platform, &alice, &island, 3, ["[Welcome]", "", "", ""]);
+        let bob = platform.join("bob");
+        let world = platform.world.as_ref().unwrap();
+        // Lava under and around the sign: nowhere to stand.
+        for (dx, dz) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+            for dy in 1..=5 {
+                world.blocks.borrow_mut().insert(BlockPos::new(pos.x + dx, pos.y - dy, pos.z + dz), "minecraft:lava".into());
+            }
+        }
+        let heard = run(&bentobox, &platform, &bob, &["warp", "alice"]);
+        assert!(heard.contains("That warp is not safe!"), "{heard}");
+        assert!(bob.at.borrow().is_none());
+        // The sign goes without being broken by a player.
+        world.blocks.borrow_mut().remove(&pos);
+        let heard = run(&bentobox, &platform, &bob, &["warp", "alice"]);
+        assert!(heard.contains("Oh snap! That warp no longer exists!"), "{heard}");
+        assert!(warps.warp_of(&alice.id()).is_none());
+    }
+
+    #[test]
+    fn with_level_an_island_must_be_of_a_level_and_warps_go_with_the_island() {
+        let (env, data_dir) = env("level");
+        let bentobox = Arc::new(BentoBox::<OneBlockWith<(Level, Warps)>>::load(&env).unwrap());
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let platform = FakePlatform::with_world(FakeWorld::default());
+        let alice = platform.join("alice");
+        bentobox.island_command(&platform, &alice);
+        platform.run_ticks();
+        let island = bentobox.own_island(&alice.id()).ok().unwrap();
+        let warps = bentobox.addon::<Warps>().unwrap();
+
+        let (_, changed) = write_sign(&bentobox, &platform, &alice, &island, 1, ["[Welcome]", "", "", ""]);
+        assert_eq!(changed.unwrap()[0], "§c[Welcome]");
+        let heard = to_plain(&alice.heard());
+        assert!(heard.contains("Your island level is not high enough!"), "{heard}");
+        assert!(heard.contains("Your island level is only 0 and must be higher than 10. Run the level command."), "{heard}");
+
+        // Four diamond blocks make level 12.
+        let world = platform.world.as_ref().unwrap();
+        for i in 0..4 {
+            world.blocks.borrow_mut().insert(BlockPos::new(island.center.x + i, island.center.y + 6, island.center.z - 3), "minecraft:diamond_block".into());
+        }
+        run(&bentobox, &platform, &alice, &["level"]);
+        let (_, changed) = write_sign(&bentobox, &platform, &alice, &island, 1, ["[Welcome]", "", "", ""]);
+        assert_eq!(changed.unwrap()[0], "§a[Welcome]");
+        assert!(warps.warp_of(&alice.id()).is_some());
+
+        // Resetting the island takes the warp with it.
+        run(&bentobox, &platform, &alice, &["reset"]);
+        run(&bentobox, &platform, &alice, &["reset"]);
+        assert!(warps.warp_of(&alice.id()).is_none());
+    }
+}

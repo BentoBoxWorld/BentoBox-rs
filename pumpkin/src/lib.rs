@@ -25,7 +25,7 @@ use pumpkin_plugin_api::events::{
     BlockPlaceEvent, EntityChangeBlockEvent, EntityExplodeEvent, EventHandler, EventPriority, EventRef,
     PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
     PlayerSpawnLocationEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, PlayerDeathEvent,
-    InventoryClickEvent, InventoryCloseEvent,
+    InventoryClickEvent, InventoryCloseEvent, SignChangeEvent,
 };
 use pumpkin_plugin_api::host::common::ClickType;
 use pumpkin_plugin_api::host::gui::Gui;
@@ -164,9 +164,9 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
     let world = server.create_world(settings.world_name.clone(), Dimension::Overworld).await;
     world.set_chunk_generator(register_chunk_generator(VoidGenerator));
 
-    for (permission, description) in bentobox_core::EXTRA_PERMISSIONS {
+    for (permission, description, allowed) in bentobox.extra_permissions() {
         let node = host_node(&bentobox.permission_node(permission));
-        let default = PermissionDefault::Op(PermissionLevel::Two);
+        let default = if allowed { PermissionDefault::Allow } else { PermissionDefault::Op(PermissionLevel::Two) };
         if let Err(e) = context.register_permission(&Permission { node: node.clone(), description: description.to_string(), default, children: vec![] }) {
             warn!("could not register permission {node}: {e}");
         }
@@ -207,6 +207,7 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
     context.register_event_handler(PhysicsHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(ChangeBlockHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(DamageHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler(SignHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     let ambient = bentobox.clone();
     scheduler::schedule_repeating_task(AMBIENT_TICKS, AMBIENT_TICKS, move |server| {
         let bentobox = ambient.clone();
@@ -1089,6 +1090,25 @@ impl<G: GameMode> EventHandler<BlockDamageEvent> for DamageHandler<G> {
         let effects = self.bentobox.block_damage(&world, pos_of(data.block_pos));
         if !effects.is_empty() {
             self.bentobox.apply(&PumpkinPlatform { server }, &world, effects).await;
+        }
+    }
+}
+
+struct SignHandler<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+}
+
+impl<G: GameMode> EventHandler<SignChangeEvent> for SignHandler<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, SignChangeEvent>) {
+        let Ok(data) = event.get() else { return };
+        if data.cancelled {
+            return;
+        }
+        let world = data.target_world.get_name();
+        let Some(player) = server.get_player_by_uuid(data.player.get_id()).map(|player| PumpkinPlayer { player }) else { return };
+        let platform = PumpkinPlatform { server };
+        if let Some(lines) = self.bentobox.sign_changed(&platform, &player, &world, pos_of(data.block_pos), &data.lines).await {
+            let _ = event.update(|e| e.lines = lines);
         }
     }
 }

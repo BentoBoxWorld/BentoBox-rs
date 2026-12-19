@@ -59,6 +59,7 @@ dependencies = [
  "bentobox-level",
  "bentobox-oneblock",
  "bentobox-pumpkin",
+ "bentobox-warps",
 ]
 
 [[package]]
@@ -68,6 +69,19 @@ dependencies = [
  "bentobox-core",
  "pumpkin-plugin-api",
  "tracing",
+]
+
+[[package]]
+name = "bentobox-warps"
+version = "0.1.0"
+dependencies = [
+ "bentobox-core",
+ "bentobox-level",
+ "bentobox-oneblock",
+ "include_dir",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
 ]
 
 [[package]]

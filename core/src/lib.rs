@@ -18,6 +18,7 @@ pub mod locale;
 pub mod panels;
 pub mod platform;
 pub mod ranks;
+pub mod safety;
 pub mod status;
 pub mod storage;
 pub mod templates;

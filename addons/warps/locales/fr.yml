@@ -1,0 +1,60 @@
+---
+warp:
+  help:
+    description: "te téléporte à la pancarte de warp d'un joueur"
+    parameters: "<pseudo>"
+warps:
+  deactivate: <red>Ancienne pancarte de warp désactivée !</red>
+  error:
+    does-not-exist: "<red>Oups ! Ce warp n'existe plus !</red>"
+    no-permission: "<red>Tu n'as pas la permission de faire ça !</red>"
+    no-remove: "<red>Tu ne peux pas retirer cette pancarte !</red>"
+    no-warps-yet: "<red>Il n'y a encore aucun warp disponible</red>"
+    not-enough-level: <red>Le niveau de ton île n'est pas assez élevé !</red>
+    not-on-island: "<red>Tu dois être sur ton île pour faire ça !</red>"
+    not-safe: "<red>Ce warp n'est pas sûr !</red>"
+    your-level-is: "<red>Ton île n'est qu'au niveau [level] et doit dépasser [required]. Lance la commande level.</red>"
+    not-correct-rank: "<red>Tu n'as pas le rang nécessaire pour poser un warp !</red>"
+  help:
+    description: "ouvre le menu des warps"
+  player-warped: "<dark_green>[name] s'est téléporté à ta pancarte de warp [gamemode] !</dark_green>"
+  sign-removed: "<red>Pancarte de warp retirée !</red>"
+  success: "<green>C'est fait !</green>"
+  warpTip: "<gold>Pose une pancarte avec [text] sur la première ligne pour créer un warp</gold>"
+  warpToPlayersSign: "<gold>Téléportation vers la pancarte de [player]</gold>"
+  gui:
+    titles:
+      warp-title: "<black><bold>Pancartes de warp</bold></black>"
+    buttons:
+      previous:
+        name: <white><bold>Page précédente</bold></white>
+        description: "<gray>Aller à la page [number]</gray>"
+      next:
+        name: <white><bold>Page suivante</bold></white>
+        description: "<gray>Aller à la page [number]</gray>"
+      warp:
+        name: <white><bold>[name]</bold></white>
+        description: "[sign_text]"
+      random:
+        name: "<white><bold>Warp aléatoire</bold></white>"
+        description: "<gray>Hmm, où est-ce que je vais atterrir ?</gray>"
+    tips:
+      click-to-previous: "<yellow>Clique </yellow><gray>pour voir la page précédente.</gray>"
+      click-to-next: "<yellow>Clique </yellow><gray>pour voir la page suivante.</gray>"
+      click-to-warp: "<yellow>Clique </yellow><gray>pour te téléporter.</gray>"
+  conversations:
+    prefix: '<gold><bold>[BentoBox]: </bold></gold><reset>'
+togglewarp:
+  help:
+    description: "affiche ou masque ta pancarte de warp"
+  enabled: "<green>Ton warp est maintenant visible !</green>"
+  disabled: "<red>Ton warp est maintenant masqué !</red>"
+  error:
+    no-permission: <red>Tu n'as pas la permission de faire ça !</red>
+    generic: "<red>Une erreur est survenue en changeant la visibilité de ton warp.</red>"
+    no-warp: "<red>Tu n'as pas de warp à afficher ou masquer !</red>"
+protection:
+  flags:
+    PLACE_WARP:
+      name: "Poser un warp"
+      description: "Autorise la pose de pancartes de warp"
