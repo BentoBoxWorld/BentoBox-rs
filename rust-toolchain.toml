@@ -1,0 +1,7 @@
+# Pins the Rust version for local builds, GitHub Actions and Jenkins.
+# rustup reads this file and installs the toolchain, target and tools on first use.
+[toolchain]
+channel = "1.100.1"
+targets = ["wasm32-wasip3"]
+components = ["clippy", "rustfmt"]
+profile = "minimal"
