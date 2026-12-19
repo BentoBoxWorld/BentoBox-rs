@@ -682,23 +682,18 @@ impl WorldAccess for PumpkinWorld {
     }
 
     fn set_sign(&self, pos: BlockPos, front: &[String], back: &[String], glowing: (bool, bool)) {
-        use pumpkin_plugin_api::block_entity::{BlockEntityType, DyeColor, SignText};
-        // A sign has four lines of plain text on each side.
-        let side = |lines: &[String], has_glowing_text| {
-            let mut messages: Vec<String> = lines.iter().map(|line| bentobox_core::text::to_plain(line)).collect();
-            messages.resize(4, String::new());
-            SignText { messages, color: DyeColor::Black, has_glowing_text }
+        // The sign is written as the data the game saves for it, which keeps the colours
+        // of its lines. (Signs set through their own interface take plain text only.)
+        let side = |lines: &[String], glowing: bool| {
+            let line = |n: usize| serde_json::from_str::<serde_json::Value>(&bentobox_core::text::to_json(lines.get(n).map_or("", String::as_str)));
+            let messages: Vec<serde_json::Value> = (0..4).map(|n| line(n).unwrap_or_else(|_| serde_json::json!({ "text": "" }))).collect();
+            serde_json::json!({ "has_glowing_text": glowing, "color": "black", "messages": messages })
         };
-        match self.world.get_block_entity(host_pos(pos)) {
-            Some(BlockEntityType::SignBlockEntity(sign)) => {
-                sign.set_front_text(&side(front, glowing.0));
-                sign.set_back_text(&side(back, glowing.1));
-            }
-            Some(BlockEntityType::HangingSignBlockEntity(sign)) => {
-                sign.set_front_text(&side(front, glowing.0));
-                sign.set_back_text(&side(back, glowing.1));
-            }
-            _ => warn!("no sign at {},{},{} to write on", pos.x, pos.y, pos.z),
+        let hanging = self.world.get_block(host_pos(pos)).name.contains("hanging_sign");
+        let id = if hanging { "minecraft:hanging_sign" } else { "minecraft:sign" };
+        let sign = serde_json::json!({ "id": id, "is_waxed": false, "front_text": side(front, glowing.0), "back_text": side(back, glowing.1) });
+        if let Err(e) = self.world.set_block_entity_nbt(host_pos(pos), &nbt_bytes(&sign)) {
+            warn!("could not write on the sign at {},{},{}: {e}", pos.x, pos.y, pos.z);
         }
     }
 
@@ -1726,29 +1721,67 @@ impl<G: GameMode> EventHandler<PlayerSpawnLocationEvent> for RespawnHandler<G> {
     }
 }
 
-/// A mob spawner's saved data, as the bytes of an unnamed NBT compound:
-/// `{id: "minecraft:mob_spawner", SpawnData: {entity: {id: <entity>}}}`.
-fn spawner_nbt(entity: &str) -> Vec<u8> {
+/// Data in the game's saved form (NBT), as the bytes of an unnamed compound, from the
+/// same data as JSON. True and false become bytes, whole numbers ints, and a list takes
+/// the kind of its first element.
+fn nbt_bytes(compound: &serde_json::Value) -> Vec<u8> {
+    use serde_json::Value;
     const END: u8 = 0;
+    const BYTE: u8 = 1;
+    const INT: u8 = 3;
+    const DOUBLE: u8 = 6;
     const STRING: u8 = 8;
+    const LIST: u8 = 9;
     const COMPOUND: u8 = 10;
+    fn kind(value: &Value) -> u8 {
+        match value {
+            Value::Null => END,
+            Value::Bool(_) => BYTE,
+            Value::Number(n) if n.is_i64() => INT,
+            Value::Number(_) => DOUBLE,
+            Value::String(_) => STRING,
+            Value::Array(_) => LIST,
+            Value::Object(_) => COMPOUND,
+        }
+    }
     fn string(out: &mut Vec<u8>, text: &str) {
         out.extend((text.len() as u16).to_be_bytes());
         out.extend(text.as_bytes());
     }
-    fn named(out: &mut Vec<u8>, kind: u8, name: &str) {
-        out.push(kind);
-        string(out, name);
+    fn payload(out: &mut Vec<u8>, value: &Value) {
+        match value {
+            Value::Null => {}
+            Value::Bool(b) => out.push(u8::from(*b)),
+            Value::Number(n) if n.is_i64() => out.extend((n.as_i64().unwrap_or(0) as i32).to_be_bytes()),
+            Value::Number(n) => out.extend(n.as_f64().unwrap_or(0.0).to_be_bytes()),
+            Value::String(s) => string(out, s),
+            Value::Array(items) => {
+                let of = items.first().map_or(END, kind);
+                let items: Vec<&Value> = items.iter().filter(|item| kind(item) == of).collect();
+                out.push(of);
+                out.extend((items.len() as i32).to_be_bytes());
+                for item in items {
+                    payload(out, item);
+                }
+            }
+            Value::Object(entries) => {
+                for (name, value) in entries.iter().filter(|(_, value)| !value.is_null()) {
+                    out.push(kind(value));
+                    string(out, name);
+                    payload(out, value);
+                }
+                out.push(END);
+            }
+        }
     }
     let mut out = vec![COMPOUND];
-    named(&mut out, STRING, "id");
-    string(&mut out, "minecraft:mob_spawner");
-    named(&mut out, COMPOUND, "SpawnData");
-    named(&mut out, COMPOUND, "entity");
-    named(&mut out, STRING, "id");
-    string(&mut out, entity);
-    out.extend([END, END, END]);
+    payload(&mut out, compound);
     out
+}
+
+/// A mob spawner's saved data.
+fn spawner_nbt(entity: &str) -> Vec<u8> {
+    nbt_bytes(&serde_json::json!({ "id": "minecraft:mob_spawner", "SpawnData": { "entity": { "id": entity } } }))
 }
 
 /// How long a player stands in a nether portal before it takes them, as in the game.
