@@ -439,6 +439,8 @@ impl Platform for PumpkinPlatform {
         let Some(world) = self.server.get_world_by_name(world) else {
             return Err(PlatformError(format!("world {world} is not loaded")));
         };
+        // Someone who is falling keeps their speed through a teleport and would land hard.
+        player.player.set_velocity((0.0, 0.0, 0.0));
         player.player.teleport_world(world, (pos[0], pos[1], pos[2]), None, None).await;
         Ok(())
     }
@@ -1628,6 +1630,8 @@ fn bare_id(item: &str) -> &str {
 
 /// `IronGolem` to `iron_golem`: the name of an API enum's variant as an id.
 fn snake_case(name: &str) -> String {
+    // Some names come with their type in front: `EntityType::Cat`.
+    let name = name.rsplit(':').next().unwrap_or(name);
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_uppercase() && !out.is_empty() {
