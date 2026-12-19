@@ -113,6 +113,30 @@ fn pretty(id: &str) -> String {
     name.split('_').map(word).collect::<Vec<_>>().join(" ")
 }
 
+/// A report of what a phase's blocks hold and how likely each thing is.
+fn sanity(phase: &Phase) -> Vec<String> {
+    let total: u64 = phase.pool.iter().map(|(_, weight)| weight).sum();
+    let mut lines = vec![format!("{} ({} blocks from {}): total weight {total}", phase.name, phase.length, phase.start)];
+    let mut pool: Vec<&(Entry, u64)> = phase.pool.iter().collect();
+    pool.sort_by(|a, b| b.1.cmp(&a.1));
+    for (entry, weight) in pool {
+        let what = match entry {
+            Entry::Block(block) => block.trim_start_matches("minecraft:").to_string(),
+            Entry::Chest => "chest".to_string(),
+            Entry::ChestWith(item) => format!("chest with {}", item.trim_start_matches("minecraft:")),
+            Entry::Mob { entity, .. } => format!("mob {}", entity.trim_start_matches("minecraft:")),
+        };
+        lines.push(format!("  {what}: {:.2}%", *weight as f64 * 100.0 / total.max(1) as f64));
+    }
+    for (rarity, items) in &phase.chests {
+        lines.push(format!("  {rarity:?} chests: {} kinds of item", items.len()));
+    }
+    if total == 0 {
+        lines.push("  Nothing can be chosen in this phase: it has no blocks or mobs!".to_string());
+    }
+    lines
+}
+
 /// How many blocks ahead random blocks are picked, as in Java AOneBlock.
 const MAX_LOOK_AHEAD: usize = 5;
 
@@ -565,15 +589,13 @@ impl GameMode for OneBlock {
                 CommandSpec::game_mode("setcount", "island.setcount", true, "island-setcount", "aoneblock.commands.island.setcount"),
                 CommandSpec::game_mode("bossbar", "island.bossbar", true, "bossbar", "aoneblock.commands.island.bossbar"),
                 CommandSpec::game_mode("actionbar", "island.actionbar", true, "actionbar", "aoneblock.commands.island.actionbar"),
+                CommandSpec::game_mode("respawnblock", "respawn-block", true, "respawn-block", "aoneblock.commands.respawn-block"),
             ],
-            Root::Admin => vec![CommandSpec::game_mode(
-                "setcount",
-                "admin.setcount",
-                false,
-                "setcount",
-                "aoneblock.commands.admin.setcount",
-            )
-            .completing(&[Completes::Players])],
+            Root::Admin => vec![
+                CommandSpec::game_mode("setcount", "admin.setcount", false, "setcount", "aoneblock.commands.admin.setcount")
+                    .completing(&[Completes::Players]),
+                CommandSpec::game_mode("sanity", "admin.sanity", false, "sanity", "aoneblock.commands.admin.sanity"),
+            ],
         }
     }
 
@@ -624,6 +646,48 @@ impl GameMode for OneBlock {
                 tell(&format!("island.{name}.status_{}", if hide { "off" } else { "on" }), &[]);
                 if let Ok(island) = bentobox.own_island(&id) {
                     bentobox.show_status(call.platform, &island, None).await;
+                }
+                Ok(())
+            }
+            // Puts the magic block back if something has taken it away.
+            ("respawn-block", []) => {
+                let island = bentobox.own_island(&call.user.id())?;
+                let chunk = (island.center.x >> 4, island.center.z >> 4);
+                let world = call.platform.world(&island.world).filter(|world| world.chunks_loaded(chunk, chunk));
+                let Some(world) = world else {
+                    return Err(Fail::key("general.errors.wrong-world", &[]));
+                };
+                let center = island.center;
+                if matches!(world.get_block(center).as_str(), "minecraft:air" | "minecraft:bedrock" | "minecraft:void_air" | "minecraft:cave_air") {
+                    let next = self.replacement(&island, self.block_number(&island.unique_id));
+                    let block = if next.contents.is_empty() && next.spawn.is_none() { next.block } else { "minecraft:grass_block".into() };
+                    world.set_block(center, &block).await.map_err(|e| Fail::key("general.errors.general", &[("error", &e.0)]))?;
+                    tell("respawn-block.block-respawned", &[]);
+                } else {
+                    let at = [f64::from(center.x) + 0.5, f64::from(center.y) + 0.5, f64::from(center.z) + 0.5];
+                    world.spawn_particles(at, "minecraft:happy_villager", 40, [0.6, 0.6, 0.6], 0.0);
+                    tell("respawn-block.block-exist", &[]);
+                }
+                Ok(())
+            }
+            // The chance of each thing in each phase, or in the phases whose names match.
+            ("sanity", names) if names.len() <= 1 => {
+                let wanted = names.first().map(|name| name.to_ascii_lowercase());
+                let mut found = false;
+                for phase in &self.phases.phases {
+                    if wanted.as_ref().is_some_and(|wanted| !phase.name.to_ascii_lowercase().contains(wanted)) {
+                        continue;
+                    }
+                    found = true;
+                    for line in sanity(phase) {
+                        if call.user.is_player() { call.platform.log(false, &line) } else { call.user.send_message(&line) }
+                    }
+                }
+                if !found {
+                    return Err(Fail::key("aoneblock.commands.admin.setchest.unknown-phase", &[]));
+                }
+                if call.user.is_player() {
+                    tell("admin.sanity.see-console", &[]);
                 }
                 Ok(())
             }
@@ -1217,6 +1281,33 @@ mod tests {
         *alice.at.borrow_mut() = Some(("world".into(), [0.0, 64.0, 0.0]));
         block_on(bb.ambient(&platform));
         assert!(bar().is_none());
+    }
+
+    #[test]
+    fn the_magic_block_can_be_put_back_and_phases_checked() {
+        let (bb, platform, alice, island) = loaded("respawn");
+        let said = |args: &[&str]| {
+            block_on(bb.command(&platform, &alice, Root::Player, args));
+            alice.last_message()
+        };
+        // Far from the island its chunk is not loaded and nothing can be done.
+        assert_eq!(said(&["respawnblock"]), "You are not in the right world to do that!");
+        let world = platform.world.clone().unwrap();
+        world.loaded.borrow_mut().push((island.center.x >> 4, island.center.z >> 4));
+        assert_eq!(said(&["respawnblock"]), "Block exists, did not require respawning. I marked it for you.");
+        assert!(format!("{:?}", world.particles.borrow()).contains("happy_villager"));
+        block_on(world.set_block(island.center, "minecraft:air")).unwrap();
+        assert_eq!(said(&["respawnblock"]), "Block respawned.");
+        assert_ne!(world.get_block(island.center), "minecraft:air");
+
+        let console = FakePlayer { id: "console", admin: true, console: true, ..Default::default() };
+        block_on(bb.command(&platform, &console, Root::Admin, &["sanity", "plains"]));
+        let report = console.heard();
+        assert!(report.starts_with("Plains (700 blocks from 0): total weight"), "{report}");
+        assert!(report.contains("  grass_block: ") && report.contains("Common chests:"), "{report}");
+        assert!(!report.contains("Underground"));
+        block_on(bb.command(&platform, &console, Root::Admin, &["sanity", "nowhere"]));
+        assert_eq!(console.last_message(), "Unknown phase. Use tab-complete to see them");
     }
 
     #[test]

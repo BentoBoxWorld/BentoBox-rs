@@ -38,6 +38,8 @@ commands do not exist yet.
 - Progress through the phase in a bar across the top of the screen and above the hotbar
   (`/ob bossbar` and `/ob actionbar` turn them off for a player), and `/ob setcount` to go
   back to a count the island has reached, also by clicking a phase in `/ob phases`.
+- `/ob respawnblock` puts the magic block back if it has gone, and `/oba sanity [phase]`
+  reports the chance of each block and mob in a phase.
 - Custom blocks in a given state, e.g. `minecraft:bee_nest[honey_level=5]` (their NBT is
   left out).
 - Phase requirements: permission and cooldown.
