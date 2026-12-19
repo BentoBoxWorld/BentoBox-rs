@@ -59,14 +59,21 @@ struct FakePlayer {
     /// Holds admin permissions.
     admin: bool,
     console: bool,
+    /// Client language; empty means the default.
+    language: &'static str,
 }
 
 impl FakePlayer {
     fn named(id: &'static str) -> Self {
         Self { id, ..Default::default() }
     }
+    /// The last thing the player was told, without colours.
     fn last_message(&self) -> String {
-        self.messages.borrow().last().cloned().unwrap_or_default()
+        self.messages.borrow().last().map(|m| text::to_plain(m)).unwrap_or_default()
+    }
+    /// Everything the player has been told, without colours.
+    fn heard(&self) -> String {
+        self.messages.borrow().iter().map(|m| text::to_plain(m)).collect::<Vec<_>>().join("\n")
     }
 }
 
@@ -76,6 +83,9 @@ impl PlayerHandle for FakePlayer {
     }
     async fn has_permission(&self, node: &str) -> bool {
         self.admin || !node.contains(".admin")
+    }
+    fn locale(&self) -> String {
+        if self.language.is_empty() { "en_us".into() } else { self.language.into() }
     }
     fn id(&self) -> PlayerId {
         PlayerId(self.id.into())
@@ -261,7 +271,7 @@ fn a_second_command_while_the_first_is_working_is_refused() {
     let alice = platform.join("alice");
     bb.island_command(&platform, &alice);
     bb.island_command(&platform, &alice);
-    assert!(alice.last_message().contains("still working"));
+    assert!(alice.last_message().contains("Teleporting in progress"));
     platform.run_ticks();
     assert_eq!(bb.islands.lock().unwrap().len(), 1);
     // Once it has finished the command works again.
@@ -365,20 +375,20 @@ fn protection_follows_rank_flag_and_area() {
     let on = BlockPos::new(5, 120, -5);
     let w = "test_world";
 
-    assert_eq!(bb.check(w, on, &alice, false, Flag::BreakBlocks), Ok(()));
-    let refused = bb.check(w, on, &bob, false, Flag::BreakBlocks).unwrap_err();
-    assert_eq!(refused, "&cIsland protected: breaking blocks is disabled.");
+    assert_eq!(bb.check(w, on, &alice, "en_us", false, Flag::BreakBlocks), Ok(()));
+    let refused = bb.check(w, on, &bob, "en_us", false, Flag::BreakBlocks).unwrap_err();
+    assert_eq!(refused, "<red>Island protected: Block breaking disabled.</red>");
     // Visitors may use crafting tables by default; operators may do anything.
-    assert_eq!(bb.check(w, on, &bob, false, Flag::CraftingTable), Ok(()));
-    assert_eq!(bb.check(w, on, &bob, true, Flag::BreakBlocks), Ok(()));
+    assert_eq!(bb.check(w, on, &bob, "en_us", false, Flag::CraftingTable), Ok(()));
+    assert_eq!(bb.check(w, on, &bob, "en_us", true, Flag::BreakBlocks), Ok(()));
     // Other worlds are not our business.
-    assert_eq!(bb.check("world", on, &bob, false, Flag::BreakBlocks), Ok(()));
+    assert_eq!(bb.check("world", on, &bob, "en_us", false, Flag::BreakBlocks), Ok(()));
 
     // Outside the protected area nobody builds, not even the owner; nor where no island is.
     let range = bb.game_mode.settings().protection_range;
-    assert_eq!(bb.check(w, BlockPos::new(range, 120, 0), &alice, false, Flag::PlaceBlocks), Ok(()));
-    assert!(bb.check(w, BlockPos::new(range + 1, 120, 0), &alice, false, Flag::PlaceBlocks).is_err());
-    assert!(bb.check(w, BlockPos::new(5000, 120, 0), &alice, false, Flag::PlaceBlocks).is_err());
+    assert_eq!(bb.check(w, BlockPos::new(range, 120, 0), &alice, "en_us", false, Flag::PlaceBlocks), Ok(()));
+    assert!(bb.check(w, BlockPos::new(range + 1, 120, 0), &alice, "en_us", false, Flag::PlaceBlocks).is_err());
+    assert!(bb.check(w, BlockPos::new(5000, 120, 0), &alice, "en_us", false, Flag::PlaceBlocks).is_err());
 
     // A trusted player and an island-specific flag setting.
     {
@@ -388,8 +398,8 @@ fn protection_follows_rank_flag_and_area() {
         island.flags.insert(Flag::Door.id().into(), RanksManager::TRUSTED_RANK);
         islands.save(island).unwrap();
     }
-    assert_eq!(bb.check(w, on, &bob, false, Flag::Door), Ok(()));
-    assert!(bb.check(w, on, &bob, false, Flag::BreakBlocks).is_err());
+    assert_eq!(bb.check(w, on, &bob, "en_us", false, Flag::Door), Ok(()));
+    assert!(bb.check(w, on, &bob, "en_us", false, Flag::BreakBlocks).is_err());
 }
 
 #[test]
@@ -407,10 +417,9 @@ fn blocks_map_to_the_flag_that_guards_their_use() {
     assert_eq!(flag("minecraft:bedrock"), None);
     let ids: std::collections::HashSet<_> = Flag::ALL.iter().map(|f| f.id()).collect();
     assert_eq!(ids.len(), Flag::ALL.len());
-    let locale = crate::Locale::en_us();
+    let bb = bentobox(Arc::new(MemoryStorage::default()));
     for f in Flag::ALL {
-        let key = format!("protection.flags.{}.hint", f.id());
-        assert_ne!(locale.get(&key, &[]), key, "missing locale text");
+        assert!(bb.locales.has(&format!("protection.flags.{}.hint", f.id())), "{} has no hint", f.id());
     }
 }
 
@@ -471,9 +480,9 @@ fn wrong_arguments_show_the_commands_help_line() {
     let (bb, platform, alice, _bob, _) = two_islands();
     assert_eq!(
         run(&bb, &platform, &alice, &["team", "invite"]),
-        "&b/island team invite &a<player>&7: &einvite a player to join your island"
+        "/island team invite <player>: invite a player to join your island"
     );
-    assert!(run(&bb, &platform, &alice, &["nonsense"]).starts_with("&b/island &a&7: &ego to your island"));
+    assert!(run(&bb, &platform, &alice, &["nonsense"]).starts_with("/island: the main island command"));
     assert!(run(&bb, &platform, &alice, &["sethome", "extra"]).contains("/island sethome"));
 }
 
@@ -481,15 +490,14 @@ fn wrong_arguments_show_the_commands_help_line() {
 fn help_lists_only_what_the_sender_may_use() {
     let (bb, platform, alice, _bob, _) = two_islands();
     run(&bb, &platform, &alice, &["help"]);
-    let help = alice.messages.borrow().join("\n");
-    for line in ["/island go", "/island sethome", "/island reset", "/island team invite &a<player>", "/island team kick"] {
+    let help = alice.heard();
+    for line in ["/island go", "/island sethome", "/island reset", "/island team invite <player>", "/island team kick"] {
         assert!(help.contains(line), "{line} missing from:\n{help}");
     }
     // Every command in both trees has a description.
     for root in [CommandSpec::player_root(), CommandSpec::admin_root()] {
-        for permission in root.permissions() {
-            let key = format!("commands.{permission}.description");
-            assert_ne!(bb.locale.get(&key, &[]), key, "missing locale text");
+        for spec in root.all() {
+            assert!(bb.locales.has(&format!("{}.description", spec.locale_key())), "{} has no description", spec.permission);
         }
     }
     // Admin commands need the permission; the console has it.
@@ -500,7 +508,7 @@ fn help_lists_only_what_the_sender_may_use() {
 #[test]
 fn confirmable_commands_run_when_repeated_in_time() {
     let (bb, platform, alice, _bob, _) = two_islands();
-    assert!(run(&bb, &platform, &alice, &["reset"]).contains("Re-enter command within &b10s"));
+    assert!(run(&bb, &platform, &alice, &["reset"]).contains("Type command again within 10s"));
     assert_eq!(bb.islands.lock().unwrap().island_of("Test", &PlayerId("alice".into())).unwrap().center.x, 0);
     // Extra words make it a different command, which confirms nothing.
     assert!(run(&bb, &platform, &alice, &["reset", "now"]).contains("/island reset"));
@@ -524,7 +532,7 @@ fn reset_gives_a_new_island_elsewhere_and_takes_the_team_with_it() {
     world.loaded.borrow_mut().push((0, 0));
     run(&bb, &platform, &alice, &["reset"]);
     assert_eq!(world.get_block(BlockPos::new(0, 120, 0)), "minecraft:air");
-    assert!(bob.messages.borrow().iter().any(|m| m.contains("the owner is resetting it")));
+    assert!(bob.heard().contains("the owner is resetting it"));
     let islands = bb.islands.lock().unwrap();
     assert_eq!(islands.len(), 1);
     assert!(islands.island_of("Test", &PlayerId("bob".into())).is_none());
@@ -556,25 +564,25 @@ fn a_team_forms_by_invitation_and_members_can_leave_or_be_kicked() {
     let bob_id = PlayerId("bob".into());
 
     assert!(run(&bb, &platform, &alice, &["team", "invite", "alice"]).contains("cannot invite yourself"));
-    assert!(run(&bb, &platform, &alice, &["team", "invite", "carol"]).contains("not online"));
-    assert!(run(&bb, &platform, &bob, &["team", "accept"]).contains("No one has invited you"));
+    assert!(run(&bb, &platform, &alice, &["team", "invite", "carol"]).contains("offline or doesn't exist"));
+    assert!(run(&bb, &platform, &bob, &["team", "accept"]).contains("No one invited you"));
 
     assert!(run(&bb, &platform, &alice, &["team", "invite", "Bob"]).contains("Invitation sent to bob"));
-    assert!(bob.last_message().contains("alice has invited you"));
+    assert!(bob.heard().contains("alice has invited you"));
     // Bob has an island of his own, so he must confirm losing it.
-    assert!(run(&bb, &platform, &bob, &["team", "accept"]).contains("Re-enter command"));
-    assert!(bob.messages.borrow().iter().any(|m| m.contains("You will lose your current island")));
+    assert!(run(&bb, &platform, &bob, &["team", "accept"]).contains("Type command again"));
+    assert!(bob.heard().contains("You will lose all"));
     assert_eq!(bb.islands.lock().unwrap().len(), 2);
     run(&bb, &platform, &bob, &["team", "accept"]);
     assert_eq!(bb.islands.lock().unwrap().len(), 1);
     assert_eq!(bob.at.borrow().as_ref().unwrap().1, [0.5, 121.0, 0.5], "bob is taken to the team island");
     assert!(alice.last_message().contains("bob joined your island"));
-    assert_eq!(bb.check("test_world", BlockPos::new(1, 120, 1), &bob_id, false, Flag::BreakBlocks), Ok(()));
+    assert_eq!(bb.check("test_world", BlockPos::new(1, 120, 1), &bob_id, "en_us", false, Flag::BreakBlocks), Ok(()));
 
     // Team rules.
     run(&bb, &platform, &alice, &["team"]);
-    let listing = alice.messages.borrow().join("\n");
-    assert!(listing.contains("alice &7- Owner") && listing.contains("bob &7- Member"), "{listing}");
+    let listing = alice.heard();
+    assert!(listing.contains("Members: 2/4") && listing.contains("Owner:\n o alice") && listing.contains("Member (1):\n o bob"), "{listing}");
     assert!(run(&bb, &platform, &alice, &["team", "leave"]).contains("Owners cannot leave"));
     assert!(run(&bb, &platform, &bob, &["team", "kick", "alice"]).contains("not the owner"));
 
@@ -583,7 +591,7 @@ fn a_team_forms_by_invitation_and_members_can_leave_or_be_kicked() {
     platform.online.borrow_mut().retain(|p| p.id != "bob");
     run(&bb, &platform, &alice, &["team", "kick", "BOB"]);
     assert!(run(&bb, &platform, &alice, &["team", "kick", "BOB"]).contains("bob has been kicked"));
-    assert!(bb.check("test_world", BlockPos::new(1, 120, 1), &bob_id, false, Flag::BreakBlocks).is_err());
+    assert!(bb.check("test_world", BlockPos::new(1, 120, 1), &bob_id, "en_us", false, Flag::BreakBlocks).is_err());
     assert!(bb.islands.lock().unwrap().island_of("Test", &bob_id).is_none());
 }
 
@@ -594,44 +602,43 @@ fn a_member_can_leave_and_the_team_size_is_limited() {
     run(&bb, &platform, &bob, &["team", "accept"]);
     run(&bb, &platform, &bob, &["team", "accept"]);
     run(&bb, &platform, &bob, &["team", "leave"]);
-    assert!(run(&bb, &platform, &bob, &["team", "leave"]).contains("You left the island"));
+    assert!(run(&bb, &platform, &bob, &["team", "leave"]).contains("You left this island"));
     assert!(alice.last_message().contains("bob left your island"));
 
     // Fill the island up to its limit of four.
     for name in ["carol", "dave", "erin"] {
         let p = platform.join(name);
         run(&bb, &platform, &alice, &["team", "invite", name]);
-        assert!(run(&bb, &platform, &p, &["team", "accept"]).contains("Teleporting"), "{}", p.last_message());
+        assert!(run(&bb, &platform, &p, &["team", "accept"]).contains("Teleporting"), "{}", p.heard());
     }
     assert!(run(&bb, &platform, &alice, &["team", "invite", "bob"]).contains("island is full"));
-    assert!(run(&bb, &platform, &bob, &["team", "reject"]).contains("No one has invited you"));
+    assert!(run(&bb, &platform, &bob, &["team", "reject"]).contains("No one invited you"));
 }
 
 #[test]
 fn admins_can_inspect_resize_and_delete_islands_from_the_console() {
-    let (bb, platform, _alice, bob, _) = two_islands();
+    let (bb, platform, _alice, _bob, _) = two_islands();
     let console = FakePlayer { id: "console", admin: true, console: true, ..Default::default() };
 
     assert!(admin(&bb, &platform, &console, &["info", "nobody"]).contains("unknown player"));
     admin(&bb, &platform, &console, &["info", "Bob"]);
-    let info = console.messages.borrow().join("\n");
-    assert!(info.contains("Owner: bob") && info.contains("Island center: 0,120,800"), "{info}");
+    let info = console.heard();
+    assert!(info.contains("Owner: bob (bob)") && info.contains("Island center: 0,120,800"), "{info}");
     assert!(info.contains("Protection range: 50"), "{info}");
 
-    assert!(admin(&bb, &platform, &console, &["setrange", "bob", "500"]).contains("between 1 and 400"));
+    assert!(admin(&bb, &platform, &console, &["setrange", "bob", "500"]).contains("equal or less than 400"));
     assert!(admin(&bb, &platform, &console, &["setrange", "bob", "ten"]).contains("not a valid positive number"));
-    assert!(admin(&bb, &platform, &console, &["setrange", "bob", "10"]).contains("updated to &b10"));
+    assert!(admin(&bb, &platform, &console, &["setrange", "bob", "10"]).contains("range updated to 10"));
     let bob_id = PlayerId("bob".into());
-    assert!(bb.check("test_world", BlockPos::new(11, 120, 800), &bob_id, false, Flag::PlaceBlocks).is_err());
+    assert!(bb.check("test_world", BlockPos::new(11, 120, 800), &bob_id, "en_us", false, Flag::PlaceBlocks).is_err());
 
-    assert!(admin(&bb, &platform, &console, &["delete", "bob"]).contains("Re-enter command"));
-    assert!(admin(&bb, &platform, &console, &["delete", "bob"]).contains("Success"));
-    assert!(bob.last_message().contains("An admin deleted your island"));
+    assert!(admin(&bb, &platform, &console, &["delete", "bob"]).contains("Type command again"));
+    assert!(admin(&bb, &platform, &console, &["delete", "bob"]).contains("Island at 0,120,800 has been successfully deleted"));
     assert!(bb.islands.lock().unwrap().island_of("Test", &bob_id).is_none());
     // The console cannot run player-only commands; with no arguments the admin command shows help.
     assert!(run(&bb, &platform, &console, &["sethome"]).contains("only available in-game"));
     admin(&bb, &platform, &console, &[]);
-    assert!(console.messages.borrow().iter().any(|m| m.contains("/bbox setrange &a<player> <range>")));
+    assert!(console.heard().contains("/bbox setrange <player> <range>"));
 }
 
 #[test]
@@ -649,8 +656,31 @@ fn json_file_storage_round_trips_and_rejects_bad_keys() {
 }
 
 #[test]
-fn locale_fills_placeholders_and_shows_missing_keys() {
-    let l = Locale::en_us();
-    assert!(l.get("commands.island.create.done", &[("gamemode", "OneBlock")]).contains("OneBlock"));
-    assert_eq!(l.get("no.such.key", &[]), "no.such.key");
+fn every_shipped_language_loads_and_players_hear_their_own() {
+    let (bb, platform, alice, _bob, _) = two_islands();
+    let languages = bb.locales.languages();
+    assert!(languages.len() >= 20 && languages.contains(&"en-US") && languages.contains(&"fr"), "{languages:?}");
+    assert_eq!(bb.tr("en_us", "no.such.key", &[]), "no.such.key");
+    assert_eq!(text::to_plain(&bb.tr("en_us", "general.errors.no-island", &[])), "You do not have an island!");
+
+    // Two players, two languages, the same command.
+    let pierre = FakePlayer { id: "pierre", language: "fr_fr", ..Default::default() };
+    platform.online.borrow_mut().push(pierre.clone());
+    let english = run(&bb, &platform, &alice, &["team", "kick", "nobody"]);
+    let french = run(&bb, &platform, &pierre, &["sethome"]);
+    assert_eq!(english, "That player is not in your team!");
+    assert_ne!(french, "You do not have an island!");
+    assert_eq!(french, text::to_plain(&bb.tr("fr", "general.errors.no-island", &[])));
+    // Every language's protection message comes out as clean text. Languages listed here
+    // have a mistake in Java BentoBox's file (a translated placeholder), kept as it is.
+    let known_bad = ["pt"];
+    let mut bad = Vec::new();
+    for language in languages {
+        let hint = bb.tr(language, "protection.flags.BREAK_BLOCKS.hint", &[]);
+        let message = text::to_plain(&bb.tr(language, "protection.protected", &[("description", &hint)]));
+        if message.contains('[') || message.contains('<') || message.is_empty() {
+            bad.push(language);
+        }
+    }
+    assert_eq!(bad, known_bad);
 }

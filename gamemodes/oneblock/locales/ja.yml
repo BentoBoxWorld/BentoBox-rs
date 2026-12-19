@@ -1,0 +1,132 @@
+protection:
+  flags:
+    MAGIC_BLOCK:
+      name: 魔法ブロック保護
+      description: |-
+        <aqua>ブロックを破壊できる場合、
+        魔法ブロックを破壊できる
+        ランク。</aqua>
+      hint: "<red>あなたのランクでは魔法ブロックを破壊できません！</red>"
+    START_SAFETY:
+      name: 開始時の安全対策
+      description: |-
+        <aqua>新しいプレイヤーが
+        1分間移動するのを防ぎ、
+        落下を防ぎます。</aqua>
+      hint: "<red>安全のため、あと [number] 秒間移動がブロックされています！</red>"
+      free-to-move: "<green>自由に動けます。注意してください！</green>"
+    ONEBLOCK_BOSSBAR:
+      name: ボスバー
+      description: |-
+        <aqua>各フェーズの
+        ステータスバーを表示します。</aqua>
+    ONEBLOCK_ACTIONBAR:
+      name: アクションバー
+      description: |-
+        <aqua>各フェーズの
+        ステータスを
+        アクションバーに表示します。</aqua>
+aoneblock:
+  bossbar:
+    title: 残りのブロック
+    status: '位相ブロック <aqua>[done] </aqua><light_purple>/ </light_purple><aqua>[total]</aqua>'
+    color: RED
+    style: SEGMENTED_20
+    not-active: '<red>この島ではボスバーがアクティブではありません</red>'
+  actionbar:
+    status: "<green>フェーズ: </green><aqua>[phase-name] </aqua><light_purple>| </light_purple><green>ブロック数: </green><aqua>[done] </aqua><light_purple>/ </light_purple><aqua>[total] </aqua><light_purple>| </light_purple><green>進行状況: </green><aqua>[percent-done]</aqua>"
+    not-active: "<red>この島ではアクションバーが有効ではありません</red>"
+  commands:
+    admin:
+      setcount:
+        parameters: <名前> <数>
+        description: プレイヤーのブロック数を設定する
+        set: '[name]の数が[number]に設定されました'
+        set-lifetime: '<green>[name] の有効期間カウントが [number] に設定されました</green>'
+      setchest:
+        parameters: <フェーズ> <レア度>
+        description: 見つめられた胸部を、指定された希少性を持つフェーズに置く
+        chest-is-empty: ＆cそのチェストは空なので追加できません
+        unknown-phase: ＆c不明なフェーズ。タブコンプリートを使用して表示します
+        unknown-rarity: ＆c希少性は不明です。 COMMON、UNCOMMON、RARE、またはEPICを使用します
+        look-at-chest: ＆c満たされた箱を見てそれを設定します
+        only-single-chest: ＆c単一のチェストのみを設定できます
+        success: ＆a胸部がフェーズに追加されました
+        failure: ＆cチェストをフェーズに追加できませんでした！エラーについてはコンソールを参照してください
+      sanity:
+        parameters: <フェーズ>
+        description: コンソールに位相確率の健全性チェックを表示する
+        see-console: ＆aコンソールでレポートを表示
+    count:
+      description: ブロック数とフェーズを表示する
+      info: '[name]フェーズのブロック[number]にいます'
+    info:
+      count: '<green>島は </green><aqua>[name] </aqua><green>フェーズのブロック </green><aqua>[number]</aqua><green> 上にあります。生涯カウント </green><aqua>[lifetime] </aqua><green>。</green>'
+    phases:
+      description: すべてのフェーズのリストを表示する
+      title: ＆2 OneBlockフェーズ
+      name-syntax: '<green>[name]</green>'
+      description-syntax: '<aqua>[number]ブロック</aqua>'
+    island:
+      bossbar:
+        description: トグルフェーズボスバー
+        status_on: '<aqua>ボスバーが</aqua><green> オン</green>'
+        status_off: '<aqua>ボスバーが</aqua><green>オフ</green>'
+      actionbar:
+        description: フェーズアクションバーの切り替え
+        status_on: "<aqua>アクションバーを </aqua><green>オン </green><aqua>にしました</aqua>"
+        status_off: "<aqua>アクションバーを </aqua><red>オフ </red><aqua>にしました</aqua>"
+      setcount:
+        parameters: <カウント>
+        description: ブロック数を以前に完了した値に設定する
+        set: '<green>カウントを [数値] に設定します。</green>'
+        too-high: '<red>設定できる最大値は [number] です!</red>'
+    respawn-block:
+      description: マジックブロックが消えた場合に再出現します
+      block-exist: '<green>ブロックが存在します。再生成は必要ありませんでした。私はあなたのためにそれをマークしました。</green>'
+      block-respawned: '<green>ブロックが復活しました。</green>'
+  phase:
+    insufficient-level: '<red>島のレベルが低すぎるので先に進めません! [number] である必要があります。</red>'
+    insufficient-funds: '<red>資金が少なすぎるため続行できません。 [number] である必要があります。</red>'
+    insufficient-bank-balance: '<red>島の銀行残高が少なすぎるため続行できません。 [number] である必要があります。</red>'
+    insufficient-permission: '<red>[name] の許可を取得するまで、これ以上先に進むことはできません。</red>'
+    cooldown: '<red>[number] 秒で次のステージへ!</red>'
+  placeholders:
+    infinite: 無限
+    my-island-phase-default: 不明
+  gui:
+    titles:
+      phases: '<black><bold>ワンブロックフェーズ</bold></black>'
+    buttons:
+      previous:
+        name: '<white><bold>前のページ</bold></white>'
+        description: '<gray>[number]ページに切り替えます</gray>'
+      next:
+        name: '<white><bold>次のページ</bold></white>'
+        description: '<gray>[番号]ページに切り替えます</gray>'
+      phase:
+        name: '<white><bold>[phase]</bold></white>'
+        description: |-
+          [starting-block]
+          [biome]
+          [bank]
+          [economy]
+          [level]
+          [permission]
+        starting-block: '<gray></gray><yellow>[number] ブロックを分割した後に開始します。</yellow>'
+        biome: '<gray>バイオーム: </gray><yellow>[biome]</yellow>'
+        bank: '<gray>銀行口座に </gray><yellow>$[number] </yellow><gray>が必要です。</gray>'
+        economy: '<gray>プレイヤーアカウントに </gray><yellow>$[number] </yellow><gray>が必要です。</gray>'
+        level: '<gray></gray><yellow>[number] </yellow><gray>の島レベルが必要です。</gray>'
+        permission: '<gray>`</gray><yellow>[permission]</yellow><gray>` 権限が必要です。</gray>'
+        blocks-prefix: '<gray>フェーズのブロック - </gray>'
+        blocks: '<yellow>[name], </yellow>'
+        wrap-at: '50'
+    tips:
+      click-to-previous: '<yellow></yellow><gray>をクリックして前のページを表示します。</gray>'
+      click-to-next: '<yellow></yellow><gray>をクリックして次のページを表示します。</gray>'
+      click-to-change: '<yellow></yellow><gray>をクリックして変更します。</gray>'
+  island:
+    starting-hologram: |-
+      <green>AOneBlock へようこそ
+      </green><yellow>このブロックを壊して開始してください</yellow>

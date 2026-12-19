@@ -1,0 +1,2308 @@
+meta:
+  authors:
+    - RikoDEV
+    - Buty935
+  banner: WHITE_BANNER:1:HALF_VERTICAL:RED
+prefixes:
+  bentobox: '<gold>BentoBox </gold><gray><bold>> </bold></gray>'
+  island: wyspa
+  Island: Wyspa
+  Islands: Wyspy
+  an-island: wyspa
+  islands: wyspy
+general:
+  dialogs:
+    game-mode-selection:
+      title: '<green>Wybierz swoją grę</green>'
+  did-you-mean:
+    suggestion: '<gray>Czy chodziło ci o </gray><yellow>[command]</yellow><gray>? Kliknij tutaj lub wpisz </gray><green>yes</green><gray>, aby uruchomić.</gray>[run_command: [command]][hover: Kliknij, aby uruchomić [command]]'
+    header: '<gray>Czy chodziło ci o któreś z tych? Kliknij, aby uruchomić:</gray>'
+    option: '<yellow>  [command]</yellow>[run_command: [command]][hover: Kliknij, aby uruchomić [command]]'
+  success: '<green>Sukces!</green>'
+  invalid: Błąd
+  misplaced-addon:
+    moved: '<red>[name] to dodatek BentoBox i znajdował się w folderze plugins. Został przeniesiony do plugins/BentoBox/addons. Zrestartuj serwer, aby go załadować.</red>'
+    move-failed: '<red>[name] to dodatek BentoBox i musi znajdować się w plugins/BentoBox/addons, a nie w folderze plugins. Przenieś go tam i zrestartuj serwer.</red>'
+    duplicate: '<red>[name] znajduje się zarówno w folderze plugins, jak i w plugins/BentoBox/addons. Usuń ten z folderu plugins i zrestartuj serwer.</red>'
+  beta: '<light_purple><bold>To polecenie jest w wersji beta. Upewnij się, że masz kopie zapasowe!</bold></light_purple>'
+  errors:
+    command-cancelled: '<red>Komenda anulowana</red>'
+    no-permission: '<red>Nie masz uprawnień do wykonywania tego polecenia.</red>'
+    insufficient-rank: >-
+      <red>Twoja ranga nie jest wystarczająco wysoka, aby to zrobić! (</red><gray>[rank]</gray><red></red>
+      )
+    use-in-game: '<red>To polecenie jest dostępne tylko w grze.</red>'
+    use-in-console: '<red>Ta komenda jest dostępna tylko w konsoli.</red>'
+    no-team: '<red>Nie masz drużyny!</red>'
+    no-island: '<red>Nie masz wyspy!</red>'
+    player-has-island: '<red>Gracz ma już wyspę!</red>'
+    player-has-no-island: '<red>Ten gracz nie ma wyspy!</red>'
+    already-have-island: '<red>Masz już wyspę!</red>'
+    no-safe-location-found: '<red>Na wyspie nie znaleziono bezpiecznej lokalizacji!</red>'
+    not-owner: '<red>Nie jesteś liderem tej wyspy!</red>'
+    player-is-not-owner: '<aqua>[name] </aqua><red>nie jest właścicielem wyspy!</red>'
+    not-in-team: '<red>Ten gracz nie jest w twojej drużynie.</red>'
+    offline-player: '<red>Ten gracz jest offline lub nie istnieje.</red>'
+    unknown-player: '<red>Nieznany gracz!</red>'
+    general: '<red>To polecenie nie jest jeszcze gotowe - skontaktuj się z administratorem</red>'
+    unknown-command: '<red>Nieznane polecenie. Wpisz </red><aqua>/[label] help </aqua><red>aby wyświetlić pomoc.</red>'
+    wrong-world: '<red>Nie jesteś we właściwym świecie, aby to zrobić!</red>'
+    you-must-wait: >-
+      <red>Musisz poczekać [number]s, zanim będziesz mógł wykonać to polecenie</red>
+      ponownie.
+    must-be-positive-number: '<red>[number] nie jest poprawną liczbą dodatnią.</red>'
+    not-on-island: '<red>Nie jesteś na [prefix_island]!</red>'
+    slow-down: '<red>Zwolnij. Klikaj wolniej.</red>'
+  worlds:
+    overworld: Świat wysp
+    nether: Nether
+    the-end: End
+commands:
+  help:
+    header: '<gray>=========== </gray><red>Pomoc [label] </red><gray>===========</gray>'
+    syntax: '<aqua>[usage] </aqua><green>[parameters]</green><gray>: </gray><yellow>[description]</yellow>'
+    syntax-no-parameters: '<aqua>[usage]</aqua><gray>: </gray><yellow>[description]</yellow>'
+    end: '<gray>=================================</gray>'
+    page: '<gray>Strona </gray><yellow>[page]</yellow><gray> z </gray><yellow>[total]</yellow>'
+    parameters: '[command]'
+    description: komenda pomocy
+    console: Konsola
+  admin:
+    help:
+      description: komenda administracyjna
+    maxhomes:
+      description: >-
+        zmień liczbę dozwolonych domów na tym [prefix_island] lub gracza
+        [prefix_island]
+      parameters: <number / gracz> <number> [[pprefix_island] nazwa]
+      max-homes-set: '<green>[name] - Ustaw [prefix_island] maksymalną liczbę domów na [number]</green>'
+      errors:
+        unknown-island: Nieznana [prefix_island]! [name]
+    resethome:
+      description: Zresetuj dom gracza do domyślnych ustawień
+      parameters: <gracz> [[prefix_island] nazwa]
+      cleared: '<aqua>Resetowanie domu. [name]</aqua>'
+    resets:
+      description: edytuje resety wyspy gracza
+      set:
+        description: ustawia wartość resetów wyspy gracza
+        parameters: <gracz> <resety>
+        success: >-
+          <green>Pomyślnie ustawiono liczbę resetów gracza </green><aqua>[name]</aqua><green>na </green><aqua></aqua>
+          [number]<green>.</green>
+      reset:
+        description: ustawia liczbę resetów wyspy gracza
+        parameters: <gracz>
+        success-everyone: '<green>Pomyślnie ustawiono liczbę resetów wszystkich graczy </green><green>na </green><aqua>0</aqua><green>.</green>'
+        success: '<green>Pomyślnie ustawiono liczbę resetów gracza </green><aqua>[name]</aqua><green>na </green><aqua>0</aqua><green>.</green>'
+      add:
+        description: dodaje liczbę resetów wyspy gracza
+        parameters: <gracz> <resety>
+        success: >-
+          <green>Pomyślnie dodano liczbę </green><aqua>[number] </aqua><green>resetów graczowi </green><aqua>[name],</aqua>
+          zwiększając sumę resetów do <aqua>[total]</aqua><green>.</green>
+      remove:
+        description: odejmuje resety gracza
+        parameters: <gracz> <resety>
+        success: >-
+          <green>Pomyślnie odjęto liczbę </green><aqua>[number] </aqua><green>resetów graczowi </green><aqua>[name],</aqua>
+          zmniejszając sumę resetów do <aqua>[total]</aqua><green>.</green>
+    purge:
+      parameters: '[dni]'
+      description: usuwa wyspy opuszczone przez więcej niż [dni]
+      days-one-or-more: Wartość to musi co najmniej jeden dzień.
+      purgable-islands: Znaleziono [number] usuwalnych wysp.
+      too-many: >-
+        <aqua>To jest dużo i może zająć bardzo dużo czasu na usunięcie.</aqua>
+
+        <aqua>Rozważ użycie wtyczki Regionerator do usuwania chunków świata</aqua>
+
+        <aqua>i ustawienie keep-previous-island-on-reset: true w config.yml</aqua>
+        BentoBoxa.  
+
+        <aqua>Następnie uruchom czyszczenie.</aqua>
+      purge-in-progress: '<red>Usuwanie wysp... Użyj </red><aqua>purge stop</aqua><red>, by przerwać</red>'
+      scanning: >-
+        <green>Skanowanie wysp w bazie danych. Może to chwilę potrwać w zależności</green>
+        od tego, ile ich masz...
+      scanning-in-progress: '<red>Skanowanie w toku, proszę czekać</red>'
+      none-found: '<red>Nie znaleziono wysp do usunięcia.</red>'
+      total-islands: '<green>Masz [number] wysp w swojej bazie danych we wszystkich światach.</green>'
+      number-error: '<red>Argument musi być liczbą dni</red>'
+      confirm: '<light_purple>Użyj [label] purge confirm, by rozpocząć proces usuwania wysp</light_purple>'
+      completed: '<green>Proces usuwania wysp został zakończony.</green>'
+      see-console-for-status: >-
+        Rozpoczęto proces czyszczenia wysp. Uruchom konsolę w celu sprawdzenia
+        szczegółowego statusu.
+      no-purge-in-progress: '<red>Obecnie nie ma w toku żadnej czystki.</red>'
+      regions:
+        parameters: '[days]'
+        description: Oczyszcz wyspy, usuwając stare pliki regionu
+        confirm: '<light_purple>Wpisz </light_purple><aqua>/[label] purge regions confirm </aqua><light_purple>aby rozpocząć czyszczenie</light_purple>'
+      failed: '<red>Czyszczenie zakończone błędami. Niektórych plików regionów nie można usunąć. Sprawdź dziennik serwera, aby uzyskać szczegółowe informacje.</red>'
+      age-regions:
+        parameters: '[days]'
+        description: 'debug/test: nadpisz znaczniki czasu plików regionów, aby mogły zostać wyczyszczone'
+        done: '<green>Zestarzano </green><aqua>[number]</aqua><green> plik(ów) regionów w bieżącym świecie.</green>'
+      deleted:
+        parameters: ''
+        description: 'wyczyść pliki regionów dla każdej [prefix_island] oznaczonej jako usuniętej'
+        confirm: '<light_purple>Wpisz </light_purple><aqua>/[label] purge deleted confirm </aqua><light_purple>aby usunąć pliki regionów</light_purple>'
+        deferred: '<green>Pliki regionów usunięte. Wpisy bazy danych wyspy zostaną usunięte przy następnym restarcie serwera.</green>'
+      protect:
+        description: Przełącz ochronę przed usuwaniem opuszczonych wysp
+        move-to-island: '<red>Najpierw przenieś się na wyspę!</red>'
+        protecting: '<green>Ochrona przed usuwaniem opuszczonych wysp została włączona.</green>'
+        unprotecting: '<green>Ochrona przed usuwaniem opuszczonych wysp została wyłączona.</green>'
+      stop:
+        description: Zatrzymaj proces usuwania wysp
+        stopping: Zatrzymywanie procesu usuwania wysp...
+      unowned:
+        description: Usuń niezamieszkane wyspy (wymaga potwierdzenia)
+        unowned-islands: '<green>Znaleziono [number] wysp</green>'
+        parameters: ''
+        flagged: '<green>Oznaczono </green><aqua>[number] </aqua><green>[prefix_island](s) jako do usunięcia. Uruchom </green><aqua>/[label] purge deleted</aqua><green>, aby usunąć pliki regionów.</green>'
+      status:
+        description: wyświetla status oczyszczenia
+        status: >-
+          <aqua>[purged] </aqua><green>wyspy usunięte z </green><aqua>[purgeable] </aqua><gray>(</gray><aqua>[percentage]</aqua>
+          %<gray>)</gray><green>.</green>
+    team:
+      description: zarządzaj drużynami
+      add:
+        parameters: <lider> <gracz>
+        description: dodaj gracza do drużyny lidera
+        name-not-owner: '<red>[name] nie jest liderem</red>'
+        name-has-island: '<red>[name] ma wyspę. Najpierw musi ją wyrejestrować lub usunąć.</red>'
+        success: '<aqua>[name]</aqua><green>został dodany do wyspy </green><aqua>[owner]</aqua><green>.</green>'
+      disband:
+        parameters: <lider drużyny>
+        description: rozwiąż drużynę lidera wyspy
+        use-disband-owner: '<red>Nie jesteś liderem! Użyj disband [owner]</red>'
+        disbanded: '<red>Administrator rozwiązał Twoją drużyne!</red>'
+        success: '<aqua>[name]</aqua><green>''s drużyna została rozwiązana.</green>'
+      disbandall:
+        description: usuwa każdego członka i sub-właściciela z każdej [prefix_island] w tym świecie
+        confirmation: '<red>To usunie każdego członka i sub-właściciela z każdej [prefix_island] w tym świecie. Gracze trust i coop nie zostaną zmienieni. Wpisz polecenie potwierdzenia, aby kontynuować.</red>'
+        success: '<green>Usunięto </green><aqua>[number]</aqua><green> członków z </green><aqua>[islands]</aqua><green> [prefix_islands].</green>'
+      fix:
+        description: skanuje i naprawia członkostwo [prefix_island] w bazie danych
+        scanning: Skanowanie bazy danych...
+        duplicate-owner: >-
+          <red>Gracz posiada więcej niż jedną [prefix_island] w bazie danych:</red>
+          [name]
+        player-has: '<red>Gracz [name] ma [number] wysp</red>'
+        duplicate-member: >-
+          <red>Gracz [name] jest członkiem więcej niż jednego [prefix_island] w</red>
+          bazie danych
+        rank-on-island: '<red>[rangę] na [prefix_island] w [xyz]</red>'
+        fixed: '<green>Naprawiono</green>'
+        done: '<green>Gotowe</green>'
+      kick:
+        parameters: <gracz z drużyny>
+        description: wyrzuć gracza z drużyny
+        cannot-kick-owner: '<red>Nie możesz wyrzucić właściciela. Użyj </red><yellow>setowner</yellow><red>, aby przenieść własność, lub </red><yellow>disband</yellow><red>, aby rozwiązać drużynę.</red>'
+        not-in-team: '<red>Ten gracz nie jest w drużynie.</red>'
+        admin-kicked: '<red>Administrator wyrzucił cię z drużyny.</red>'
+        success: '<aqua>[name] </aqua><green>został wyrzucony z </green><aqua>[owner]</aqua><green>''s [prefix_island].</green>'
+      setowner:
+        specify-island: '<red>Stań na [prefix_island] i uruchom to w grze, lub podaj obecnego właściciela wyspy: </red><yellow>setowner <player> <island owner></yellow>'
+        parameters: <gracz>
+        description: uczyń gracza liderem wyspy
+        already-owner: '<red>Gracz jest już liderem!</red>'
+        must-be-on-island: '<red>Musisz być na [prefix_island], aby ustawić właściciela</red>'
+        confirmation: >-
+          <green>Czy na pewno chcesz ustawić [name] jako właściciela [prefix_island]</green>
+          w [xyz]?
+        success: '<aqua>[name]</aqua><green>jest teraz właścicielem tego [prefix_island].</green>'
+        errors:
+          at-max: '<red>[name] posiada już [number] [prefix_islands] - maksimum dozwolone przez ustawienia lub uprawnienia to [max]. Dostosuj jego uprawnienia, aby zezwolić na więcej.</red>'
+        extra-islands: >-
+          <red>Uwaga: ten gracz posiada teraz [number] wysp. To więcej niż</red>
+          dozwolone według ustawień lub uprawnień: [max].
+      maxsize:
+        parameters: <gracz> <rozmiar>
+        description: Ustaw maksymalny rozmiar drużyny dla [prefix_island] gracza (użyj 0, aby przywrócić domyślne ustawienia świata)
+        success: '<green>Ustawiono maksymalny rozmiar drużyny </green><aqua>[name]</aqua><green> na [prefix_island] na </green><aqua>[number]</aqua><green>.</green>'
+        reset: '<green>Zresetowano maksymalny rozmiar drużyny </green><aqua>[name]</aqua><green> na [prefix_island] do domyślnych ustawień świata (</green><aqua>[number]</aqua><green>).</green>'
+    range:
+      description: administracyjna komenda obszaru ochrony wysp
+      invalid-value:
+        too-low: '<red>Obszar ochrony musi być liczbą większą od </red><aqua>1</aqua><red>!</red>'
+        too-high: '<red>Obszar ochrony musi być równy lub mniejszy od </red><aqua>[number]</aqua><red>!</red>'
+        same-as-before: '<red>Obszar ochrony jest już ustawiony na </red><aqua>[number]</aqua><red></red>'
+      display:
+        already-off: '<red>Wskaźniki są już wyłączone</red>'
+        already-on: '<red>Wskaźniki są już włączone</red>'
+        description: pokaż/ukryj wskaźniki obszaru ochrony wyspy
+        hiding: '<dark_green>Ukrywanie wskaźników obszaru ochrony</dark_green>'
+        hint: >-
+          <red>Bloki barier </red><white>pokazują aktualny limit obszaru ochrony wyspy.</white>
+
+          <gray>Szare cząsteczki </gray><white>pokazują maksymalny obszar ochrony wyspy.</white>
+
+          <green>Zielone cząsteczki </green><white>pokazują domyślny obszar ochrony, jeśli</white>
+          obszar ochrony wyspy różni się od niego.
+        showing: '<dark_green>Pokazywanie wskaźników obszaru ochrony</dark_green>'
+      set:
+        parameters: <gracz> <rozmiar>
+        description: ustawia obszar ochrony wyspy
+        success: '<green>Pomyślnie ustawiono obszar ochrony wyspy na </green><aqua>[number]</aqua><green>.</green>'
+      reset:
+        parameters: <gracz>
+        description: resetuje obszar ochrony wyspy do domyślnej wartości
+        success: '<green>Zresetowano obszar ochrony wyspy na </green><aqua>[number]</aqua><green>.</green>'
+      add:
+        description: zwiększa obszar ochrony wyspy
+        parameters: <gracz> <rozmiar>
+        success: >-
+          <green>Pomyślnie powiększono obszar ochrony wyspy gracza </green><aqua>[name]</aqua><green>na </green><aqua></aqua>
+          [total] <gray>(</gray><aqua>+[number]</aqua><gray>)</gray><green>.</green>
+      remove:
+        description: zmniejsza obszar ochrony wyspy
+        parameters: <gracz> <rozmiar>
+        success: >-
+          <green>Pomyślnie pomniejszono obszar ochrony wyspy gracza </green><aqua>[name]</aqua><green>na</green>
+          <aqua>[total] </aqua><gray>(</gray><aqua>-[number]</aqua><gray>)</gray><green>.</green>
+      removebonus:
+        parameters: '<gracz> [id]'
+        description: 'usuwa zasięgi bonusowe z wyspy (wszystkie lub jeden po id)'
+        no-bonus: '<red>Ta wyspa nie ma zasięgów bonusowych do usunięcia!</red>'
+        unknown-bonus: '<red>Na tej wyspie nie ma zasięgu bonusowego o id </red><aqua>[id]</aqua><red>!</red>'
+        success: '<green>Usunięto </green><aqua>[number]</aqua><green> zasięgu bonusowego z wyspy gracza </green><aqua>[name]</aqua><green>.</green>'
+        success-id: '<green>Usunięto zasięg bonusowy </green><aqua>[id]</aqua><green> (</green><aqua>[number]</aqua><green>) z wyspy gracza </green><aqua>[name]</aqua><green>.</green>'
+      purgebonus:
+        parameters: '<id>'
+        description: 'usuwa zasięg bonusowy o danym id ze wszystkich wysp (np. po usunięciu dodatku, który go dodał)'
+        none: '<red>Żadna wyspa nie ma zasięgu bonusowego o id </red><aqua>[id]</aqua><red>!</red>'
+        warning: '<gold>To usunie zasięg bonusowy </gold><aqua>[id]</aqua><gold> z </gold><aqua>[number]</aqua><gold> wysp.</gold>'
+        success: '<green>Usunięto zasięg bonusowy </green><aqua>[id]</aqua><green> z </green><aqua>[number]</aqua><green> wysp.</green>'
+        confirm: '<gold>Uruchom polecenie ponownie z </gold><aqua>confirm</aqua><gold>, aby kontynuować.</gold>'
+        in-progress: '<red>Czyszczenie zasięgów bonusowych już trwa. Proszę czekać.</red>'
+        failed: '<red>Nie udało się przeskanować wysp. Sprawdź konsolę.</red>'
+    register:
+      parameters: <gracz>
+      description: zarejestruj gracza na niezamieszkanej wyspie, na której jesteś
+      registered-island: '<green>Zarejestrowano gracza na wyspie na [xyz].</green>'
+      reserved-island: '<green>Zarezerwowano wyspę na [xyz] dla gracza.</green>'
+      already-owned: '<red>Wyspa jest już własnością innego gracza!</red>'
+      no-island-here: '<red>Tu nie ma wyspy. Potwierdź, aby ją utworzyć.</red>'
+      in-deletion: '<gold>Ta wyspa oczekuje na usunięcie. Zarejestrowanie jej anuluje
+        usuwanie. Wpisz komendę ponownie, aby potwierdzić.</gold>'
+      cannot-make-island: >-
+        <red>Niestety nie można tu umieścić wyspy. Zobacz konsolę dla możliwych</red>
+        błędów.
+      island-is-spawn: '<gold>Ta wyspa jest wyspą spawnu. Jesteś pewny? Wpisz ponownie tę komendę.</gold>'
+    undelete:
+      description: usuwa oczekujący status usunięcia z [prefix_island] bez właściciela, na której stoisz
+      not-in-deletion: '<red>Ta [prefix_island] nie oczekuje na usunięcie.</red>'
+      undeleted-island: '<green>Usunięto status usunięcia z [prefix_island] na [xyz]. Jest teraz bez właściciela.</green>'
+    unregister:
+      parameters: <właściciel> [x,y,z]
+      description: wyrejestruj właściciela z wyspy, ale zachowaj bloki wyspy
+      unregistered-island: '<green>Wyrejestrowano gracza z wyspy [xyz].</green>'
+      errors:
+        unknown-island-location: '<red>Nieznana [prefix_island] lokalizacja</red>'
+        specify-island-location: '<red>Określ lokalizację [prefix_island] w formacie x,y,z</red>'
+        player-has-more-than-one-island: '<red>Gracz ma więcej niż jeden [prefix_island]. Wskaź, który.</red>'
+    info:
+      parameters: <gracz> [nazwa wyspy]
+      description: zdobądź informacje o tym, gdzie jesteś lub wyspie gracza
+      no-island: '<red>Nie jesteś teraz na wyspie...</red>'
+      title: '======= Informacje o wyspie ========='
+      island-uuid: 'UUID: [uuid]'
+      island-name: 'Nazwa: [name]'
+      owner: 'Lider: [owner] ([uuid])'
+      last-login: 'Ostatnie logowanie: [date]'
+      last-login-date-time-format: EEE MMM dd HH:mm:ss zzz yyyy
+      deaths: 'Śmierci: [number]'
+      resets-left: 'Pozostałe resety: [number]/[total]'
+      max-homes: 'Maksymalne domy: [number]'
+      team-members-title: 'Członkowie drużyny:'
+      team-owner-format: '<green>[name] [rank]</green>'
+      team-member-format: '<aqua>[name] [rank]</aqua>'
+      max-team-size: 'Maksymalna wielkość drużyny: [number]'
+      max-coop-size: 'Maksymalna wielkość coop: [number]'
+      max-trusted-size: 'Maksymalna wielkość zaufanych: [number]'
+      island-protection-center: 'Obszar ochrony środek: [xyz]'
+      island-center: '[prefix_Island] środek: [xyz]'
+      island-coords: 'Współrzędne wyspy: [xz1] to [xz2]'
+      islands-in-trash: '<light_purple>Gracz ma wyspy w śmieciach.</light_purple>'
+      protection-range: 'Rozmiar ochrony: [range]'
+      protection-range-bonus-title: '<aqua>Zawiera te bonusy:</aqua>'
+      protection-range-bonus: 'Bonus: [number]'
+      purge-protected: Wyspa jest chroniona przed usunięciem
+      deletable: '<red>[prefix_Island] jest oznaczony do usunięcia i oczekuje na czyszczenie regionu.</red>'
+      max-protection-range: 'Największy obszar ochrony: [range]'
+      protection-coords: 'Współrzędne ochrony: [xz1] to [xz2]'
+      is-spawn: Wyspa jest wyspą odradzania
+      banned-players: 'Zablokowani gracze:'
+      banned-format: '<red>[name]</red>'
+      unowned: '<red>Niezamieszkana</red>'
+      bundle: '<green>Paczka planów używana do stworzenia wyspy: </green><aqua>[name]</aqua>'
+    switch:
+      description: przełącza omijanie zabezpieczeń wyspy
+      op: >-
+        <red>OPy zawsze omijają zabezpieczenia wyspy. Zabierz sobie uprawnienia w</red>
+        celu użycia tej komendy.
+      removing: Usuwanie omijania ochrony...
+      adding: Przywracanie omijania ochrony...
+    switchto:
+      parameters: <gracz> <numer>
+      description: zmień wyspę gracza na jedną z numerowanych w koszu
+      out-of-range: >-
+        <red>Liczba musi być liczbą pomiędzy 1 a [number]. Użyj <bold>[label] trash</bold></red>
+        [player] <red>by zobaczyć numery wysp</red>
+      cannot-switch: >-
+        <red>Przełączanie nie powiodło się. Zobacz dziennik konsoli pod kątem</red>
+        błędu.
+      success: '<green>Pomyślnie zmieniono wyspę gracza na wybraną.</green>'
+    trash:
+      no-unowned-in-trash: '<red>Nie ma żadnych niezamieszkanych wysp w koszu!</red>'
+      no-islands-in-trash: '<red>Gracz nie ma żadnych wysp w koszu.</red>'
+      parameters: '[gracz]'
+      description: pokaż nieużywane wyspy lub wyspy gracza w koszu
+      title: '<light_purple>=========== Wyspy w koszu ===========</light_purple>'
+      count: '<bold><light_purple>Wyspa [number]:</light_purple></bold>'
+      use-switch: >-
+        <green>Użyj <bold>[label] switchto <gracz> <numer></bold></green><green>zmienić wyspę gracza na</green>
+        wyspę w koszu
+      use-emptytrash: >-
+        <green>Użyj <bold>[label] emptytrash [player]</bold></green><green>by całkowicie usunąć rzeczy</green>
+        z kosza
+    emptytrash:
+      parameters: '[gracz]'
+      description: Wyczyść kosz dla gracza lub wszystkie niezamieszkane wyspy w koszu
+      success: '<green>Kosz został pomyślnie opróżniony.</green>'
+    version:
+      description: wyświetl wersję BentoBoxa i wersje dodatków
+    setrange:
+      parameters: <gracz> <zasięg>
+      description: ustaw zasięg wyspy gracza
+      range-updated: Zaktualizowano zasięg wyspy do [number]
+    placeholders:
+      description: otwórz przeglądarkę symboli zastępczych
+    dump-placeholders:
+      description: eksportuj wszystkie zarejestrowane symbole zastępcze do pliku markdown
+      dumped: '<green>Lista symboli zastępczych zapisana do [file]</green>'
+      error: '<red>Nie można zapisać listy symboli zastępczych: [message]</red>'
+    reload:
+      description: ponownie załaduj
+    tp:
+      parameters: <gracz>
+      description: teleportuj się na wyspę gracza
+      manual: >-
+        <red>Nie znaleziono bezpiecznego warpu. Teleportuj się ręcznie do</red>
+        lokalizacji <aqua>[location] </aqua><red>i sprawdź go.</red>
+    tpuser:
+      parameters: '<teleportujący gracz> <gracz [prefix_island]a> [wyspa gracza]'
+      description: teleportuj gracza na [prefix_island] innego gracza
+    getrank:
+      parameters: <gracz>
+      description: zdobądź role gracza na jego wyspie
+      rank-is: '<green>Rola [rank] na jego wyspie.</green>'
+    setrank:
+      parameters: <gracz> <ranga> [właściciel [prefix_island] | x,y,z]
+      description: 'awansuje lub degraduje gracza do rangi na [prefix_island] jego drużyny, lub na [prefix_island] wskazanej przez właściciela lub środek x,y,z'
+      unknown-rank: '<red>Nieznana ranga [rank]. Wybierz jedną z: </red><yellow>[ranks]</yellow>'
+      not-possible: '<red>Ranga musi być wyższa niż ranga gościa.</red>'
+      cannot-set-owner: '<red>Nie możesz ustawić ani zmienić rangi właściciela. Użyj </red><yellow>setowner</yellow><red>, aby przenieść własność.</red>'
+      already-rank: '<red>[name] ma już rangę [rank] na tej [prefix_island].</red>'
+      rank-set: '<green>Rola ustawiona z [from] na [to].</green>'
+      admin-changed-rank: '<gold>Administrator ustawił twoją rangę na [prefix_island] gracza </gold><aqua>[name]</aqua><gold> na </gold><aqua>[rank]</aqua><gold>.</gold>'
+    setprotectionlocation:
+      parameters: '[x y z współrzędne]'
+      description: >-
+        ustaw bieżącą lokalizację lub [x y z] jako środek strefy ochronnej
+        [prefix_island]
+      island: '<red>To wpłynie na [prefix_island] w [xyz] należącą do ''[name]''.</red>'
+      confirmation: '<red>Czy na pewno chcesz ustawić [xyz] jako centrum ochrony?</red>'
+      success: '<green>Pomyślnie ustawiono [xyz] jako centrum ochrony.</green>'
+      fail: '<red>Nie udało się ustawić [xyz] jako centrum ochrony.</red>'
+      island-location-changed: '<green>[user] zmienił centrum ochrony [prefix_island] na [xyz].</green>'
+      xyz-error: '<red>Określ trzy całkowite współrzędne: np. [100] [120] [100]</red>'
+    setspawn:
+      description: ustaw wyspę jako spawn dla tego świata
+      already-spawn: '<red>Ta wyspa jest już spawnem!</red>'
+      no-island-here: '<red>Nie ma tutaj wyspy.</red>'
+      confirmation: '<red>Czy na pewno chcesz ustawić tę wyspę jako spawn dla tego świata?</red>'
+      success: '<green>Pomyślnie ustawiono tę wyspę jako spawn dla tego świata.</green>'
+    setspawnpoint:
+      description: ustaw bieżącą lokalizację jako punkt spawn dla tej [prefix_island]
+      no-island-here: '<red>Nie ma tutaj [prefix_island].</red>'
+      confirmation: >-
+        <red>Czy na pewno chcesz ustawić to miejsce jako punkt spawn dla tej</red>
+        wyspy?
+      success: >-
+        <green>Pomyślnie ustawiono tę lokalizację jako punkt odrodzenia dla</green>
+        [prefix_island].
+      island-spawnpoint-changed: '<green>[user] zmienił punkt respawnu [prefix_island].</green>'
+    settings:
+      parameters: '[gracz]'
+      description: otwórz ustawienia systemowe lub ustawienia wyspy dla gracza
+      unknown-setting: '<red>Nieznane ustawienie</red>'
+    blueprint:
+      parameters: <load><copy><paste><pos1><pos2><save>
+      description: manipuluj blueprintami
+      bedrock-required: >-
+        <red>Co najmniej jeden blok skały macierzystej musi znajdować się w</red>
+        blueprincie!
+      copy-first: '<red>Najpierw skopiuj blueprint!</red>'
+      file-exists: '<red>Plik już istnieje, nadpisać?</red>'
+      no-such-file: '<red>Nie ma takiego pliku!</red>'
+      could-not-load: '<red>Nie można załadować tego pliku!</red>'
+      could-not-save: '<red>Hmm, coś poszło nie tak podczas zapisywania tego pliku: [message]</red>'
+      set-pos1: '<green>Pozycja 1 ustawiona na [vector]</green>'
+      set-pos2: '<green>Pozycja 2 ustawiona na [vector]</green>'
+      set-different-pos: '<red>Ustaw inną lokalizację - ta pozycja jest już ustawiona!</red>'
+      need-pos1-pos2: '<red>Najpierw ustaw pozycję 1, potem pozycję 2!</red>'
+      copying: '<aqua>Kopiowanie bloków...</aqua>'
+      copied-blocks: '<aqua>Skopiowano [number] bloków do schowka.</aqua>'
+      look-at-a-block: '<red>Spójrz na blok w zakresie 20 bloków, aby ustawić</red>'
+      mid-copy: '<red>Jesteś w połowie kopii. Poczekaj na zakończenie kopiowania.</red>'
+      copied-percent: '<gold>Skopiowano [number]%</gold>'
+      copy:
+        parameters: '[air]'
+        description: >-
+          skopiuj zawartość schowka ustawioną przez pos1 i pos2 i opcjonalnie
+          bloki powietrza
+      sink:
+        description: ustaw ten szablon, aby zanurzył się na dno oceanu po wklejeniu
+        status: '<green>Plan będzie [status] </green><green>po wklejeniu</green>'
+        sink: '<red>tonąć</red>'
+        not-sink: '<aqua>nie tonąć</aqua>'
+        no-clipboard: '<red>Nie ma schematu w schowku. Załaduj lub skopiuj coś.</red>'
+      delete:
+        parameters: <nazwa>
+        description: usuń blueprint
+        no-blueprint: '<aqua>[name] </aqua><red>nie istnieje.</red>'
+        confirmation: |
+          <red>Czy na pewno chcesz usunąć ten blueprint?</red>
+          <red>Po usunięciu nie można go odzyskać.</red>
+        success: '<green>Pomyślnie usunięto blueprint o nazwie </green><aqua>[name]</aqua><green>.</green>'
+      load:
+        parameters: <nazwa>
+        description: wczytaj blueprint do schowka
+      list:
+        description: pokaż dostępne blueprinty
+        no-blueprints: '<red>Brak blueprintów w folderze!</red>'
+        available-blueprints: '<green>Te blueprinty są dostępne do załadowania:</green>'
+      origin:
+        description: ustaw początek blueprintu na swoją pozycję
+      paste:
+        description: wklej schowek do swojej lokalizacji
+        pasting: '<green>Wklejanie...</green>'
+      pos1:
+        description: ustaw pierwszą pozycję
+      pos2:
+        description: ustaw drugą pozycję
+      save:
+        parameters: <nazwa blueprintu>
+        description: zapisz skopiowany schowek
+      rename:
+        parameters: <nazwa blueprintu> <nowa nazwa>
+        description: zmień nazwę blueprintu
+        success: '<green>Zmieniono nazwę blueprintu </green><aqua>[old] </aqua><green>na </green><aqua>[name]</aqua><green>.</green>'
+        pick-different-name: '<red>Podaj nazwę inną niż bieżąca nazwa blueprintu.</red>'
+      management:
+        back: Wstecz
+        instruction: Kliknij na blueprint, a następnie kliknij tutaj
+        title: Menedżer pakietów blueprintów
+        edit: Kliknij, by edytować
+        rename: PPM, by zmienić nazwę
+        edit-description: Kliknij, by edytować opis
+        world-name-syntax: '[name] świat'
+        world-instructions: |
+          Umieść plan po prawej,
+          aby ustawić
+        trash: Kosz
+        no-trash: Nie można wyrzucić
+        trash-instructions: PPM, by usunąć
+        no-trash-instructions: Nie można usunąć domyślnego pakietu
+        permission: Uprawnienie
+        no-permission: Brak uprawnień
+        preview: 'Podgląd dla graczy'
+        preview-allowed: |-
+          <green>Gracze mogą obejrzeć ten pakiet</green>
+          <gray>Kliknij, aby go ukryć</gray>
+        preview-hidden: |-
+          <red>Gracze nie mogą obejrzeć tego pakietu</red>
+          <gray>Kliknij, aby na to pozwolić</gray>
+        perm-required: wymagane
+        no-perm-required: Nie można ustawić uprawnień dla domyślnego zestawu.
+        perm-not-required: niewymagane
+        perm-format: '<yellow></yellow>'
+        remove: PPM, by usunąć
+        blueprint-instruction: |
+          Kliknij, by wybrać
+          i dodać do pakietu
+          PPM, by zmienić nazwę.
+        select-first: Najpierw wybierz blueprint.
+        new-bundle: Nowy pakiet
+        new-bundle-instructions: Kliknij, aby utworzyć nowy pakiet
+        name:
+          title: 'Wpisz nazwę'
+          quit: wyjdź
+          prompt: Wprowadź nazwę, lub wpisz 'wyjdź', by wyjść
+          too-long: '<red>Nazwa zbyt długa</red>'
+          pick-a-unique-name: Wybierz bardziej unikalną nazwę
+          stripped-char-in-unique-name: >-
+            <red>Niektóre znaki zostały usunięte, ponieważ nie są dozwolone. </red><green></green>
+            Nowy ID będzie <aqua>[name]</aqua><green>.</green>
+          success: Sukces!
+          conversation-prefix: '>'
+        description:
+          title: 'Opis: [name]'
+          quit: wyjdź
+          instructions: |
+            Wprowadź wielolinijkowy opis dla [name]
+            i wpisz 'wyjdź', by zakończyć.
+          default-color: ''
+          success: Sukces!
+          cancelling: Anulowanie...
+        slot: '<white>Preferowany slot [number]</white>'
+        slot-instructions: |
+          <green>LPM, aby zwiększyć</green>
+          <green>PPM, aby zmniejszyć</green>
+        times: |-
+          <green>Maksymalna liczba równoczesnych użyć przez gracza</green>
+          <green>Lewy klik, aby zwiększyć</green>
+          <green>Prawy klik, aby zmniejszyć</green>
+        unlimited-times: Nieograniczone
+        maximum-times: Maksymalnie [number] razy
+        cost: |
+          <green>Koszt [prefix_Island]</green>
+          <green>Lewy klik +1</green>
+          <green>Prawy klik -1</green>
+          <green>Shift dla +/-100</green>
+        no-cost: Bezpłatne
+        cost-amount: 'Koszt: [cost]'
+        next-page: '<white>Następna strona</white>'
+        previous-page: '<white>Poprzednia strona</white>'
+        edit-commands: Kliknij, aby edytować komendy
+        no-commands: Brak ustawionych komend
+        commands:
+          title: 'Komendy: [name]'
+          help: |
+            <white>Komendy wykonywane po wklejeniu tego pakietu, po jednej w wierszu.</white>
+            <white>Obsługuje zmienne <green>[player]</green> i <green>[owner]</green>.</white>
+            <white>Poprzedź komendę <green>[SUDO]</green>, aby wykonać ją jako gracz.</white>
+          quit: wyjdź
+          clear: wyczyść
+          instructions: |
+            <white>Wprowadź komendy do wykonania przy wklejaniu schematu [name].</white>
+            <white>Obsługuje symbole zastępcze <green>[player]</green> i <green>[owner]</green>.</white>
+            <white>Dodaj <green>[SUDO]</green> na początku, aby wykonać jako gracz.</white>
+            <white>Wpisz 'wyczyść', aby usunąć wszystkie komendy w tej sesji.</white>
+            <white>Wpisz 'wyjdź' w osobnej linii, aby zakończyć.</white>
+          default-color: ''
+          success: Sukces!
+          cancelling: Anulowanie
+    resetflags:
+      parameters: '[flaga]'
+      description: Zresetuj wszystkie wyspy do domyślnych ustawień flag w config.yml
+      confirm: '<dark_red>Spowoduje to zresetowanie flag do domyślnych dla wszystkich wysp!</dark_red>'
+      success: '<green>Pomyślnie zresetowano flagi wszystkich wysp do ustawień domyślnych.</green>'
+      success-one: >-
+        <green>Flaga [name] została przywrócona do domyślnej wartości dla wszystkich</green>
+        wysp.
+    world:
+      description: Zarządzaj ustawieniami świata
+    delete:
+      parameters: '[gracz]'
+      description: 'usuwa wyspę gracza lub wyspę, na której stoisz, jeśli nie podano gracza'
+      cannot-delete-owner: >-
+        <red>Wszyscy członkowie wyspy muszą zostać wyrzuceni z wyspy przed jej</red>
+        usunięciem.
+      deleted-island: '<green>Wyspa na </green><yellow>[xyz] </yellow><green>została pomyślnie usunięta.</green>'
+    deletehomes:
+      parameters: <gracz>
+      description: usuwa wszystkie nazwane domy z [prefix_an-island]
+      warning: '<red>Wszystkie nazwane domy zostaną usunięte z [prefix_island]!</red>'
+    why:
+      parameters: <gracz>
+      description: przełącz raportowanie debugowania ochrony do konsoli
+      turning-on: Włączanie debugowania w konsoli dla [name].
+      turning-off: Wyłączanie debugowania w konsoli dla [name].
+    deaths:
+      description: edytuje wartość śmierci gracza
+      reset:
+        description: resetuje wartość śmierci gracza
+        parameters: <gracz>
+        success: '<green>Pomyślnie zresetowano wartość śmierci gracza </green><aqua>[name]</aqua><green>.</green>'
+      set:
+        description: ustawia wartość śmierci gracza
+        parameters: <gracz> <śmierci>
+        success: >-
+          <green>Pomyślnie ustawiono wartość śmierci gracza </green><aqua>[name]</aqua><green>na </green><aqua></aqua>
+          [number]<green>.</green>
+      add:
+        description: dodaje wartość śmierci dla gracza
+        parameters: <gracz> <śmierci>
+        success: >-
+          <green>Pomyślnie dodano </green><aqua>[number] </aqua><green>śmierci graczowi </green><aqua>[name],</aqua>
+          zwiększając ich sumę do <aqua>[total]</aqua><green>śmierci.</green>
+      remove:
+        description: usuwa wartość śmierci dla gracza
+        parameters: <gracz> <śmierci>
+        success: >-
+          <green>Pomyślnie usunięto </green><aqua>[number] </aqua><green>śmierci graczowi </green><aqua>[name],</aqua>
+          zmniejszając ich sumę do <aqua>[total]</aqua><green>śmierci.</green>
+    resetname:
+      description: zresetuj nazwę [prefix_island] gracza
+      success: '<green>Pomyślnie zresetowano nazwę [prefix_island] dla [name].</green>'
+  bentobox:
+    description: komenda administracyjna BentoBoxa
+    perms:
+      description: wyświetla efektywne uprawnienia dla BentoBox i dodatków w formacie YAML
+    about:
+      description: pokazuje informacje o licencji i prawach autorskich
+    placeholders:
+      description: otwórz przeglądarkę symboli zastępczych
+    dump-placeholders:
+      description: eksportuj wszystkie zarejestrowane symbole zastępcze do pliku markdown
+      dumped: '<green>Lista symboli zastępczych zapisana do [file]</green>'
+      error: '<red>Nie można zapisać listy symboli zastępczych: [message]</red>'
+    reload:
+      description: przeładowuje BentoBoxa, wszystkie dodatki, ustawienia i pliki językowe
+      locales-reloaded: '<dark_green>Przeładowano pliki językowe.</dark_green>'
+      addons-reloaded: '<dark_green>Przeładowano dodatki.</dark_green>'
+      settings-reloaded: '<dark_green>Przeładowano ustawienia.</dark_green>'
+      addon: '<gold>Przeładowywanie </gold><aqua>[name]</aqua><dark_green>.</dark_green>'
+      addon-reloaded: '<aqua>[name] </aqua><dark_green>przeładowany.</dark_green>'
+      warning: >-
+        <red>Ostrzeżenie: ponowne załadowanie może spowodować niestabilność, więc</red>
+        jeśli później pojawią się błędy, uruchom ponownie serwer.
+      unknown-addon: '<red>Nieznany dodatek!</red>'
+      locales:
+        description: przeładowuje pliki językowe
+    version:
+      plugin-version: '<dark_green>Wersja BentoBoxa: </dark_green><dark_aqua>[version]</dark_aqua>'
+      description: wyświetla wersje BentoBoxa i jego dodatków
+      loaded-addons: 'Wczytane dodatki:'
+      loaded-game-worlds: 'Wczytane światy gry:'
+      addon-syntax: '<dark_green>[name] </dark_green><dark_aqua>[version] </dark_aqua><gray>(</gray><dark_aqua>[state]</dark_aqua><gray>)</gray>'
+      game-world: '<dark_green>[name] </dark_green><gray>(</gray><dark_aqua>[addon]</dark_aqua><gray>): </gray><green>Świat wysp</green><gray>, </gray><dark_red>Nether</dark_red><gray>, </gray><yellow>End</yellow>'
+      server: '<dark_green>Serwer działa na </dark_green><dark_aqua>[name] [version]</dark_aqua><dark_green>.</dark_green>'
+      database: '<dark_green>Baza danych: </dark_green><dark_aqua>[database]</dark_aqua>'
+    manage:
+      description: wyświetla panel zarządzania
+    catalog:
+      description: wyświetla katalog
+    locale:
+      description: wykonuje analizę plików językowych
+      see-console: >-
+        <green>Sprawdź konsolę, aby zobaczyć wyniki.</green>
+
+        <green>Ta komenda jest tak spamerska, że wyników nie można odczytać z</green>
+        czatu...
+    migrate:
+      description: migruje dane z jednej bazy danych do drugiej
+      players: '<gold>Migrowanie graczy...</gold>'
+      names: '<gold>Migrowanie nazw...</gold>'
+      addons: '<gold>Migrowanie dodatków...</gold>'
+      class: '<gold>Migrowanie... [description]</gold>'
+      migrated: '<green>Zmigrowano</green>'
+      completed: '[prefix_bentobox]<green>Zakończono</green>'
+    rank:
+      description: Lista, dodaj lub usuń rangi
+      parameters: '<green>[list | add | remove] [odniesienie rangi] [wartość rangi]</green>'
+      add:
+        success: '<green>Dodano [rank] z wartością [number]</green>'
+        failure: '<red>Nie udało się dodać [rank] z wartością [number]. Może duplikat?</red>'
+      remove:
+        success: '<green>Usunięto [rank]</green>'
+        failure: '<red>Nie udało się usunąć [rank]. Nieznany ranga.</red>'
+      list: '<green>Zarejestrowane rangi są następujące:</green>'
+  confirmation:
+    confirm: '<red>Wprowadź komendę w ciągu </red><aqua>[seconds]s</aqua><red>, by potwierdzić.</red>'
+    previous-request-cancelled: '<gold>Poprzednie żądanie potwierdzenia zostało anulowane.</gold>'
+    request-cancelled: '<red>Limit czasu potwierdzenia - </red><aqua>żądanie anulowane.</aqua>'
+    title: '<red>Jesteś pewien?</red>'
+    dialog-body: '<gray>Potwierdź, aby kontynuować, lub anuluj.</gray>'
+    buttons:
+      confirm: '<green>Potwierdź</green>'
+      cancel: '<red>Anuluj</red>'
+  delay:
+    previous-command-cancelled: '<red>Anulowano poprzednią komendę.</red>'
+    stand-still: '<gold>Nie ruszaj się! Teleportowanie za [seconds] sekund...</gold>'
+    moved-so-command-cancelled: '<red>Poruszyłeś się. Teleportacja została anulowana.</red>'
+  island:
+    about:
+      description: wyświetla informacje o prawach autorskich i licencji
+    go:
+      parameters: '[numer domu na wyspie]'
+      description: teleportuj się na wyspę
+      teleport: '<green>Teleportacja na Twoją wyspę...</green>'
+      in-progress: '<green>Teleportacja w toku, proszę czekać...</green>'
+      teleported: '<green>Teleportowano do domu </green><yellow>#[number].</yellow>'
+      failure: >-
+        <red>Teleportacja nie powiodła się z jakiegoś powodu. Proszę spróbować</red>
+        ponownie później.
+      unknown-home: '<red>Nieznana nazwa domu!</red>'
+      picker:
+        title: '<green>Dokąd chcesz iść?</green>'
+    help:
+      description: Główne komendy wyspy
+    spawn:
+      description: teleportacja na spawn
+      teleporting: '<green>Teleportacja na spawn...</green>'
+      no-spawn: '<red>Nie ma ustawionego spawnu na tym świecie.</red>'
+    create:
+      description: stwórz wyspę
+      parameters: <blueprint>
+      too-many-islands: >-
+        <red>Na świecie jest zbyt wiele wysp: nie ma wystarczająco dużo miejsca,</red>
+        aby stworzyć twoją.
+      cannot-create-island: '<red>Miejsca na wyspę nie udało się teraz znaleźć, spróbuj ponownie...</red>'
+      unable-create-island: >-
+        Twoja wyspa nie mogła zostać wygenerowana, skontaktuj się z
+        administratorem.
+      preview:
+        showing: '<green>To jest </green><white>[name]</white><green>. Polataj dookoła. Wrócisz za [number] sekund.</green>'
+        choose: '<green><bold>[Wybierz ten]</bold></green>'
+        back: '<yellow><bold>[Wróć do listy]</bold></yellow>'
+        ended: '<gray>Podgląd zakończony.</gray>'
+        nothing: '<red>Nie ma nic do pokazania.</red>'
+      creating-island: Tworzenie Twojej wyspy...
+      you-cannot-make: '<red>Nie możesz stworzyć więcej wysp!</red>'
+      max-uses: '<red>Nie możesz zrobić więcej tego rodzaju [prefix_island]!</red>'
+      you-cannot-make-team: >-
+        <red>Członkowie drużyny nie mogą tworzyć wysp w tym samym świecie co ich</red>
+        drużyna [prefix_island].
+      pasting:
+        progress: '<green>Budowanie: </green><aqua>[number]%</aqua>'
+        estimated-time: '<green>Szacowany pozostały czas: </green><aqua>[number] </aqua><green>sekund.</green>'
+        blocks: '<green>Budowanie jej blok po bloku: </green><aqua>[number] </aqua><green>bloków pozostało...</green>'
+        entities: '<green>Wypełnianie jej mobami: </green><aqua>[number] </aqua><green>mobów pozostało...</green>'
+        dimension-done: '<green>[prefix_Island] w [world] jest zbudowana.</green>'
+        done: '<green>Gotowe! Twoja wyspa jest gotowa i czeka na ciebie!</green>'
+      pick: '<dark_green>Wybierz wyspę</dark_green>'
+      cannot-afford: '<red>Nie stać cię na to! Koszt: [cost]</red>'
+      unknown-blueprint: '<red>Ten blueprint nie został jeszcze załadowany.</red>'
+      on-first-login: '<green>Witamy! Zaczniemy przygotowywać twoją wyspę za kilka sekund.</green>'
+      you-can-teleport-to-your-island: '<green>Możesz teleportować się na swoją wyspę, kiedy chcesz.</green>'
+    deletehome:
+      description: usuń lokalizację domu
+      parameters: '[dom nazwa]'
+    homes:
+      description: wymień swoje domy
+    info:
+      description: wyświetl informacje o swojej wyspie
+      parameters: <gracz>
+    near:
+      description: pokaż nazwy sąsiednich wysp wokół ciebie
+      parameters: ''
+      the-following-islands: '<green>W pobliżu znajdują się następujące wyspy:</green>'
+      syntax: '<gold>[direction]: </gold><green>[name]</green>'
+      north: Północ
+      south: Południe
+      east: Wschód
+      west: Zachód
+      no-neighbors: '<red>W twojej okolicy nie ma żadnych sąsiadujących wysp.</red>'
+    reset:
+      description: zresetuj swoją wyspę i usuń starą
+      parameters: <blueprint>
+      none-left: '<red>Nie pozostało więcej resetów wyspy!</red>'
+      resets-left: '<red>Pozostało ci [number] resetów wyspy.</red>'
+      confirmation: >-
+        <red>Czy na pewno chcesz to zrobić?</red>
+
+        <red>Wszyscy członkowie wyspy zostaną wyrzuceni z wyspy, a ty będziesz</red>
+        musiał ich ponownie zaprosić.
+
+        <red>Nie ma powrotu - po usunięciu bieżącej wyspy </red><dark_red><bold><underlined>nie będzie już</underlined></bold></dark_red>
+        możliwości jej odzyskania<red>.</red>
+      kicked-from-island: >-
+        <red>Zostałeś wyrzucony z wyspy w [gamemode], ponieważ właściciel ją</red>
+        resetuje.
+    sethome:
+      description: ustaw swój punkt teleportacji dla komendy /island
+      must-be-on-your-island: Musisz być na swojej wyspie, aby ustawić dom!
+      too-many-homes: >-
+        <red>Nie można ustawić - twój [prefix_island] osiągnął maksimum [number]</red>
+        domów.
+      home-set: Twój dom na wyspie został ustawiony w bieżącej lokalizacji.
+      homes-are: '<gold>[prefix_Island] domy to:</gold>'
+      home-list-syntax: '<gold>[name]</gold>'
+      click-to-teleport: '<green>Kliknij, aby się teleportować!</green>'
+      nether:
+        not-allowed: '<red>Nie możesz ustawić swojego domu w Netherze.</red>'
+        confirmation: '<red>Czy na pewno chcesz ustawić swój dom w Netherze?</red>'
+      the-end:
+        not-allowed: '<red>Nie możesz ustawić swojego domu w Endzie.</red>'
+        confirmation: '<red>Czy na pewno chcesz ustawić swój dom w Endzie?</red>'
+      parameters: '[numer domu]'
+    setname:
+      description: ustaw nazwę swojej wyspy
+      name-too-short: '<red>Zbyt krótka. Minimalna długość to [number] znaków.</red>'
+      name-too-long: '<red>Zbyt długa. Maksymalna długość to [number] znaków.</red>'
+      name-already-exists: '<red>W tym trybie gry jest już wyspa o tej nazwie.</red>'
+      parameters: <nazwa>
+      success: '<green>Pomyślnie ustawiono nazwę twojej wyspy na </green><aqua>[name]</aqua><green>.</green>'
+    renamehome:
+      description: zmień nazwę lokalizacji domu
+      parameters: '[dom nazwa]'
+      enter-new-name: '<gold>Wprowadź nową nazwę</gold>'
+      already-exists: '<red>Ta nazwa już istnieje, spróbuj innej nazwy.</red>'
+    resetname:
+      description: zresetuj swoją nazwę wyspy
+      success: '<green>Pomyślnie zresetowano nazwę twojej wyspy.</green>'
+    team:
+      description: zarządzaj swoją drużyną
+      errors:
+        teams-disabled: '<red>Drużyny są wyłączone w tym świecie. Użyj zamiast tego trust lub coop.</red>'
+      gui:
+        titles:
+          team-panel: Zarządzanie drużyną
+        buttons:
+          status:
+            name: Status
+            description: Status zespołu
+          rank-filter:
+            name: Filtr Roli
+            description: '<green>Kliknij, aby przeglądać rangi</green>'
+          invitation: Zaproszenie
+          invite:
+            name: Zaproś gracza
+            description: |-
+              <green>Gracze muszą być w tej samej</green>
+              <green>rzeczywistości co ty, aby</green>
+              <green>być wyświetleni na liście.</green>
+          member:
+            # Name shown on a member's head in the team panel. Placeholders: [name], [display_name], [last_seen].
+            name: '[display_name][last_seen]'
+            # First line of a member's description (their rank). Placeholder: [rank].
+            description: '[rank]'
+            # Suffix appended to an offline member's name. Placeholder: [last_seen]. Blank for online members.
+            last-seen: ' <gray>([last_seen])</gray>'
+        actions:
+          tip: '<aqua>Kliknij,</aqua> <green>aby zobaczyć akcje</green>'
+          kick: '<red>Wyrzuć gracza</red>'
+          setowner: '<gold>Ustaw jako właściciela</gold>'
+          leave: '<red>Opuść drużynę</red>'
+          accept: '<green>Akceptuj</green>'
+          reject: '<red>Odrzuć</red>'
+          back: '<white>Wstecz</white>'
+        tips:
+          LEFT:
+            name: '<aqua>Lewy Klik</aqua>'
+            invite: '<green>, aby zaprosić gracza</green>'
+          RIGHT:
+            name: '<aqua>Kliknij prawym przyciskiem myszy</aqua>'
+          SHIFT_RIGHT:
+            name: '<aqua>Naciśnij Prawym Przyciskem Myszy</aqua>'
+            reject: '<green>, aby odrzucić</green>'
+            kick: '<green>, aby wyrzucić gracza</green>'
+            leave: '<green>aby opuścić drużynę</green>'
+          SHIFT_LEFT:
+            name: '<aqua>Przesuń lewym przyciskiem myszy</aqua>'
+            accept: '<green>aby zaakceptować</green>'
+            setowner: |-
+              <green>, aby ustawić właściciela</green>
+              <green>dla tego gracza</green>
+      info:
+        description: wyświetl szczegółowe informacje o swojej drużynie
+        member-layout:
+          online: '<green><bold>o </bold></green><white>[name]</white>'
+          offline: '<red><bold>o </bold></red><white>[name] </white><gray>([last_seen])</gray>'
+          offline-not-last-seen: '<red><bold> o </bold></red><white>[name]</white>'
+        last-seen:
+          layout: '<aqua>[number] </aqua><gray>[unit] temu</gray>'
+          days: dni
+          hours: godzin(y)
+          minutes: minut(y)
+        header: |
+          <white>--- </white><green>Informacje o drużynie </green><white>---</white>
+          <green>Członkowie: </green><aqua>[total]</aqua><gray>/</gray><aqua>[max]</aqua>
+          <green>Członkowie online: </green><aqua>[online]</aqua>
+        rank-layout:
+          owner: '<gold>[rank]:</gold>'
+          generic: '<gold>[rank] </gold><gray>(</gray><aqua>[number]</aqua><gray>)</gray><gold>:</gold>'
+      coop:
+        description: nadaj rangę Pomocnik graczowi na wyspie
+        parameters: <gracz>
+        cannot-coop-yourself: '<red>Nie możesz przyznać samemu sobie tej rangi!</red>'
+        already-has-rank: '<red>Ten gracz ma już rangę!</red>'
+        you-are-a-coop-member: '<dark_green>Gracz [name] nadał ci rangę Pomocnik na wyspie!</dark_green>'
+        success: '<green>Nadałeś rangę Pomocnik graczowi </green><aqua>[name].</aqua>'
+        name-has-invited-you: '<green>[name] zaprosił cię do wyspy jako Pomocnik</green>'
+      uncoop:
+        description: usuń rangę Pomocnik graczowi na wyspie
+        parameters: <gracz>
+        cannot-uncoop-yourself: '<red>Nie możesz usunąć sobie tej rangi.</red>'
+        cannot-uncoop-member: '<red>Nie możesz usunąć tej rangi członkowi drużyny.</red>'
+        player-not-cooped: '<red>Gracz nie jest Pomocnikiem!</red>'
+        you-are-no-longer-a-coop-member: '<red>Nie jesteś już Pomocnikiem wyspy gracza [name]</red>'
+        all-members-logged-off: >-
+          <red>Wszyscy członkowie wyspy wylogowali się, więc nie jesteś już</red>
+          Pomocnikiem wyspy gracza [name]
+        success: '<aqua>[name] </aqua><green>nie jest już Pomocnikiem na twojej wyspie.</green>'
+        is-full: '<red>Nie możesz dodać nikogo innego do współpracy.</red>'
+      trust:
+        description: nadaj rangę Zaufany graczowi na wyspie
+        parameters: <gracz>
+        trust-in-yourself: '<red>Nie ufasz sobie..? :(</red>'
+        name-has-invited-you: '<green>[name] zaprosił cię do wyspy jako Zaufany</green>'
+        player-already-trusted: '<red>Gracz jest już zaufany!</red>'
+        you-are-trusted: '<green>Gracz </green><aqua>[name] </aqua><green>nadał ci rangę zaufany!</green>'
+        success: '<green>Zaufałeś graczowi </green><aqua>[name]</aqua><green>.</green>'
+        is-full: '<red>Nie możesz ufać nikomu innemu. Pilnuj się!</red>'
+      untrust:
+        description: usuń rangę Zaufany graczowi na wyspie
+        parameters: <gracz>
+        cannot-untrust-yourself: '<red>Nie możesz usunąć sobie tej rangi.</red>'
+        cannot-untrust-member: '<red>Nie możesz usunąć tej rangi członkowi drużyny.</red>'
+        player-not-trusted: '<red>Gracz nie jest zaufany!</red>'
+        you-are-no-longer-trusted: '<red>Nie jesteś już zaufanym graczem na wyspie gracza </red><aqua>[name]</aqua><green>!</green>'
+        success: '<aqua>[name] </aqua><green>nie jest już zaufany na twojej wyspie.</green>'
+      invite:
+        description: zaproś gracza, by dołączył do Twojej wyspy
+        invitation-sent: Zaproszenie wysłane do [name]
+        dialog:
+          title: '<green>Zaproszenie do drużyny od [name]</green>'
+          body: '<gray>[name] zaprosił cię do swojej wyspy. Zaakceptować?</gray>'
+          accept: '<green>Zaakceptuj</green>'
+          decline: '<red>Odrzuć</red>'
+        removing-invite: Usuwanie zaproszenia
+        name-has-invited-you: '[name] zaprosił cię do przyłączenia się do jego wyspy.'
+        to-accept-or-reject: >-
+          Wpisz /island team accept, aby zaakceptować zaproszenie lub /island
+          team reject aby odmówić.
+        you-will-lose-your-island: '<red>UWAGA! Jeśli zaakceptujesz zaproszenie, stracisz swoją wyspę!</red>'
+        gui:
+          titles:
+            team-invite-panel: Zaproś Graczy
+          button:
+            already-invited: '<red>Już zaproszony</red>'
+            search: '<green>Szukaj gracza</green>'
+            searching: |-
+              <aqua>Szukam</aqua>
+              <red>[name]</red>
+          enter-name: '<green>Wprowadź nazwę:</green>'
+          mode:
+            name: '<white>Kliknięcie gracza</white>'
+            invite: '<green>Zaprasza go do drużyny</green>'
+            coop: '<green>Zaprasza go do kooperacji</green>'
+            trust: '<green>Nadaje mu zaufanie</green>'
+            change: '<gray>Kliknij, aby zmienić</gray>'
+          tips:
+            LEFT:
+              name: '<aqua>Lewy Kliknij</aqua>'
+              search: '<green>Wprowadź nazwę gracza</green>'
+              back: '<green>Wstecz</green>'
+              invite: |-
+                <green>, aby zaprosić gracza</green>
+                <green>, aby dołączyć do swojego zespołu</green>
+            RIGHT:
+              name: '<aqua>Kliknij prawym przyciskiem myszy</aqua>'
+              coop: '<green>aby zaprosić gracza do kooperacji</green>'
+            SHIFT_LEFT:
+              name: '<aqua>Przesuń lewy przycisk myszy</aqua>'
+              trust: '<green>, aby ufać graczowi</green>'
+          buttons:
+            member:
+              # Name shown on a prospect's head in the invite panel. Placeholders: [name], [display_name].
+              name: '[display_name]'
+              # Optional description line shown above the click tips. Placeholders: [name], [display_name].
+              description: ""
+        errors:
+          cannot-invite-self: '<red>Nie możesz zaprosić samego siebie!</red>'
+          cooldown: '<red>Nie możesz zaprosić tej osoby przez [number] sekund.</red>'
+          island-is-full: '<red>Twoja wyspa jest pełna, nie możesz zaprosić nikogo innego.</red>'
+          none-invited-you: '<red>Nikt cię nie zaprosił :(</red>'
+          you-already-are-in-team: '<red>Jesteś już w drużynie.</red>'
+          already-on-team: '<red>Ten gracz jest już w drużynie.</red>'
+          invalid-invite: '<red>To zaproszenie nie jest już ważne.</red>'
+          you-have-already-invited: '<red>Zaprosiłeś już tego gracza!</red>'
+        parameters: <gracz>
+        you-can-invite: Możesz zaprosić jeszcze [number] graczy.
+        accept:
+          description: akceptuj zaproszenie
+          you-joined-island: >-
+            <green>Dołączyłeś do wyspy! Wpisz /[label] team info, aby zobaczyć liste</green>
+            innych graczy na wyspie.
+          name-joined-your-island: '<green>[name] dołączył do Twojej wyspy!</green>'
+          confirmation: |-
+            <red>Czy na pewno chcesz zaakceptować to zaproszenie?</red>
+            <red><bold><underlined>STRACISZ</underlined></bold></red><red><bold>swoją obecną wyspę!</bold></red>
+        reject:
+          description: odrzuć zaproszenie
+          you-rejected-invite: '<green>Odrzuciłeś zaproszenie do dołączenia do wyspy.</green>'
+          name-rejected-your-invite: '<red>[name] odrzucił zaproszenie do wyspy.</red>'
+        cancel:
+          description: anuluj oczekujące zaproszenie do dołączenia do Twojej wyspy
+          success: '<green>Zaproszenie dla </green><aqua>[name]</aqua><green> zostało wycofane.</green>'
+          no-invite: '<red>[name] nie ma oczekującego zaproszenia na twoją wyspę.</red>'
+      leave:
+        cannot-leave: >-
+          <red>Lider drużyny nie może opuścić wyspy. Zostań jej członkiem, lub</red>
+          wyrzuć wszystkich graczy z wyspy.
+        description: opuść swoją wyspę
+        left-your-island: '<red>[name] opuścił Twoją wyspę.</red>'
+        success: '<green>Opuściłeś tę wyspę.</green>'
+      kick:
+        description: wyrzuć gracza z swojej wyspy
+        parameters: <gracz>
+        player-kicked: '<red>Gracz [name] wyrzucił Cię z [prefix_island] w [gamemode]!</red>'
+        cannot-kick: '<red>Nie możesz wyrzucić samego siebie.</red>'
+        cannot-kick-rank: '<red>Twój rang nie pozwala na wyrzucenie [name]!</red>'
+        success: '<aqua>[name] </aqua><green>został wyrzucony z twojej wyspy.</green>'
+      demote:
+        description: degraduj gracza na swojej wyspiei
+        parameters: <gracz>
+        errors:
+          cant-demote-yourself: '<red>Nie możesz zdegradować samego siebie!</red>'
+          cant-demote: '<red>Nie możesz zredukować wyższych rang!</red>'
+          must-be-member: '<red>Gracz musi być członkiem [prefix_an-island]!</red>'
+        failure: '<red>Gracza nie można zdegradować niżej.</red>'
+        success: Zdegradowano [name] do rangi [rank]
+      promote:
+        description: awansuj gracza na swojej wyspie
+        parameters: <gracz>
+        errors:
+          cant-promote-yourself: '<red>Nie możesz się promować!</red>'
+          cant-promote: '<red>Nie możesz awansować powyżej swojego rangi!</red>'
+          must-be-member: '<red>Gracz musi być członkiem [prefix_an-island]!</red>'
+        failure: '<red>Gracza nie można awansować wyżej!</red>'
+        success: Awansowano [name] na rangę [rank]
+      setowner:
+        description: przenieś własność wyspy na innego członka
+        errors:
+          cant-transfer-to-yourself: >-
+            <red>Nie możesz przenieść własności na siebie! Cóż, w rzeczywistości,</red>
+            możesz... Ale nie chcemy możemy na to pozwolić. Bo to jest złe.
+          target-is-not-member: '<red>Ten gracz nie jest częścią Twojej drużyny!</red>'
+          at-max: '<red>Ten gracz ma już maksymalną liczbę wysp, które mu przysługują!</red>'
+        name-is-the-owner: '<green>[name] jest teraz liderem wyspy!</green>'
+        parameters: <gracz>
+        you-are-the-owner: '<green>Jesteś teraz liderem wyspy!</green>'
+    ban:
+      description: zbanuj gracza na swojej wyspie
+      parameters: <gracz>
+      cannot-ban-yourself: '<red>Nie możesz się zbanować!</red>'
+      cannot-ban: '<red>Tego gracza nie można zbanować.</red>'
+      cannot-ban-member: '<red>Najpierw wyrzuć członka drużyny, a następnie zablokuj.</red>'
+      cannot-ban-more-players: >-
+        <red>Osiągnąłeś limit banów, nie możesz zbanować więcej graczy na twojej</red>
+        wyspie.
+      player-already-banned: '<red>Gracz jest już zbanowany.</red>'
+      player-banned: '<aqua>[name]</aqua><red>został zbanowany na twojej wyspie.</red>'
+      owner-banned-you: '<aqua>[name]</aqua><red>zbanował cię na swojej wyspie!</red>'
+      you-are-banned: '<aqua>Jesteś zablokowany na tej wyspie.</aqua>'
+    unban:
+      description: odblokuj gracza na swojej wyspie
+      parameters: <gracz>
+      cannot-unban-yourself: '<red>Nie możesz odbanować samego siebie!</red>'
+      player-not-banned: '<red>Gracz nie jest zbanowany na wyspie.</red>'
+      player-unbanned: '<aqua>[name]</aqua><green>został odbanowany na twojej wyspie.</green>'
+      you-are-unbanned: '<aqua>[name]</aqua><green>odblokował cię na swojej wyspie.</green>'
+    banlist:
+      description: lista zablokowanych graczy
+      noone: '<green>Nikt nie jest zbanowany na tej wyspie.</green>'
+      the-following: '<aqua>Następujący gracze są zbanowani:</aqua>'
+      names: '<red>[line]</red>'
+      you-can-ban: '<aqua>Możesz zbanować jeszcze </aqua><yellow>[number] </yellow><aqua>graczy</aqua>'
+    settings:
+      description: wyświetl ustawienia wyspy
+    language:
+      description: wybierz język
+      parameters: '[język]'
+      not-available: '<red>Ten język nie jest dostępny.</red>'
+      already-selected: '<red>Już używasz tego języka.</red>'
+    expel:
+      description: wyproś gracza ze swojej wyspy
+      parameters: <gracz>
+      cannot-expel-yourself: '<red>Nie możesz wyprosić samego siebie!</red>'
+      cannot-expel: '<red>Nie można wyprosić tego gracza.</red>'
+      cannot-expel-member: '<red>Nie możesz wyprosić członka drużyny!</red>'
+      not-on-island: '<red>Tego gracza nie ma na twojej wyspie!</red>'
+      player-expelled-you: '<aqua>[name]</aqua><red>wyprosił cię ze swojej wyspy.</red>'
+      success: '<green>Wyprosiłeś gracza </green><aqua>[name] </aqua><green>ze swojej wyspy.</green>'
+    lock:
+      description: zablokuj lub odblokuj swój [prefix_island]
+      locked: '<green>Twój [prefix_island] jest teraz zablokowany.</green>'
+      unlocked: '<green>Twój [prefix_island] jest teraz odblokowany.</green>'
+      you-are-locked-out: '<red>Ten [prefix_island] jest teraz zablokowany. Zostałeś/aś wypędzony/a.</red>'
+ranks:
+  owner: Lider
+  sub-owner: Współlider
+  member: Członek
+  trusted: Zaufany
+  coop: Pomocnik
+  visitor: Gość
+  banned: Zbanowany
+  admin: Administrator
+  mod: Moderator
+protection:
+  command-is-banned: Ta komenda jest zablokowana dla gości.
+  flags:
+    ALLAY:
+      name: Interakcja z Allayem i Copper Golemem
+      description: Zezwól na dawanie i zabieranie przedmiotów do/od Allaya i Copper Golema
+      hint: Interakcja z Allayem i Copper Golemem wyłączona
+    ALLOW_MOBS:
+      description: |-
+        <green>Byty, które pojawiają się</green>
+        <green>zawsze, nawet gdy</green>
+        <green>pojawianie się zwierząt lub</green>
+        <green>potworów jest wyłączone.</green>
+      name: '<yellow>Zawsze dozwolone typy bytów</yellow>'
+      always: '<green>Zawsze się pojawia</green>'
+      flags: '<gray>Podlega flagom pojawiania</gray>'
+    ANIMAL_NATURAL_SPAWN:
+      description: Przełącz naturalne pojawianie się zwierząt
+      name: Naturalne spawnowanie zwierząt
+    ANIMAL_SPAWNERS_SPAWN:
+      description: Przełączanie pojawiania się zwierząt za pomocą spawnerów
+      name: Spawner zwierząt
+    ANVIL:
+      description: Przełącz użycie
+      name: Kowadła
+      hint: Używanie kowadeł jest wyłączone.
+    ARMOR_STAND:
+      description: Przełącz użycie
+      name: Stojaki na zbroję
+      hint: Używanie stojaków na zbroję jest wyłączone.
+    AXOLOTL_SCOOPING:
+      name: Scoopowanie Aksołotli
+      description: Zezwól na zbieranie axolotla za pomocą wiadra
+      hint: Wyławianie axolotli wyłączone
+    BEACON:
+      description: Przełącz interakcje
+      name: Magiczne latarnie
+      hint: Używanie magicznych latarni jest wyłączone.
+    BELL_RINGING:
+      description: Przełącz interakcję
+      name: Zezwól na dzwonienie dzwonka
+      hint: Dzwonienie wyłączone
+    BED:
+      description: Przełącz interakcje
+      name: Łóżka
+      hint: Używanie łóżka jest wyłączone.
+    BED_ANCHOR_RESPAWN:
+      name: Odradzanie przy łóżku/kotwicy
+      description: |-
+        <green>Gracze odradzają się przy prawidłowym łóżku</green>
+        <green>lub kotwicy odrodzenia, jeśli znajduje się na wyspie,</green>
+        <green>której są członkami.</green>
+    BOAT:
+      name: Łódki
+      description: Przełącz używanie łódek
+      hint: Używanie łódek jest wyłączone.
+    BOOKSHELF:
+      name: Półki z książkami
+      description: |-
+        <green>Zezwól na umieszczanie książek</green>
+        <green>lub na zabieranie książek.</green>
+      hint: nie można umieścić książki ani wziąć książki.
+    BREAK_BLOCKS:
+      description: Przełącz interakcje
+      name: Niszczenie bloków
+      hint: Niszczenie bloków jest wyłączone.
+    BREAK_SPAWNERS:
+      description: |-
+        Przełącz łamanie spawnerów.  
+        Nadpisuje flagę Łamanie Bloków.
+      name: Łamanie spawnerów
+      hint: Łamanie spawnerów wyłączone
+    BREAK_HOPPERS:
+      description: |-
+        Przełączanie niszczenia lejów.
+        Nadpisuje flagę Niszczenie Bloków.
+      name: Łamanie lejów
+      hint: Niszczenie lejów wyłączone
+    BREEDING:
+      description: Przełącz interakcje
+      name: Rozmnażanie zwierząt
+      hint: Rozmnażanie zwierząt jest wyłączone.
+    BREWING:
+      description: Przełącz interakcje
+      name: Statywy alchemiczne
+      hint: Używanie statywów alchemicznych jest wyłączone.
+    BUCKET:
+      description: Przełącz interakcje
+      name: Wiaderka
+      hint: Używanie wiaderek jest wyłączone.
+    BUTTON:
+      description: Przełącz używanie
+      name: Przyciski
+      hint: Używanie przycisków jest wyłączone.
+    CANDLES:
+      description: Przełącz interakcję z świecą
+      name: Świece
+      hint: Interakcja ze świecą wyłączona
+    CAKE:
+      description: Przełącz jedzenie
+      name: Ciasta
+      hint: Jedzenie ciast jest wyłączone.
+    CARTOGRAPHY:
+      name: Stoły kartograficzne
+      description: Przełącz użycie
+      hint: Dostęp do stołu kartograficznego wyłączony
+    CONTAINER:
+      name: Pojemniki
+      description: |-
+        <green>Przełącz interakcję ze skrzyniami,</green>
+        <green>shulkerowymi skrzyniami, doniczkami</green>
+        <green>kompostownikami i beczkami.</green>
+
+        <gray>Pozostałe pojemniki obsługiwane</gray>
+        <gray>są przez dedykowane flagi.</gray>
+      hint: Dostęp do pojemników wyłączony.
+    CHEST:
+      name: Skrzynie
+      description: Przełącz otwieranie skrzyń
+      hint: Otwieranie skrzyń jest wyłączone.
+    BARREL:
+      name: Beczki
+      description: Przełącz interakcję z beczką
+      hint: Dostęp do beczki wyłączony
+    CRAFTER:
+      name: Crafter
+      description: Przełącz użycie
+      hint: Dostęp do rzemieślniczy wyłączony
+    BLOCK_EXPLODE_DAMAGE:
+      description: >-
+        <green>Zezwól na łóżka i kotwice respawnu\n</green><green>na niszczenie bloków i</green>
+        zadawanie obrażeń\n<green>istotom.</green>
+      name: Uszkodzenia od eksplozji bloku
+    COMPOSTER:
+      name: Kompostowniki
+      description: Przełącz interakcję z kompostownikiem
+      hint: Interakcja z kompostownikiem wyłączona
+    LOOM:
+      name: Krosno
+      description: Przełącz użycie
+      hint: Dostęp do krosna wyłączony
+    FLOWER_POT:
+      name: Doniczki kwiatowe
+      description: Przełącz interakcję z doniczką kwiatową
+      hint: Interakcja z doniczką wyłączona
+    GRINDSTONE:
+      name: Kamień do szlifowania
+      description: Przełącz użycie
+      hint: Dostęp do osełki wyłączony
+    SHULKER_BOX:
+      name: Skrzynie Shulkera
+      description: Przełącz interakcję z pudełkiem shulkerów
+      hint: Dostęp do skrzynki Shulkera wyłączony
+    SHULKER_TELEPORT:
+      description: |-
+        <green>Shulker może teleportować się</green>
+        <green>jeśli jest aktywny.</green>
+      name: Teleportacja Shulkera
+    SMITHING:
+      name: Kucie
+      description: Przełącz użycie
+      hint: Dostęp do kowalstwa wyłączony
+    STONECUTTING:
+      name: Obróbka kamienia
+      description: Przełącz użycie
+      hint: Dostęp do cięcia kamienia wyłączony
+    TRAPPED_CHEST:
+      name: Uwięzione skrzynie
+      description: Przełącz interakcję z pułapką skrzyni [trapped chest]
+      hint: Dostęp do pułapki na skrzynki wyłączony
+    DISPENSER:
+      name: Dozowniki
+      description: Przełącz używanie dozowników
+      hint: Używanie dozowników jest wyłączone.
+    DROPPER:
+      name: Podajniki
+      description: Przełącz używanie podajników
+      hint: Używanie podajników jest wyłączone.
+    ELYTRA:
+      name: Elytry
+      description: Przełącz używanie Elytr
+      hint: Latanie na Elytrze jest wyłączone.
+    HOPPER:
+      name: Leje
+      description: Przełącz używanie lejów
+      hint: Używanie lejów jest wyłączone.
+    CHEST_DAMAGE:
+      description: Przełącz niszczenie skrzyń od wybuchów
+      name: Niszczenie skrzyń
+    CHORUS_FRUIT:
+      description: Przełącz teleportowanie się
+      name: Owoce refrenusu
+      hint: Używanie teleportacji jest wyłączone.
+    CLEAN_SUPER_FLAT:
+      description: |-
+        <green>Włącz czyszczenie</green>
+        <green>super-płaskich chunków</green>
+        <green>na świecie wysp</green>
+      name: Czysty Super-Płaski
+    COARSE_DIRT_TILLING:
+      description: |-
+        <green>Przełącz uprawę</green>
+        <green>ziemi i niszczenie podzola,</green>
+        <green>by otrzymać dirt</green>
+      name: Uprawa ziemi
+      hint: Uprawa ziemi wył.
+    COLLECT_LAVA:
+      description: |-
+        <green>Przełącz zbieranie lawy</green>
+        <green>(nadpisuje wiaderka)</green>
+      name: Zbieranie lawy
+      hint: Zbieranie lawy jest wyłączone.
+    COLLECT_WATER:
+      description: |-
+        <green>Przełącz zbieranie wody</green>
+        <green>(nadpisuje ustawienia wiaderek)</green>
+      name: Zbieranie wody
+      hint: Zbieranie wody jest wyłączone.
+    COLLECT_POWDERED_SNOW:
+      description: |-
+        <green>Przełącz zbieranie sproszkowanego śniegu</green>
+        <green>(nadpisywanie wiader)</green>
+      name: Zbierz proszek śnieżny
+      hint: Pojemniki na sproszkowany śnieg wyłączone
+    COMMAND_RANKS:
+      name: '<yellow>Komendy dla rang</yellow>'
+      description: '<green>Skonfiguruj komendy dla rang</green>'
+    CRAFTING:
+      description: Przełącz użycie
+      name: Stół rzemieślniczy
+      hint: Używanie stołu rzemieślniczego jest wyłączone.
+    CREEPER_BLOCK_DAMAGE:
+      description: Przełącz niszczenie bloków przez Creepery na tej wyspie
+      name: Niszczenie bloków przez creepery
+    CREEPER_DAMAGE:
+      description: Przełącz obrażenia od Creepera
+      name: Obrażenia od creepera
+    CREEPER_GRIEFING:
+      description: Przełącz griefowanie terenu od Creepera
+      name: Griefowanie terenu od Creepera
+      hint: Griefowanie terenu od Creepera wyłączone
+    CROP_PLANTING:
+      description: '<green>Ustaw, kto może sadzić nasiona.</green>'
+      name: Sadzenie upraw
+      hint: Sadzenie roślin jest wyłączone
+    CROP_TRAMPLE:
+      description: Przełącz deptanie roślin
+      name: Deptanie roślin
+      hint: Rośliny są chronione przed deptaniem.
+    DOOR:
+      description: Przełącz używanie drzwi
+      name: Używanie drzwi
+      hint: Używanie drzwi jest wyłączone.
+    DRAGON_EGG:
+      name: Jajo Smoka
+      description: |-
+        <green>Zapobiega interakcji z Jajami Smoka.</green>
+
+        <red>Ta opcja nie chroni ich przed</red>
+        <red>ich stawianiem lub niszczeniem.</red>
+      hint: Interakcje z Jajami Smoka wyłączone
+    DYE:
+      description: Zablokuj używanie barwników
+      name: Używanie barwników
+      hint: Barwienie wyłączone
+    EGGS:
+      description: Przełącz rzucanie jajkami
+      name: Rzucanie jajkami
+      hint: Rzucanie jajkami jest wyłączone.
+    ENCHANTING:
+      description: Przełącz użycie
+      name: Stół do zaklęć
+      hint: Używanie stołu do zaklęć jest wyłączone.
+    ENDER_CHEST:
+      description: Przełącz użycie/tworzenie
+      name: Skrzynia kresu
+      hint: Skrzynie kresu są wyłączone w tym świecie.
+    ENDERMAN_DEATH_DROP:
+      description: |-
+        <green>Endermany wyrzucą</green>
+        <green>blok, który trzymają</green>
+        <green>jeśli zostaną zabici</green>
+      name: Wyrzucanie przedmiotów po śmierci Endermana
+    ENDERMAN_GRIEFING:
+      description: |-
+        <green>Endermany mogą</green>
+        <green>podnosić bloki na wyspie</green>
+      name: Griefowanie Endermanami
+    ENDERMAN_TELEPORT:
+      description: |-
+        <green>Endermany mogą teleportować się</green>
+        <green>jeśli są aktywne.</green>
+      name: Teleportacja endermanów
+    ENDER_PEARL:
+      description: Przełącz użycie pereł kresu
+      name: Perła kresu
+      hint: Używanie pereł kresu jest wyłączone.
+    ENTER_EXIT_MESSAGES:
+      description: Wyświetlaj komunikaty wejścia i wyjścia
+      island: '[name]'
+      name: Wiadomości wejścia / wyjścia
+      now-entering: Wchodzisz na wyspę [name]
+      now-entering-your-island: '<green>Wchodzisz na swoją wyspę: </green><aqua>[name]</aqua>'
+      now-leaving: Wychodzisz z wyspy [name]
+      now-leaving-your-island: '<green>Opuszczasz swoją wyspę: </green><aqua>[name]</aqua>'
+    EXPERIENCE_BOTTLE_THROWING:
+      name: Rzucanie butelkami z doświadczeniem
+      description: Przełącz rzucanie butelkami z doświadczeniem
+      hint: Rzucanie butelek z doświadczeniem jest wyłączone.
+    FIRE_BURNING:
+      name: Palenie ognia
+      description: |-
+        <green>Ustawia, czy ogień może palić</green>
+        <green>bloki, czy nie.</green>
+    FIRE_EXTINGUISH:
+      description: Przełącz gaszenie ognia
+      name: Gaszenie ognia
+      hint: Gaszenie ognia jest wyłączone.
+    FIRE_IGNITE:
+      name: Zapłon ognia
+      description: |-
+        <green>Przełącz, czy ogień może zostać</green>
+        <green>wzniecony przez nie-graczy</green>
+    FIRE_SPREAD:
+      name: Rozprzestrzenianie ognia
+      description: Przełącz rozprzestrzenianie
+    FISHING:
+      name: Wędkowanie
+      description: Zezwól na wędkowanie za pomocą wędki
+      hint: Wędkowanie jest wyłączone
+    FISH_SCOOPING:
+      name: Zbieranie ryb wiadrem
+      description: Zezwól na zbieranie ryb za pomocą wiadra
+      hint: Zbieranie ryb wiadrem jest wyłączone.
+    FLINT_AND_STEEL:
+      name: Krzesiwo
+      description: |-
+        <green>Pozwól graczom zapalać ogień</green>
+        <green>za pomocą krzesiwa.</green>
+      hint: Używanie krzesiwa jest wyłączone.
+    FURNACE:
+      description: Przełącz użycie
+      name: Piec
+      hint: Używanie piecy jest wyłączone.
+    GATE:
+      description: Przełącz użycie
+      name: Furtki
+      hint: Używanie furtek jest wyłączone.
+    GEO_LIMIT_MOBS:
+      description: |-
+        <green>Usuń moby wychodzące</green>
+        <green>poza chronioną</green>
+        <green>przestrzeń wyspy</green>
+      name: '<yellow>Ogranicz moby do wyspy</yellow>'
+    HARVEST:
+      description: |-
+        <green>Ustaw, kto może zbierać plony.</green>
+        <green>Nie zapomnij również pozwolić na zbieranie przedmiotów!</green>
+      name: Zbiory upraw
+      hint: Zbieranie plonów wyłączone
+    HIVE:
+      description: '<green>Włącz/wyłącz zbieranie plonów z ula.</green>'
+      name: Zbiory w ulu
+      hint: Zbiory wyłączone
+    HURT_TAMED_ANIMALS:
+      description: >-
+        Przełączanie zadawania obrażeń. Włączone oznacza, że oswojone zwierzęta
+        mogą otrzymywać obrażenia. Wyłączone oznacza, że są niewrażliwe na
+        obrażenia.
+      name: Zranij oswojone zwierzęta
+      hint: Zranienie oswojonego zwierzęcia wyłączone
+    HURT_ANIMALS:
+      description: Przełącz zabijanie zwierząt
+      name: Zabijanie zwierząt
+      hint: Zabijanie zwierząt jest wyłączone.
+    HURT_MONSTERS:
+      description: Przełącz zabijanie potworów
+      name: Zabijanie potworów
+      hint: Zabijanie potworów jest wyłączone.
+    HURT_VILLAGERS:
+      description: Przełącz zabijanie osadników
+      name: Zabijanie osadników
+      hint: Zabijanie osadników jest wyłączone.
+    ITEM_FRAME:
+      name: Ramka na przedmioty
+      description: |-
+        <green>Przełącz interakcję.</green>
+        <green>Nadpisuje ustawienie stawiania</green>
+        <green>i niszczenia bloków</green>
+      hint: Używanie ramek na przedmioty jest wyłączone.
+    ITEM_FRAME_DAMAGE:
+      description: |-
+        <green>Moby mogą uszkodzić</green>
+        <green>ramki na przedmioty.</green>
+      name: Uszkodzenia ramek na przedmioty
+    INVINCIBLE_VISITORS:
+      description: |-
+        <green>Ustawienia nieśmiertelnych</green>
+        <green>gości na wyspie.</green>
+      name: '<yellow>Nieśmiertelni goście</yellow>'
+      hint: '<red>Goście są chronieni przez obrażeniami.</red>'
+    ISLAND_RESPAWN:
+      description: |-
+        <green>Odradzanie graczy</green>
+        <green>po śmierci na wyspie.</green>
+      name: Odradzanie na wyspie
+    ITEM_DROP:
+      description: Przełącz wyrzucanie przedmiotów
+      name: Wyrzucanie przedmiotów
+      hint: Przedmioty nie mogą być wyrzucane.
+    ITEM_PICKUP:
+      description: Przełącz podnoszenie przedmiotów
+      name: Podnoszenie przedmiotów
+      hint: Przedmioty nie mogą być podnoszone.
+    JUKEBOX:
+      description: Przełącz użycie
+      name: Szafa grająca
+      hint: Używanie szafy grającej jest wyłączone.
+    LEAF_DECAY:
+      name: Gnicie liści
+      description: Pozwól liściom na naturalne gnicie
+    LEASH:
+      description: Przełącz użycie
+      name: Używanie smyczy
+      hint: Użycie smyczy wyłączone
+    LECTERN:
+      name: Pulpity
+      description: |-
+        <green>Pozwól na umieszczenie książek</green>
+        <green>na pulpicie i na zabieranie ich.</green>
+
+        <red>Nadal pozwala to graczom</red>
+        <red>na czytanie książek.</red>
+      hint: Interakcje z pulpitem są wyłączone.
+    LEVER:
+      description: Przełącz użycie
+      name: Dźwignie
+      hint: Używanie dźwigni jest wyłączone.
+    LIMIT_MOBS:
+      description: |-
+        <green>Ogranicz liczbę jednostek,</green>
+        <green>które spawnują się</green>
+        <green>w tym trybie gry.</green>
+      name: '<yellow>Ogranicz spawnowanie typu jednostki</yellow>'
+      can: '<green>Może się spawnować</green>'
+      cannot: '<red>Nie może się spawnować</red>'
+    LIQUIDS_FLOWING_OUT:
+      name: Ciecze płynące poza wyspę
+      description: |-
+        <green>Wybierz, czy ciecze mogą wypływać poza</green>
+        <green>obszar ochrony wyspy.</green>
+        <green>Wyłączenie tego pomoże uniknąć wody i lawy</green>
+        <green>generującej bruk pomiędzy</green>
+        <green>dwiema wyspami.</green>
+
+        <red>Należy pamiętać, że ciecze będą nadal spływać pionowo.</red>
+        <red>Nie będą się również rozprzestrzeniać</red>
+        <red>poziomo, jeśli są umieszczane poza obszarem</red>
+        <red>ochrony wyspy.</red>
+    LOCK:
+      description: Przełącz dostęp do wyspy
+      name: Blokada wyspy
+    CHANGE_SETTINGS:
+      name: Zmień Ustawienia
+      description: |-
+        <green>Pozwól na przełączanie, który członek</green>
+        <green>roli może zmieniać ustawienia [prefix_island].</green>
+    MILKING:
+      description: Przełącz dojenie krów
+      name: Dojenie
+      hint: Dojenie krów jest wyłączone.
+    MINECART:
+      name: Wagoniki
+      description: Przełącz interakcje z wagonikami
+      hint: Używanie wagoników jest wyłączone.
+    MONSTER_NATURAL_SPAWN:
+      description: Włącz lub wyłącz naturalne pojawianie się potworów
+      name: Naturalne pojawienie się potworów
+    MONSTER_SPAWNERS_SPAWN:
+      description: Włącz/wyłącz pojawianie się potworów z [spawnerami]
+      name: Spawny potworów
+    MOUNT_INVENTORY:
+      description: |-
+        <green>Przełącz dostęp</green>
+        <green>do ekwipunku mobów.</green>
+      name: Ekwipunek zwierząt
+      hint: Używanie ekwipunku zwierząt jest wyłączone.
+    NAME_TAG:
+      name: Znaczniki
+      description: Przełącz interakcje
+      hint: Interakcja ze znacznikami jest wyłączona.
+    PVP_OUTSIDE_ISLANDS:
+      name: PVP poza wyspami
+      description: |-
+        <red>Włącz/wyłącz PVP tam,</red>
+        <red>gdzie nie ma żadnej wyspy.</red>
+
+        <green>Na wyspie zawsze obowiązuje jej</green>
+        <green>własne ustawienie PVP.</green>
+    NATURAL_SPAWNING_OUTSIDE_RANGE:
+      name: Naturalne spawnowanie poza zasięgiem wyspy
+      description: |-
+        <green>Wybierz, czy stworzenia (zwierzęta i potwory)</green>
+        <green>mogą się odradzać naturalnie</green>
+        <green>poza zasięgiem ochrony wyspy.</green>
+
+        <red>Pamiętaj, że nie zapobiega to odradzaniu się</red>
+        <red>stworów za pośrednictwem spawnera</red>
+        <red>mobów lub jaja spawnującego.</red>
+    NOTE_BLOCK:
+      description: Przełącz użycie
+      name: Blok dźwiękowy
+      hint: Interakcja z blokami dźwiękowymi jest wyłączona.
+    OBSIDIAN_SCOOPING:
+      name: Przemiana Obsydianu
+      description: |
+        <green>Przełącz przemianę.</green>
+        <green>Pozwala na przemianę Obsydianu</green>
+        <green>pustym wiaderkiem z powrotem na lawę.</green>
+      scooping: '<green>Zmieniam obsydian z powrotem w lawę. Następnym razem uważaj!</green>'
+      cooldown: '<red>Musisz poczekać, zanim będziesz mógł zebrać kolejny blok obsydianu.</red>'
+      obsidian-nearby: >-
+      lavaTip: |-
+        <gold>Nabierz to wiadrem</gold>
+        <gold>jako lawę ponownie, jeśli jej potrzebujesz!</gold>
+        <red>W pobliżu znajdują się obsydianowe bloki, nie można zebrać tego bloku</red>
+        w lawę. ([radius])
+    OFFLINE_GROWTH:
+      description: |-
+        <green>Kiedy wyłączone, rośliny</green>
+        <green>nie będą rosnąć na wyspach,</green>
+        <green>gdzie wszyscy członkowie są offline.</green>
+        <green>Może pomóc zmniejszyć lagi.</green>
+      name: Wzrost roślin offline
+    OFFLINE_REDSTONE:
+      description: |-
+        <green>Kiedy wyłączone, redstone</green>
+        <green>nie będzie działać na wyspach,</green>
+        <green>gdzie wszyscy członkowie są offline.</green>
+        <green>Może pomóc zmniejszyć lagi.</green>
+        <green>Nie ma wpływu na wyspę spawnu.</green>
+      name: Mechanizmy offline
+    PETS_STAY_AT_HOME:
+      description: |-
+        <green>Gdy aktywne, oswojone zwierzęta</green>
+        <green>mogą tylko iść do</green>
+        <green>nie mogą opuścić domu</green>
+        <green>właściciela [prefix_island].</green>
+      name: Zwierzęta Zostają w Domu
+    PISTON_PUSH:
+      description: |-
+        <green>Pozwól tłokom przepychać</green>
+        <green>bloki poza teren wyspy.</green>
+      name: Przepychanie pistonem
+    PLACE_BLOCKS:
+      description: Przełącz interakcje
+      name: Stawianie bloków
+      hint: Stawianie bloków jest wyłączone.
+    PODZOL:
+      name: Produkcja podzolu drzewnego
+      description: |-
+        <green>Wyłączenie zapobiega</green>
+        <green>produkcji podzolu drzewnego</green>
+        <green>podczas wzrostu dużych drzew</green>
+    POTION_THROWING:
+      name: Rzucanie mikstur
+      description: '<green>Przełącz rzucanie mikstur trwałych i rzucanych.</green>'
+      hint: Rzucanie mikstur jest wyłączone.
+    NETHER_PORTAL:
+      description: Przełącz użycie
+      name: Portal do Netheru
+      hint: Używanie portali jest wyłączone.
+    END_PORTAL:
+      description: Przełącz użycie
+      name: Portal końcowy
+      hint: Używanie portali jest wyłączone.
+    PAUSE_MOB_GROWTH:
+      name: Wstrzymaj wzrost mobów
+      description: |-
+        <green>Przełącz użycie złotego mlecza</green>
+        <green>do wstrzymania lub wznowienia</green>
+        <green>wzrostu młodych mobów</green>
+      hint: Wstrzymanie wzrostu mobów wyłączone
+    PRESSURE_PLATE:
+      description: Przełącz użycie
+      name: Płytki naciskowe
+      hint: Używanie płytek naciskowych jest wyłączone.
+    PVP_END:
+      description: |-
+        <red>Włącz / wyłącz PVP</red>
+        <red>w świecie kresu.</red>
+      name: PVP w kresie
+      hint: '<red>PVP jest wyłączone w świecie kresu.</red>'
+      enabled: '<red>PVP w świecie kresu zostało włączone.</red>'
+      disabled: '<green>PVP w świecie kresu zostało wyłączone.</green>'
+    PVP_NETHER:
+      description: |-
+        <red>Włącz / wyłącz PVP</red>
+        <red>w piekle.</red>
+      name: PVP w piekle
+      hint: '<red>PVP jest wyłączone w piekle.</red>'
+      enabled: '<red>PVP w piekle zostało włączone.</red>'
+      disabled: '<green>PVP w piekle zostało wyłączone.</green>'
+    PVP_OVERWORLD:
+      description: |-
+        <red>Włącz / wyłącz PVP</red>
+        <red>na wyspie.</red>
+      name: PVP na wyspie
+      hint: '<red>PVP jest wyłączone na wyspie.</red>'
+      enabled: '<red>PVP na wyspie zostało włączone.</red>'
+      disabled: '<green>PVP na wyspie zostało wyłączone.</green>'
+    REDSTONE:
+      description: Przełącz dostęp
+      name: Przedmioty redstone
+      hint: Używanie przedmiotów redstone wyłączone
+    REMOVE_END_EXIT_ISLAND:
+      description: |-
+        <green>Zapobiega generowaniu końcowej</green>
+        <green>wyspy wyjściowej przy</green>
+        <green>współrzędnych 0,0</green>
+      name: Usuń wyspę wyjścia
+    REMOVE_MOBS:
+      description: |-
+        <green>Usuwanie potworów</green>
+        <green>podczas teleportacji na wyspę.</green>
+      name: Usuwanie potworów
+    RIDING:
+      description: Przełącz ujeżdzanie zwierząt
+      name: Ujeżdzanie zwierząt
+      hint: Ujeżdzanie zwierząt jest wyłączone.
+    SHEARING:
+      description: Przełącz strzyżenie owiec
+      name: Strzyżenie owiec
+      hint: Strzyżenie owiec jest wyłączone.
+    SPAWN_EGGS:
+      description: Przełącz spawnowanie
+      name: Jajka spawnujące
+      hint: Używanie jajek spawnujących jest wyłączone.
+    SPAWNER_SPAWN_EGGS:
+      description: |-
+        <green>Pozwala zmienić typ jednostki spawnera</green>
+        <green>za pomocą jaja spawnującego.</green>
+      name: Zmiana spawnerów jajami spawnującymi
+      hint: Zmienianie typu spawnera jajem jest wyłączone.
+    SCULK_SENSOR:
+      description: '<green>Przełącza aktywację sensora sculk.</green>'
+      name: Czujnik Sculk
+      hint: aktywacja czujnika sculk jest wyłączona
+    SCULK_SHRIEKER:
+      description: '<green>Przełącza aktywację sculk shrieker.</green>'
+      name: Sculk Shrieker
+      hint: Aktywacja skulk shriekerów jest wyłączona
+    SIGN_EDITING:
+      description: |-
+        <green>Umożliwia edytowanie tekstu</green>
+        <green>na tabliczkach</green>
+      name: Edycja tabliczki
+      hint: Edycja znaków jest wyłączona
+    TNT_DAMAGE:
+      description: |-
+        <green>Pozwól TNT jak i wagonikom z TNT</green>
+        <green>na niszczenie bloków i</green>
+        <green>zadawanie obrażeń.</green>
+      name: Obrażenia od TNT
+    TNT_PRIMING:
+      description: |-
+        <green>Zapogiega użycia TNT</green>
+        <green>To ustawienie nie nadpisuje</green>
+        <green>ochrony przed użyciem krzesia.</green>
+      name: Używanie TNT
+      hint: Używanie TNT jest wyłączone.
+    TRADING:
+      description: Przełącz handlowanie
+      name: Handlowanie z osadnikami
+      hint: Handlowanie z osadnikami jest wyłączone.
+    TRAPDOOR:
+      description: Przełącz użycie
+      name: Klapy
+      hint: Używanie klap jest wyłączone.
+    TREES_GROWING_OUTSIDE_RANGE:
+      name: Drzewa rosnące poza zasięgiem wyspy
+      description: |-
+        <green>Wybierz, czy drzewa mogą rosnąć</green>
+        <green>poza zasięgiem ochrony wyspy, czy nie.</green>
+        <green>Nie tylko zapobiegnie to wzrostowi</green>
+        <green>sadzonek umieszczonych poza zasięgiem wyspy,</green>
+        <green>ale także zablokuje generowanie</green>
+        <green>liści / kłód poza wyspą, tym samym</green>
+        <green>ścinając drzewo.</green>
+    TURTLE_EGGS:
+      description: Przełącz niszczenie
+      name: Żółwie jaja
+      hint: Niszczenie żółwich jaj jest wyłączone.
+    FROST_WALKER:
+      description: Przełącz zaklęcie Mroźny Piechur
+      name: Mroźny Piechur
+      hint: Mroźny Piechur jest wyłączony.
+    EXPERIENCE_PICKUP:
+      name: Podnoszenie doświadczenia
+      description: Przełącz podnoszenie doświadczenia
+      hint: Podnoszenie doświadczenia jest wyłączone.
+    PREVENT_TELEPORT_WHEN_FALLING:
+      name: Zapobiegaj teleportacji podczas spadania
+      description: |-
+        <green>Zapobiegaj teleportacji graczy</green>
+        <green>z powrotem na wyspę za pomocą</green>
+        <green>komendy, jeśli spadną.</green>
+      hint: '<red>Nie możesz użyć tej komendy podczas spadania.</red>'
+    VISITOR_KEEP_INVENTORY:
+      name: Odwiedzający zachowują ekwipunek po śmierci
+      description: >-
+        <green>Zapobiegaj utracie przedmiotów i doświadczenia przez graczy, jeśli</green>
+        umrą na
+
+        <green>[prefix_an-island], w którym są tylko gośćmi.</green>
+
+        <green></green>
+
+        <green>Członkowie [prefix_Island] nadal tracą swoje przedmioty</green>
+
+        <green>jeśli umrą na swoim własnym [prefix_island]!</green>
+    SPAWN_PROTECTION:
+      name: Ochrona przed pustką na wyspie spawnu
+      description: |-
+        <green>Gdy włączone, gracze którzy wpadną</green>
+        <green>w pustkę na wyspie spawnu</green>
+        <green>zostaną przeteleportowani z powrotem</green>
+        <green>do punktu spawnu zamiast zginąć.</green>
+    RAID_TRIGGER:
+      name: Wyzwalanie najazdu
+      description: Ustawia minimalny rang wyspy wymagany do wyzwolenia najazdu
+      hint: Wyzwalanie najazdu niedozwolone
+    ENTITY_PORTAL_TELEPORT:
+      name: Użycie portalu jednostki
+      description: |-
+        <green>Przełącza, czy byty (nie-gracze) mogą</green>
+        <green>używać portali do teleportacji między</green>
+        <green>wymiarami</green>
+    WIND_CHARGE:
+      name: Ładunek wiatru
+      description: |-
+        <green>Przełącza użycie ładunków wiatru.</green>
+        <green>Jeśli wyłączone, odwiedzający nie mogą</green>
+        <green>używać ładunków wiatru na tej wyspie.</green>
+      hint: Użycie ładunku wiatru wyłączone
+    WITHER_DAMAGE:
+      name: Przełącz obrażenia od Withera
+      description: |-
+        <green>Jeżeli aktywne, Withery mogą</green>
+        <green>zadawać obrażenia blokom i graczom</green>
+    WORLD_BLOCK_EXPLODE_DAMAGE:
+      description: |-
+        <green>Zezwól na niszczenie bloków i zadawanie obrażeń</green>
+        <green>przez Bed & Respawn Anchors</green>
+        <green>poza granicami [prefix_island].</green>
+      name: Zniszczenie bloku świata w wyniku eksplozji
+    WORLD_TNT_DAMAGE:
+      description: |-
+        <green>Zezwól TNT i wózkom TNT na łamanie bloków i zadawanie obrażeń</green>
+        <green>jednostkom poza granicami [prefix_island].</green>
+      name: Świat uszkodzenia TNT
+  locked: '<red>Ta wyspa jest zamknięta!</red>'
+  locked-island-bypass: '<gold>Ta [prefix_island] jest zamknięta, ale masz uprawnienia, by ją ominąć.</gold>'
+  deletable-island-admin: '<red>[Admin] Ta [prefix_island] jest oznaczona do usunięcia i oczekuje na czyszczenie regionu.</red>'
+  protected: '<red>Wyspa chroniona: [description]</red>'
+  world-protected: '<red>Świat chroniony: [description]</red>'
+  spawn-protected: '<red>Spawn chroniony: [description]</red>'
+  panel:
+    next: '<white>Następna strona</white>'
+    previous: '<white>Poprzednia strona</white>'
+    mode:
+      advanced:
+        name: '<gold>Zaawansowane ustawienia</gold>'
+        description: '<green>Wyświetla rozsądną liczbę ustawień.</green>'
+      basic:
+        name: '<green>Podstawowe ustawienia</green>'
+        description: '<green>Wyświetla najbardziej przydatne ustawienia.</green>'
+      expert:
+        name: '<red>Ustawienia eksperta</red>'
+        description: '<green>Wyświetla wszystkie dostępne ustawienia.</green>'
+      click-to-switch: '<yellow>Kliknij </yellow><green>by zmienić tryb na </green>[next]<green>.</green>'
+    reset-to-default:
+      name: '<red>Przywróć do domyślnych</red>'
+      description: |
+        <green>Przywraca </green><red><bold>WSZYSTKIE </bold></red><green>ustawienia</green>
+        <green>do ich wartości domyślnych.</green>
+      confirm: potwierdź
+      instructions: '<green>Czy jesteś pewny? Wpisz </green><red>"potwierdź" </red><green>, aby zresetować wszystko.</green>'
+    PROTECTION:
+      title: '<gold>Ochrona</gold>'
+      description: |-
+        <green>Ustawienia ochrony</green>
+        <green>dla tej lokalizacji</green>
+    SETTING:
+      title: '<gold>Ustawienia</gold>'
+      description: '<green>Ustawienia główne</green>'
+    WORLD_SETTING:
+      title: '<gold>Ustawienia </gold><aqua>[world_name]</aqua>'
+      description: '<green>Ustawienia dla tego świata gry</green>'
+    WORLD_DEFAULTS:
+      title: '<aqua>[world_name] </aqua><gold>Ochrony świata</gold>'
+      description: |
+        <green>Ustawienia ochrony, gdy</green>
+        <green>gracz znajduje się poza swoją wyspą</green>
+    ISLAND_DEFAULTS:
+      title: '<aqua>[world_name] </aqua><gold>Domyślne ustawienia wyspy</gold>'
+      description: |
+        <green>Domyślne ustawienia ochrony</green>
+        <green>dla nowych [prefix_island]s</green>
+    flag-item:
+      name-layout: '<green>[name]</green>'
+      command-instructions:
+        setname: |-
+          <green>Wybierz rangę, która może</green>
+          <green>ustawić nazwę</green>
+        ban: |-
+          <green>Wybierz rangę, która może</green>
+          <green>zbanować graczy</green>
+        unban: |-
+          <green>Wybierz rangę, która może</green>
+          <green>odblokować graczy</green>
+        expel: |-
+          <green>Wybierz rangę, która może</green>
+          <green>wydalać gości</green>
+        team-invite: |-
+          <green>Wybierz rangę, która może</green>
+          <green>zapraszać</green>
+        team-kick: |-
+          <green>Wybierz rangę, która może</green>
+          <green>wyrzucić</green>
+        team-coop: |-
+          <green>Wybierz rangę, która może</green>
+          <green>kooperować</green>
+        team-trust: |-
+          <green>Wybierz rangę, która może</green>
+          <green>ufać</green>
+        team-uncoop: |-
+          <green>Wybierz rangę, która może</green>
+          <green>uncoop</green>
+        team-untrust: |-
+          <green>Wybierz rangę, która może</green>
+          <green>zdjąć zaufanie</green>
+        team-promote: |-
+          <green>Wybierz rangę, która może</green>
+          <green>awansować rangę gracza</green>
+        team-demote: |-
+          <green>Wybierz rangę, która może</green>
+          <green>zredukować rangę gracza</green>
+        sethome: |-
+          <green>Wybierz rangę, która może</green>
+          <green>ustawiać domy</green>
+        deletehome: |-
+          <green>Wybierz rangę, która może</green>
+          <green>usuwać domy</green>
+        renamehome: |-
+          <green>Wybierz rangę, która może</green>
+          <green>zmieniać nazwy domów</green>
+        setcount: |-
+          <green>Wybierz rangę, która może</green>
+          <green>zmienić fazę</green>
+        border: |-
+          <green>Wybierz rangę, która może</green>
+          <green>używać komendy granicy</green>
+      description-layout: |
+        [description]
+
+        <yellow>Lewy klik </yellow><gray>aby przełączyć w dół.</gray>
+        <yellow>Prawy klik </yellow><gray>aby przełączyć w górę.</gray>
+
+        <gray>Dozwolony dla:</gray>
+      allowed-rank: '<dark_aqua>- </dark_aqua><green>[rank]</green>'
+      blocked-rank: '<dark_aqua>- </dark_aqua><red>[rank]</red>'
+      minimal-rank: '<dark_aqua>- </dark_aqua><dark_green>[rank]</dark_green>'
+      menu-layout: |
+        [description]
+
+        <yellow>Kliknij </yellow><gray>aby otworzyć.</gray>
+      setting-cooldown: '<red>To ustawienie jest na cooldownie.</red>'
+      setting-layout: |
+        [description]
+
+        <yellow>Kliknij </yellow><gray>aby przełączyć.</gray>
+
+        <gray>Obecne ustawienie: [setting]</gray>
+      setting-active: '<green>Aktywny</green>'
+      setting-disabled: '<red>Nieaktywny</red>'
+management:
+  panel:
+    title: Zarządzanie BentoBoxem
+    views:
+      gamemodes:
+        name: '<gold>Tryby gry</gold>'
+        description: '<yellow>Kliknij, </yellow><green>by wyświetlić wszystkie wczytane tryby gry</green>'
+        blueprints:
+          name: '<gold>Blueprinty</gold>'
+          description: '<green>Otwiera administracyjne menu blueprintów</green>'
+        gamemode:
+          name: '<white>[name]</white>'
+          description: |
+            <green>Wyspy: </green><aqua>[islands]</aqua>
+      addons:
+        name: '<gold>Dodatki</gold>'
+        description: '<yellow>Kliknij, </yellow><green>by wyświetlić wszystkie wczytane dodatki</green>'
+      hooks:
+        name: '<gold>Powiązania z pluginami</gold>'
+        description: '<yellow>Kliknij, </yellow><green>by wyświetlić wszystkie wczytane powiązania</green>'
+    actions:
+      reload:
+        name: '<red>Przeładuj</red>'
+        description: '<yellow>Kliknij </yellow><red><bold>dwukrotnie</bold></red><green>, by przeładować BentoBoxa</green>'
+    buttons:
+      catalog:
+        name: '<gold>Katalog dodatków</gold>'
+        description: '<green>Otwiera katalog dodatków</green>'
+      credits:
+        name: '<gold>Zaszczyty</gold>'
+        description: '<green>Otwiera listę zaszczytów BentoBoxa</green>'
+      empty-here:
+        name: '<aqua>Trochę tu pusto...</aqua>'
+        description: '<green>Co, jeśli spojrzysz na nasz katalog?</green>'
+    information:
+      state:
+        name: '<gold>Kompatybilność</gold>'
+        description:
+          COMPATIBLE: |
+            <green>Serwer działa na </green><yellow>[name] [version]</yellow><green>.</green>
+
+            <green>BentoBox aktualnie działa na</green>
+            <green><bold>KOMPATYBILNYM </bold></green><green>oprogramowaniu</green>
+            <green>serwera i jego wersji.</green>
+
+            <green>Jego funkcje są w pełni dostosowana</green>
+            <green>do działania w tym środowisku.</green>
+          SUPPORTED: |
+            <green>Serwer działa na </green><yellow>[name] [version]</yellow><green>.</green>
+
+            <green>BentoBox aktualnie działa na</green>
+            <green><bold>WSPIERANYM </bold></green><green>oprogramowaniu</green>
+            <green>serwera i jego wersji.</green>
+
+            <green>Większość jego funkcji będzie</green>
+            <green>działać płynnie w tym środowisku.</green>
+          NOT_SUPPORTED: |
+            <green>Serwer działa na </green><yellow>[name] [version]</yellow><green>.</green>
+
+            <green>BentoBox aktualnie działa na</green>
+            <gold><bold>NIEWSPIERANYM </bold></gold><green>oprogramowaniu</green>
+            <green>serwera i jego wersji.</green>
+
+            <green>Chociaż większość jego funkcji będzie</green>
+            <green>działać poprawnie, należy spodziewać się</green>
+            <gold><bold>błędów lub problemów specyficznych</bold></gold>
+            <gold><bold>dla platformy</gold><green>.</green></bold>
+          INCOMPATIBLE: |
+            <green>Serwer działa na </green><yellow>[name] [version]</yellow><green>.</green>
+
+            <green>BentoBox aktualnie działa na</green>
+            <red><bold>NIEKOMPATYBILNYM </bold></red><green>oprogramowaniu</green>
+            <green>serwera i jego wersji.</green>
+
+            <red>Mogą wystąpić dziwne zachowania i błędy,</red>
+            <red>a większość funkcji może być niestabilna.</red>
+catalog:
+  panel:
+    GAMEMODES:
+      title: Katalog trybów gry
+    ADDONS:
+      title: Katalog dodatków
+    views:
+      gamemodes:
+        name: '<gold>Tryby gry</gold>'
+        description: |
+          <yellow>Kliknij, </yellow><green>by przeglądać</green>
+          <green>dostępne oficjalne tryby gry.</green>
+      addons:
+        name: '<gold>Dodatki</gold>'
+        description: |
+          <yellow>Kliknij, </yellow><green>by przeglądać</green>
+          <green>dostępne oficjalne dodatki.</green>
+    icon:
+      description-template: |
+        <dark_gray>[topic]</dark_gray>
+        <green>[install]</green>
+
+        <gray><italic>[description]</italic></gray>
+
+        <yellow>Kliknij, </yellow><green>by otrzymać link</green>
+        <green>do najnowszego wydania.</green>
+      already-installed: Już zainstalowano!
+      install-now: Zainstaluj teraz!
+    empty-here:
+      name: '<aqua>Trochę tu pusto...</aqua>'
+      description: |
+        <red>BentoBox nie mógł połączyć się z GitHubem.</red>
+
+        <green>Pozwól BentoBoxowi połączyć się z GitHubem</green>
+        <green>w konfiguracji lub spróbuj ponownie później.</green>
+enums:
+  DamageCause:
+    CONTACT: Kontakt
+    ENTITY_ATTACK: Atak mobów
+    ENTITY_SWEEP_ATTACK: Atak zamachowy
+    PROJECTILE: Projektyl
+    SUFFOCATION: Duszność
+    FALL: Upadek
+    FIRE: Ogień
+    FIRE_TICK: Płonący
+    MELTING: Topnienie
+    LAVA: Lawa
+    DROWNING: Duszenie
+    BLOCK_EXPLOSION: Eksplozja Bloku
+    ENTITY_EXPLOSION: Eksplozja Bytów
+    VOID: Pustka
+    LIGHTNING: Błyskawice
+    SUICIDE: Samobójstwo
+    STARVATION: Głód
+    POISON: Zatrucie
+    MAGIC: Magia
+    WITHER: Wither
+    FALLING_BLOCK: Spadający Blok
+    THORNS: Kolce
+    DRAGON_BREATH: Oddech Smoka
+    CUSTOM: Niestandardowe
+    FLY_INTO_WALL: Zderzenie ze Ścianą
+    HOT_FLOOR: Gorąca Podłoga
+    CRAMMING: Ściśnięcie
+    DRYOUT: Wysuszenie
+    FREEZE: Zamrożenie
+    KILL: Komenda /kill
+    SONIC_BOOM: Fala Uderzeniowa
+    WORLD_BORDER: Granica Świata
+panel:
+  credits:
+    title: '<dark_gray>[name] </dark_gray><dark_green>Zaszczyty</dark_green>'
+    contributor:
+      name: '<green>[name]</green>'
+      description: |
+        <green>Commity: </green><aqua>[commits]</aqua>
+    empty-here:
+      name: '<red>Trochę tu pusto...</red>'
+      description: |
+        <red>BentoBox nie mógł zebrać współautorów</red>
+        <red>tego dodatku.</red>
+
+        <green>Pozwól BentoBoxowi połączyć się z GitHubem</green>
+        <green>w konfiguracji lub spróbuj ponownie później.</green>
+panels:
+  settings:
+    title: '[tab]'
+  island_homes:
+    title: '<dark_green><bold>Twoje [prefix_island] domy</bold></dark_green>'
+    buttons:
+      name: '<bold>[name]</bold>'
+  island_creation:
+    title: '<dark_green><bold>Wybierz [prefix_an-island]</bold></dark_green>'
+    buttons:
+      bundle:
+        name: '<bold>[name]</bold>'
+        description: '[description]'
+        uses: '<green>Użyto [number]/[max]</green>'
+        unlimited: '<green>Nielimitowane użycia dozwolone</green>'
+        cost: '<yellow>Koszt: [cost]</yellow>'
+  language:
+    title: '<dark_green><bold>Wybierz swój język</bold></dark_green>'
+    edited: '<red>Zmieniono na [lang]</red>'
+    buttons:
+      language:
+        name: '<white><bold>[name]</bold></white>'
+        description: |-
+          [authors]
+          |[selected]
+        authors: '<gray>Autorzy:</gray>'
+        author: '<gray>- </gray><aqua>[name]</aqua>'
+        selected: '<green>Obecnie wybrane.</green>'
+  placeholder:
+    title: '<dark_aqua><bold>Przeglądarka symboli zastępczych</bold></dark_aqua>'
+    buttons:
+      bentobox:
+        name: '<white><bold>BentoBox</bold></white>'
+        description: '<gray>[number] symboli zastępczych</gray>'
+      addon:
+        name: '<white><bold>[name]</bold></white>'
+        description: '<gray>[number] symboli zastępczych</gray>'
+  placeholder-list:
+    title: '<dark_aqua><bold>[name]</bold></dark_aqua>'
+    buttons:
+      leaf:
+        name: '<aqua>[placeholder]</aqua>'
+        description: '<gray>[description]</gray>'
+        disabled: '<red><italic>(wyłączone)</italic></red>'
+        hint: '<yellow>Kliknij </yellow><gray>aby przełączyć.</gray>'
+      folder:
+        name: '<white><bold>[label]</bold></white>'
+        description: '<gray>[count] symboli zastępczych</gray>'
+        hint: '<yellow>Kliknij </yellow><gray>aby przeglądać.</gray>'
+      leaf-folder:
+        hint: '<yellow>Lewy klik </yellow><gray>aby przełączyć. · </gray><yellow>Prawy klik </yellow><gray>aby przeglądać.</gray>'
+      series:
+        name: '<aqua>[placeholder]</aqua>'
+        description: '<gray>[description]</gray>'
+        range: '<dark_gray>#[min] – #[max] · [count] elementów</dark_gray>'
+        disabled: '<red><italic>(niektóre wyłączone)</italic></red>'
+        hint: '<yellow>Kliknij </yellow><gray>aby przełączyć wszystkie.</gray>'
+        sample: '<dark_gray>#[index] → </dark_gray><white>[value]</white>'
+        sample-empty: '<dark_gray>#[index] → </dark_gray><dark_gray>(puste)</dark_gray>'
+      leaf-series:
+        hint: '<yellow>Lewy klik </yellow><gray>aby przełączyć. · </gray><yellow>Prawy klik </yellow><gray>aby przełączyć wszystkie.</gray>'
+      value: '<dark_gray>→ </dark_gray><white>[value]</white>'
+      value-empty: '<dark_gray>→ </dark_gray><dark_gray>(puste)</dark_gray>'
+      back:
+        name: '<white><bold>Wstecz</bold></white>'
+        description: '<gray>Powrót do listy dodatków</gray>'
+  buttons:
+    previous:
+      name: '<white><bold>Poprzednia Strona</bold></white>'
+      description: '<gray>Przełącz na stronę [number]</gray>'
+    next:
+      name: '<white><bold>Następna Strona</bold></white>'
+      description: '<gray>Przełącz na stronę [number]</gray>'
+  picker:
+    back:
+      name: '<white><bold>Wstecz</bold></white>'
+      description: '<gray>Wróć bez wybierania.</gray>'
+    inventory:
+      name: '<white><bold>Lub użyj swojego ekwipunku</bold></white>'
+      description: '<gray>Kliknij przedmiot w swoim ekwipunku, aby go wybrać.</gray>'
+    search:
+      name: '<white><bold>Szukaj</bold></white>'
+      description: '<gray>Pokaż tylko nazwy zawierające dany tekst.</gray>'
+      clear-name: '<white><bold>Wyczyść wyszukiwanie</bold></white>'
+      clear-description: '<gray>Pokaż ponownie wszystko.</gray>'
+      title: '<white>Szukaj</white>'
+      field: 'Nazwa zawiera'
+      button: '<green>Szukaj</green>'
+  tips:
+    click-to-next: '<yellow>Kliknij </yellow><gray>, aby przejść dalej.</gray>'
+    click-to-previous: '<yellow>Kliknij </yellow><gray>, aby przejść do poprzedniego.</gray>'
+    right-click-to-preview: '<yellow>Prawy przycisk </yellow><gray>aby zobaczyć podgląd.</gray>'
+    click-to-choose: '<yellow>Kliknij </yellow><gray>, aby wybrać.</gray>'
+    click-to-toggle: '<yellow>Kliknij </yellow><gray>, aby przełączyć.</gray>'
+    left-click-to-cycle-down: '<yellow>Kliknij lewym przyciskiem myszy </yellow><gray>, aby przewinąć w dół.</gray>'
+    right-click-to-cycle-up: '<yellow>Kliknij prawym przyciskiem myszy </yellow><gray>, aby przewijać w górę.</gray>'
+prompts:
+  buttons:
+    submit: '<green>Wyślij</green>'
+  chat:
+    instructions: '<gray>Wpisz odpowiedź na czacie albo wpisz </gray><aqua>[cancel]</aqua><gray>, aby anulować.</gray>'
+    lines-instructions: '<gray>Wpisuj na czacie po jednym wierszu. Wpisz </gray><aqua>[done]</aqua><gray>, aby zakończyć, albo </gray><aqua>[cancel]</aqua><gray>, aby anulować.</gray>'
+    confirm-instructions: '<gray>Wpisz </gray><aqua>[confirm]</aqua><gray> na czacie, aby potwierdzić. Każda inna odpowiedź anuluje.</gray>'
+    cancel-word: 'anuluj'
+    done-word: 'gotowe'
+    confirm-word: 'potwierdź'
+    timed-out: '<red>Brak odpowiedzi - prośba anulowana.</red>'
+  errors:
+    empty: '<red>Najpierw coś wpisz.</red>'
+    too-long: '<red>To jest za długie. Limit to [number] znaków.</red>'
+    not-a-number: '<red>To nie jest prawidłowa liczba.</red>'
+    out-of-range: '<red>Wpisz liczbę od [min] do [max].</red>'
+successfully-loaded: >
+
+  <gold>  ____             _        ____</gold>
+
+  <gold> |  _ \           | |      |  _ \             </gold><gray>by </gray><green>tastybento </green><gray>i </gray><green></green>
+  Poslovitch
+
+  <gold> | |_) | ___ _ __ | |_ ___ | |_) | _____  __  </gold><gray>2017 - 2022</gray>
+
+  <gold> |  _ < / _ \ '_ \| __/ _ \|  _ < / _ \ \/ /</gold>
+
+  <gold> | |_) |  __/ | | | || (_) | |_) | (_) >  <   </gold><aqua>v</aqua><yellow>[version]</yellow>
+
+  <gold> |____/ \___|_| |_|\__\___/|____/ \___/_/\_\  </gold><dark_gray>Wczytano w </dark_gray><yellow>[time]</yellow><dark_gray>ms.</dark_gray>

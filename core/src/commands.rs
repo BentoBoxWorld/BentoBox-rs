@@ -83,6 +83,13 @@ impl CommandSpec {
         Self { locale_key: Some(locale_key), ..Self::new(label, permission, only_player, Action::GameMode(name)) }
     }
 
+    /// Names the start of this command's locale keys, where Java BentoBox keeps them
+    /// somewhere other than `commands.<permission>`.
+    pub fn key(mut self, locale_key: &'static str) -> Self {
+        self.locale_key = Some(locale_key);
+        self
+    }
+
     /// The start of this command's locale keys.
     pub fn locale_key(&self) -> String {
         self.locale_key.map_or_else(|| format!("commands.{}", self.permission), String::from)
@@ -103,29 +110,29 @@ impl CommandSpec {
     /// The player command tree.
     pub fn player_root() -> Self {
         let c = Self::new;
-        c("", "island", true, Action::Go).with(vec![
+        c("", "island", true, Action::Go).key("commands.island.help").with(vec![
             c("go", "island.go", true, Action::Go),
             c("sethome", "island.sethome", true, Action::SetHome),
             c("reset", "island.reset", true, Action::Reset),
             c("team", "island.team", true, Action::Team).with(vec![
                 c("invite", "island.team.invite", true, Action::TeamInvite),
-                c("accept", "island.team.accept", true, Action::TeamAccept),
-                c("reject", "island.team.reject", true, Action::TeamReject),
+                c("accept", "island.team.accept", true, Action::TeamAccept).key("commands.island.team.invite.accept"),
+                c("reject", "island.team.reject", true, Action::TeamReject).key("commands.island.team.invite.reject"),
                 c("leave", "island.team.leave", true, Action::TeamLeave),
                 c("kick", "island.team.kick", true, Action::TeamKick),
             ]),
-            c("help", "island.help", false, Action::Help),
+            c("help", "island.help", false, Action::Help).key("commands.help"),
         ])
     }
 
     /// The admin command tree.
     pub fn admin_root() -> Self {
         let c = Self::new;
-        c("", "admin", false, Action::Help).with(vec![
+        c("", "admin", false, Action::Help).key("commands.admin.help").with(vec![
             c("info", "admin.info", false, Action::AdminInfo),
             c("delete", "admin.delete", false, Action::AdminDelete),
             c("setrange", "admin.setrange", false, Action::AdminSetRange),
-            c("help", "admin.help", false, Action::Help),
+            c("help", "admin.help", false, Action::Help).key("commands.help"),
         ])
     }
 
@@ -151,12 +158,21 @@ impl CommandSpec {
 /// Why a command did not go through.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Fail {
-    /// Show this message.
+    /// Show this text as it is.
     Message(String),
+    /// Show the locale message for this key, in the sender's language.
+    Key(String, Vec<(String, String)>),
     /// The arguments were wrong: show the command's help line.
     Usage,
     /// The sender has already been told.
     Told,
+}
+
+impl Fail {
+    /// A refusal that shows a locale message.
+    pub fn key(key: &str, vars: &[(&str, &str)]) -> Self {
+        Fail::Key(key.to_string(), vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
+    }
 }
 
 impl From<String> for Fail {
@@ -242,17 +258,21 @@ impl<G: GameMode> BentoBox<G> {
         let line = path.iter().map(String::as_str).chain(args.iter().copied()).collect::<Vec<_>>().join(" ");
 
         let result = if spec.only_player && !user.is_player() {
-            Err(Fail::Message(self.msg("general.errors.use-in-game", &[])))
+            Err(Fail::key("general.errors.use-in-game", &[]))
         } else if !user.has_permission(&self.permission_node(spec.permission)).await {
             let node = self.permission_node(spec.permission);
-            Err(Fail::Message(self.msg("general.errors.no-permission", &[("permission", &node)])))
+            Err(Fail::key("general.errors.no-permission", &[("permission", &node)]))
         } else {
             self.run(spec.action, root, CommandCall { platform, user, line, args }).await
         };
         match result {
             Ok(()) | Err(Fail::Told) => {}
             Err(Fail::Message(message)) => user.send_message(&message),
-            Err(Fail::Usage) => user.send_message(&self.help_line(&path.join(" "), spec)),
+            Err(Fail::Key(key, vars)) => {
+                let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                self.tell(user, &key, &vars);
+            }
+            Err(Fail::Usage) => user.send_message(&self.help_line(&user.locale(), &path.join(" "), spec)),
         }
     }
 
@@ -278,53 +298,52 @@ impl<G: GameMode> BentoBox<G> {
     // ----- shared behaviour ------------------------------------------------------------
 
     /// One line of help: the command, its parameters and what it does.
-    fn help_line(&self, usage: &str, spec: &CommandSpec) -> String {
+    fn help_line(&self, language: &str, usage: &str, spec: &CommandSpec) -> String {
         let text = |part: &str| {
             let key = format!("{}.{part}", spec.locale_key());
-            let found = self.msg(&key, &[]);
-            if found == key { String::new() } else { found }
+            if self.locales.has(&key) { self.tr(language, &key, &[]) } else { String::new() }
         };
-        self.msg(
-            "commands.help.syntax",
-            &[("usage", &format!("/{usage}")), ("parameters", &text("parameters")), ("description", &text("description"))],
-        )
+        let (parameters, description) = (text("parameters"), text("description"));
+        let key = if parameters.is_empty() { "commands.help.syntax-no-parameters" } else { "commands.help.syntax" };
+        let usage = format!("/{usage}");
+        self.tr(language, key, &[("usage", &usage), ("parameters", &parameters), ("description", &description)])
     }
 
     async fn help<P: Platform, U: PlayerHandle>(&self, root: Root, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let label = self.root_label(root);
-        call.user.send_message(&self.msg("commands.help.header", &[("label", &self.game_mode.settings().friendly_name)]));
+        self.tell(call.user, "commands.help.header", &[("label", &self.game_mode.settings().friendly_name)]);
         let mut stack = vec![(label, self.command_tree(root))];
         while let Some((usage, spec)) = stack.pop() {
             if spec.action != Action::Help && call.user.has_permission(&self.permission_node(spec.permission)).await {
-                call.user.send_message(&self.help_line(&usage, spec));
+                call.user.send_message(&self.help_line(&call.user.locale(), &usage, spec));
             }
             for child in spec.children.iter().rev() {
                 stack.push((format!("{usage} {}", child.label), child));
             }
         }
-        call.user.send_message(&self.msg("commands.help.end", &[]));
+        self.tell(call.user, "commands.help.end", &[]);
         Ok(())
     }
 
     /// Asks the sender to repeat the command to confirm it, as Java's `ConfirmableCommand`
     /// does. Returns `Ok` when this call is the repeat. `prompt` is shown the first time,
     /// before the instruction to repeat.
-    pub fn ask_confirmation<P: Platform, U: PlayerHandle>(&self, call: &CommandCall<'_, P, U>, prompt: Option<String>) -> Result<(), Fail> {
+    pub fn ask_confirmation<P: Platform, U: PlayerHandle>(&self, call: &CommandCall<'_, P, U>, prompt: Option<&str>) -> Result<(), Fail> {
         let now = call.platform.now_ms();
         let mut pending = self.pending.lock().unwrap();
         let id = call.user.id();
         match pending.remove(&id) {
             Some(p) if p.command == call.line && now <= p.expires_ms => return Ok(()),
             Some(p) if now <= p.expires_ms => {
-                call.user.send_message(&self.msg("commands.confirmation.previous-request-cancelled", &[]));
+                self.tell(call.user, "commands.confirmation.previous-request-cancelled", &[]);
             }
             _ => {}
         }
         pending.insert(id, Pending { command: call.line.clone(), expires_ms: now + CONFIRM_SECONDS * 1000 });
         if let Some(prompt) = prompt {
-            call.user.send_message(&prompt);
+            self.tell(call.user, prompt, &[]);
         }
-        call.user.send_message(&self.msg("commands.confirmation.confirm", &[("seconds", &CONFIRM_SECONDS.to_string())]));
+        self.tell(call.user, "commands.confirmation.confirm", &[("seconds", &CONFIRM_SECONDS.to_string())]);
         Err(Fail::Told)
     }
 
@@ -349,7 +368,7 @@ impl<G: GameMode> BentoBox<G> {
     fn id_of(&self, name: &str) -> Result<PlayerId, Fail> {
         let names = self.names.lock().unwrap();
         let found = names.iter().find(|(_, n)| n.eq_ignore_ascii_case(name)).map(|(id, _)| id.clone());
-        found.ok_or_else(|| Fail::Message(self.msg("general.errors.unknown-player", &[("name", name)])))
+        found.ok_or_else(|| Fail::key("general.errors.unknown-player", &[("name", name)]))
     }
 
     fn island_of(&self, player: &PlayerId) -> Option<Island> {
@@ -358,17 +377,17 @@ impl<G: GameMode> BentoBox<G> {
 
     /// The island the player owns or is a member of, or the refusal to show them.
     pub fn own_island(&self, player: &PlayerId) -> Result<Island, Fail> {
-        self.island_of(player).ok_or_else(|| Fail::Message(self.msg("general.errors.no-island", &[])))
+        self.island_of(player).ok_or_else(|| Fail::key("general.errors.no-island", &[]))
     }
 
     fn owned_island(&self, player: &PlayerId) -> Result<Island, Fail> {
         let island = self.own_island(player)?;
-        if island.owner.as_ref() == Some(player) { Ok(island) } else { Err(self.msg("general.errors.not-owner", &[]).into()) }
+        if island.owner.as_ref() == Some(player) { Ok(island) } else { Err(Fail::key("general.errors.not-owner", &[])) }
     }
 
     fn save_island(&self, island: Island) -> Result<(), Fail> {
         let saved = self.islands.lock().unwrap().save(island);
-        saved.map_err(|e| self.msg("general.errors.general", &[("error", &e.to_string())]).into())
+        saved.map_err(|e| Fail::key("general.errors.general", &[("error", &e.to_string())]))
     }
 
     /// Removes an island for good: its blocks (as far as the game mode can), then its record.
@@ -377,7 +396,7 @@ impl<G: GameMode> BentoBox<G> {
             self.game_mode.remove_island(&world, island).await;
         }
         let deleted = self.islands.lock().unwrap().delete_island(&island.unique_id);
-        deleted.map_err(|e| self.msg("general.errors.general", &[("error", &e.to_string())]).into())
+        deleted.map_err(|e| Fail::key("general.errors.general", &[("error", &e.to_string())]))
     }
 
     // ----- player commands -------------------------------------------------------------
@@ -398,11 +417,11 @@ impl<G: GameMode> BentoBox<G> {
         let at = call.user.position();
         let (x, z) = (at[0].floor() as i32, at[2].floor() as i32);
         if call.user.world() != island.world || !island.on_island(x, z) {
-            return Err(self.msg("commands.island.sethome.must-be-on-your-island", &[]).into());
+            return Err(Fail::key("commands.island.sethome.must-be-on-your-island", &[]));
         }
         island.homes.insert(String::new(), at);
         self.save_island(island)?;
-        call.user.send_message(&self.msg("commands.island.sethome.home-set", &[]));
+        self.tell(call.user, "commands.island.sethome.home-set", &[]);
         Ok(())
     }
 
@@ -412,11 +431,11 @@ impl<G: GameMode> BentoBox<G> {
         }
         let id = call.user.id();
         let island = self.owned_island(&id)?;
-        self.ask_confirmation(&call, None)?;
+        self.ask_confirmation(&call, Some("commands.island.reset.confirmation"))?;
         // As in Java BentoBox, the team goes with the island.
         for member in island.members.keys().filter(|m| **m != id) {
             if let Some(member) = call.platform.player(member) {
-                member.send_message(&self.msg("commands.island.reset.kicked-from-island", &[]));
+                self.tell(&member, "commands.island.reset.kicked-from-island", &[("gamemode", &self.game_mode.settings().friendly_name)]);
             }
         }
         self.remove_island(call.platform, &island).await?;
@@ -430,18 +449,41 @@ impl<G: GameMode> BentoBox<G> {
             return Err(Fail::Usage);
         }
         let island = self.own_island(&call.user.id())?;
-        call.user.send_message(&self.msg("commands.island.team.info.header", &[]));
-        self.send_members(call.user, &island);
+        let online = island.members.keys().filter(|m| call.platform.player(m).is_some()).count();
+        self.tell(
+            call.user,
+            "commands.island.team.info.header",
+            &[
+                ("total", &island.members.len().to_string()),
+                ("max", &self.game_mode.settings().max_team_size.to_string()),
+                ("online", &online.to_string()),
+            ],
+        );
+        // Members under a heading for each rank, highest rank first.
+        let mut ranks: Vec<i32> = island.members.values().copied().collect();
+        ranks.sort_unstable_by(|a, b| b.cmp(a));
+        ranks.dedup();
+        for rank in ranks {
+            let members: Vec<_> = island.members.iter().filter(|(_, r)| **r == rank).map(|(m, _)| m).collect();
+            let name = self.rank_name(&call.user.locale(), rank);
+            if rank == RanksManager::OWNER_RANK {
+                self.tell(call.user, "commands.island.team.info.rank-layout.owner", &[("rank", &name)]);
+            } else {
+                let vars = [("rank", name.as_str()), ("number", &members.len().to_string())];
+                self.tell(call.user, "commands.island.team.info.rank-layout.generic", &vars);
+            }
+            for member in members {
+                let layout = if call.platform.player(member).is_some() { "online" } else { "offline-not-last-seen" };
+                let key = format!("commands.island.team.info.member-layout.{layout}");
+                self.tell(call.user, &key, &[("name", &self.name_of(member))]);
+            }
+        }
         Ok(())
     }
 
-    fn send_members<U: PlayerHandle>(&self, user: &U, island: &Island) {
-        let mut members: Vec<_> = island.members.iter().collect();
-        members.sort_by_key(|(_, rank)| -**rank);
-        for (member, rank) in members {
-            let rank = self.msg(&format!("ranks.{}", RanksManager::name(*rank)), &[]);
-            user.send_message(&self.msg("commands.island.team.info.member", &[("name", &self.name_of(member)), ("rank", &rank)]));
-        }
+    /// The name of a rank in a language.
+    fn rank_name(&self, language: &str, rank: i32) -> String {
+        self.tr(language, &format!("ranks.{}", RanksManager::name(rank)), &[])
     }
 
     fn team_invite<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
@@ -449,25 +491,27 @@ impl<G: GameMode> BentoBox<G> {
         let id = call.user.id();
         let island = self.owned_island(&id)?;
         if island.members.len() >= self.game_mode.settings().max_team_size {
-            return Err(self.msg("commands.island.team.invite.errors.island-is-full", &[]).into());
+            return Err(Fail::key("commands.island.team.invite.errors.island-is-full", &[]));
         }
         let Some(target) = call.platform.player_by_name(name) else {
-            return Err(self.msg("general.errors.offline-player", &[("name", name)]).into());
+            return Err(Fail::key("general.errors.offline-player", &[]));
         };
         self.remember(&target);
         let target_id = target.id();
         if target_id == id {
-            return Err(self.msg("commands.island.team.invite.errors.cannot-invite-self", &[]).into());
+            return Err(Fail::key("commands.island.team.invite.errors.cannot-invite-self", &[]));
         }
         if island.members.contains_key(&target_id) {
-            return Err(self.msg("commands.island.team.invite.errors.already-on-team", &[]).into());
+            return Err(Fail::key("commands.island.team.invite.errors.already-on-team", &[]));
         }
         self.invites.lock().unwrap().insert(target_id, Invite { island_id: island.unique_id, inviter: id });
-        call.user.send_message(&self.msg("commands.island.team.invite.invitation-sent", &[("name", &target.name())]));
-        target.send_message(&self.msg(
-            "commands.island.team.invite.name-has-invited-you",
-            &[("name", &call.user.name()), ("label", &self.root_label(Root::Player))],
-        ));
+        self.tell(call.user, "commands.island.team.invite.invitation-sent", &[("name", &target.name())]);
+        self.tell(&target, "commands.island.team.invite.name-has-invited-you", &[("name", &call.user.name())]);
+        let label = self.root_label(Root::Player);
+        self.tell(&target, "commands.island.team.invite.to-accept-or-reject", &[("label", &label)]);
+        if self.island_of(&target.id()).is_some() {
+            self.tell(&target, "commands.island.team.invite.you-will-lose-your-island", &[]);
+        }
         Ok(())
     }
 
@@ -476,27 +520,27 @@ impl<G: GameMode> BentoBox<G> {
             return Err(Fail::Usage);
         }
         let id = call.user.id();
-        let no_invite = || Fail::Message(self.msg("commands.island.team.invite.errors.none-invited-you", &[]));
+        let no_invite = || Fail::key("commands.island.team.invite.errors.none-invited-you", &[]);
         let invite = self.invites.lock().unwrap().get(&id).cloned().ok_or_else(no_invite)?;
         let mut island = self.islands.lock().unwrap().get(&invite.island_id).cloned().ok_or_else(no_invite)?;
         if island.members.len() >= self.game_mode.settings().max_team_size {
-            return Err(self.msg("commands.island.team.invite.errors.island-is-full", &[]).into());
+            return Err(Fail::key("commands.island.team.invite.errors.island-is-full", &[]));
         }
         // Joining a team means giving up your own island.
         if let Some(old) = self.island_of(&id) {
             if old.owner.as_ref() != Some(&id) || old.members.len() > 1 {
-                return Err(self.msg("commands.island.team.invite.errors.you-have-a-team", &[]).into());
+                return Err(Fail::key("commands.island.team.invite.errors.you-already-are-in-team", &[]));
             }
-            self.ask_confirmation(&call, Some(self.msg("commands.island.team.invite.accept.confirmation", &[])))?;
+            self.ask_confirmation(&call, Some("commands.island.team.invite.accept.confirmation"))?;
             self.remove_island(call.platform, &old).await?;
         }
         self.invites.lock().unwrap().remove(&id);
         island.members.insert(id, RanksManager::MEMBER_RANK);
         self.save_island(island)?;
-        call.user.send_message(&self.msg("commands.island.team.invite.accept.you-joined-island", &[]));
+        self.tell(call.user, "commands.island.team.invite.accept.you-joined-island", &[("label", &self.root_label(Root::Player))]);
         if let Some(inviter) = call.platform.player(&invite.inviter) {
             let key = "commands.island.team.invite.accept.name-joined-your-island";
-            inviter.send_message(&self.msg(key, &[("name", &call.user.name())]));
+            self.tell(&inviter, key, &[("name", &call.user.name())]);
         }
         self.island_command(call.platform, call.user);
         Ok(())
@@ -507,12 +551,12 @@ impl<G: GameMode> BentoBox<G> {
             return Err(Fail::Usage);
         }
         let Some(invite) = self.invites.lock().unwrap().remove(&call.user.id()) else {
-            return Err(self.msg("commands.island.team.invite.errors.none-invited-you", &[]).into());
+            return Err(Fail::key("commands.island.team.invite.errors.none-invited-you", &[]));
         };
-        call.user.send_message(&self.msg("commands.island.team.invite.reject.you-rejected-invite", &[]));
+        self.tell(call.user, "commands.island.team.invite.reject.you-rejected-invite", &[]);
         if let Some(inviter) = call.platform.player(&invite.inviter) {
             let key = "commands.island.team.invite.reject.name-rejected-your-invite";
-            inviter.send_message(&self.msg(key, &[("name", &call.user.name())]));
+            self.tell(&inviter, key, &[("name", &call.user.name())]);
         }
         Ok(())
     }
@@ -524,15 +568,15 @@ impl<G: GameMode> BentoBox<G> {
         let id = call.user.id();
         let mut island = self.own_island(&id)?;
         if island.owner.as_ref() == Some(&id) {
-            return Err(self.msg("commands.island.team.leave.cannot-leave", &[]).into());
+            return Err(Fail::key("commands.island.team.leave.cannot-leave", &[]));
         }
         self.ask_confirmation(&call, None)?;
         island.members.remove(&id);
         let owner = island.owner.clone();
         self.save_island(island)?;
-        call.user.send_message(&self.msg("commands.island.team.leave.success", &[]));
+        self.tell(call.user, "commands.island.team.leave.success", &[]);
         if let Some(owner) = owner.and_then(|o| call.platform.player(&o)) {
-            owner.send_message(&self.msg("commands.island.team.leave.left-your-island", &[("name", &call.user.name())]));
+            self.tell(&owner, "commands.island.team.leave.left-your-island", &[("name", &call.user.name())]);
         }
         Ok(())
     }
@@ -543,17 +587,19 @@ impl<G: GameMode> BentoBox<G> {
         let mut island = self.owned_island(&id)?;
         let found = island.members.keys().find(|m| self.name_of(m).eq_ignore_ascii_case(name)).cloned();
         let Some(target) = found else {
-            return Err(self.msg("general.errors.not-in-team", &[("name", name)]).into());
+            return Err(Fail::key("general.errors.not-in-team", &[]));
         };
         if target == id {
-            return Err(self.msg("commands.island.team.kick.cannot-kick", &[]).into());
+            return Err(Fail::key("commands.island.team.kick.cannot-kick", &[]));
         }
         self.ask_confirmation(&call, None)?;
         island.members.remove(&target);
         self.save_island(island)?;
-        call.user.send_message(&self.msg("commands.island.team.kick.success", &[("name", &self.name_of(&target))]));
+        self.tell(call.user, "commands.island.team.kick.success", &[("name", &self.name_of(&target))]);
         if let Some(kicked) = call.platform.player(&target) {
-            kicked.send_message(&self.msg("commands.island.team.kick.player-kicked", &[("name", &call.user.name())]));
+            let vars = [("name", call.user.name()), ("gamemode", self.game_mode.settings().friendly_name.clone())];
+            let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            self.tell(&kicked, "commands.island.team.kick.player-kicked", &vars);
         }
         Ok(())
     }
@@ -563,19 +609,27 @@ impl<G: GameMode> BentoBox<G> {
     /// The island of the player named in an admin command.
     pub fn island_of_named(&self, name: &str) -> Result<Island, Fail> {
         let id = self.id_of(name)?;
-        self.island_of(&id).ok_or_else(|| Fail::Message(self.msg("general.errors.player-has-no-island", &[])))
+        self.island_of(&id).ok_or_else(|| Fail::key("general.errors.player-has-no-island", &[]))
     }
 
     fn admin_info<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let [name] = call.args else { return Err(Fail::Usage) };
         let island = self.island_of_named(name)?;
-        let send = |key: &str, vars: &[(&str, &str)]| call.user.send_message(&self.msg(&format!("commands.admin.info.{key}"), vars));
+        let send = |key: &str, vars: &[(&str, &str)]| self.tell(call.user, &format!("commands.admin.info.{key}"), vars);
         send("title", &[]);
         send("island-uuid", &[("uuid", &island.unique_id)]);
-        let owner = island.owner.as_ref().map_or_else(String::new, |o| self.name_of(o));
-        send("owner", &[("owner", &owner)]);
+        match &island.owner {
+            Some(owner) => send("owner", &[("owner", &self.name_of(owner)), ("uuid", &owner.0)]),
+            None => send("unowned", &[]),
+        }
         send("team-members-title", &[]);
-        self.send_members(call.user, &island);
+        let mut members: Vec<_> = island.members.iter().collect();
+        members.sort_by_key(|(_, rank)| -**rank);
+        for (member, rank) in members {
+            let format = if *rank == RanksManager::OWNER_RANK { "team-owner-format" } else { "team-member-format" };
+            send(format, &[("name", &self.name_of(member)), ("rank", &self.rank_name(&call.user.locale(), *rank))]);
+        }
+        send("max-team-size", &[("number", &self.game_mode.settings().max_team_size.to_string())]);
         let c = island.center;
         send("island-center", &[("xyz", &format!("{},{},{}", c.x, c.y, c.z))]);
         send("protection-range", &[("range", &island.protection_range.to_string())]);
@@ -587,13 +641,9 @@ impl<G: GameMode> BentoBox<G> {
         let [name] = call.args else { return Err(Fail::Usage) };
         let island = self.island_of_named(name)?;
         self.ask_confirmation(&call, None)?;
-        for member in island.members.keys() {
-            if let Some(member) = call.platform.player(member) {
-                member.send_message(&self.msg("commands.admin.delete.deleted-island", &[]));
-            }
-        }
         self.remove_island(call.platform, &island).await?;
-        call.user.send_message(&self.msg("general.success", &[]));
+        let c = island.center;
+        self.tell(call.user, "commands.admin.delete.deleted-island", &[("xyz", &format!("{},{},{}", c.x, c.y, c.z))]);
         Ok(())
     }
 
@@ -601,15 +651,18 @@ impl<G: GameMode> BentoBox<G> {
         let [name, range] = call.args else { return Err(Fail::Usage) };
         let mut island = self.island_of_named(name)?;
         let Ok(range) = range.parse::<i32>() else {
-            return Err(self.msg("general.errors.must-be-positive-number", &[("number", range)]).into());
+            return Err(Fail::key("general.errors.must-be-positive-number", &[("number", range)]));
         };
         if range < 1 || range > island.range {
+            if range < 1 {
+                return Err(Fail::key("commands.admin.range.invalid-value.too-low", &[]));
+            }
             let limit = island.range.to_string();
-            return Err(self.msg("commands.admin.setrange.range-too-large", &[("number", &limit)]).into());
+            return Err(Fail::key("commands.admin.range.invalid-value.too-high", &[("number", &limit)]));
         }
         island.protection_range = range;
         self.save_island(island)?;
-        call.user.send_message(&self.msg("commands.admin.setrange.range-updated", &[("number", &range.to_string())]));
+        self.tell(call.user, "commands.admin.setrange.range-updated", &[("number", &range.to_string())]);
         Ok(())
     }
 }

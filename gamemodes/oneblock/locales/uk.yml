@@ -1,0 +1,132 @@
+protection:
+  flags:
+    MAGIC_BLOCK:
+      name: Захист Магічного Блоку
+      description: |-
+        <aqua>Ранг, який може зламати
+        магічний блок, якщо
+        може ламати блоки.</aqua>
+      hint: "<red>Ваш ранг не може зламати магічний блок!</red>"
+    START_SAFETY:
+      name: Початкова Безпека
+      description: |-
+        <aqua>Запобігає руху нових гравців
+        протягом 1 хвилини,
+        щоб вони не впали.</aqua>
+      hint: "<red>Рух заблоковано з міркувань безпеки ще на [number] секунд!</red>"
+      free-to-move: "<green>Ви можете вільно рухатися. Будьте обережні!</green>"
+    ONEBLOCK_BOSSBAR:
+      name: Boss Bar
+      description: |-
+        <aqua>Показує панель стану
+        для кожної фази.</aqua>
+    ONEBLOCK_ACTIONBAR:
+      name: Action Bar
+      description: |-
+        <aqua>Показує статус
+        для кожної фази
+        в Action Bar.</aqua>
+aoneblock:
+  bossbar:
+    title: Блоки, що залишилися
+    status: '<green>Фазові блоки </green><aqua>[done] </aqua><light_purple>/ </light_purple><aqua>[total]</aqua>'
+    color: RED
+    style: SEGMENTED_20
+    not-active: '<red>Boss Bar не активний для цього острова</red>'
+  actionbar:
+    status: "<green>Фаза: </green><aqua>[phase-name] </aqua><light_purple>| </light_purple><green>Блоки: </green><aqua>[done] </aqua><light_purple>/ </light_purple><aqua>[total] </aqua><light_purple>| </light_purple><green>Прогрес: </green><aqua>[percent-done]</aqua>"
+    not-active: "<red>Панель дій не активна для цього острова</red>"
+  commands:
+    admin:
+      setcount:
+        parameters: <name> <count> [lifetime]
+        description: встановити кількість блоків гравця
+        set: '<green>[name] встановлено значення [number]</green>'
+        set-lifetime: '<green>[name] тривалість життя встановлено на [number]</green>'
+      setchest:
+        parameters: <phase> <rarity>
+        description: поставити скриню, на яку дивляться, у фазу з указаною рідкістю
+        chest-is-empty: '<red>Ця скриня порожня, тому її неможливо додати</red>'
+        unknown-phase: '<red>Невідома фаза. Використовуйте Tab-complete, щоб побачити їх</red>'
+        unknown-rarity: '<red>Невідома рідкість. Використовуйте COMMON, UNCOMMON, RARE або EPIC</red>'
+        look-at-chest: '<red>Подивіться на заповнену скриню, щоб встановити її</red>'
+        only-single-chest: '<red>Можна встановити лише окремі скрині</red>'
+        success: '& Скриню успішно додано до фази'
+        failure: '<red>Скриня не може бути додана до фази! Перегляньте консоль для помилок</red>'
+      sanity:
+        parameters: <phase>
+        description: відобразити перевірку працездатності ймовірностей фази на консолі
+        see-console: '<green>Дивіться консоль для звіту</green>'
+    count:
+      description: показати кількість блоків і фазу
+      info: '<green>Ви знаходитесь у блоці </green><aqua>[number] у фазі </aqua><green>[name].</green>'
+    info:
+      count: '<green>Острів знаходиться на блоці </green><aqua>[number]</aqua><green> у фазі </green><aqua>[name] </aqua><green>. Підрахунок тривалості життя </green><aqua>[lifetime] </aqua><green>.</green>'
+    phases:
+      description: показати список усіх фаз
+      title: '<dark_green>OneBlock фази</dark_green>'
+      name-syntax: '<green>[name]</green>'
+      description-syntax: '<aqua>[number] блоків</aqua>'
+    island:
+      bossbar:
+        description: перемикає фазу боса
+        status_on: '<aqua>Bossbar </aqua><green>увімкнув</green>'
+        status_off: '<aqua>Bossbar </aqua><red>вимкнувся</red>'
+      actionbar:
+        description: перемикає панель дій фази
+        status_on: "<aqua>Панель дій </aqua><green>увімкнена</green>"
+        status_off: "<aqua>Панель дій </aqua><red>вимкнена</red>"
+      setcount:
+        parameters: <count>
+        description: встановити кількість блоків до попередньо завершеного значення
+        set: '<green>Лічильник встановлено на [number].</green>'
+        too-high: '<red>Максимум, який ви можете встановити, це [number]!</red>'
+    respawn-block:
+      description: відроджує магічний блок у ситуаціях, коли він зникає
+      block-exist: '<green>Блок існує, не потребує відновлення. Я позначив це для вас.</green>'
+      block-respawned: '& Блок відродився.'
+  phase:
+    insufficient-level: '<red>Рівень вашого острова занадто низький, щоб продовжити! Це має бути [number].</red>'
+    insufficient-funds: '<red>Ваших коштів занадто мало, щоб продовжити! Вони мають бути [number].</red>'
+    insufficient-bank-balance: '<red>Баланс острівного банку занадто низький, щоб продовжити! Це має бути [number].</red>'
+    insufficient-permission: '<red>Ви не можете продовжувати далі, доки не отримаєте дозвіл [name]!</red>'
+    cooldown: '<red>Наступна фаза буде доступна через [number] секунд!</red>'
+  placeholders:
+    infinite: Нескінченний
+    my-island-phase-default: Невідомо
+  gui:
+    titles:
+      phases: '<black><bold>Фази одного блоку</bold></black>'
+    buttons:
+      previous:
+        name: '<white><bold>Попередня сторінка</bold></white>'
+        description: '<gray>Перейти на сторінку [number].</gray>'
+      next:
+        name: '<white><bold>Наступна сторінка</bold></white>'
+        description: '<gray>Перейти на сторінку [number].</gray>'
+      phase:
+        name: '<white><bold>[phase]</bold></white>'
+        description: |-
+          [starting-block]
+          [biome]
+          [bank]
+          [economy]
+          [level]
+          [permission]
+        starting-block: '<gray>Запускається після розбиття </gray><yellow>[number] блоків.</yellow>'
+        biome: '<gray>Біом: </gray><yellow>[biome]</yellow>'
+        bank: '<gray>Потрібен </gray><yellow>$[number] </yellow><gray>на банківському рахунку.</gray>'
+        economy: '<gray>Потрібен </gray><yellow>$[number] </yellow><gray>в обліковому записі гравця.</gray>'
+        level: '<gray>Потрібен рівень острова </gray><yellow>[number] </yellow><gray>.</gray>'
+        permission: '<gray>Потрібен дозвіл `</gray><yellow>[permission]</yellow><gray>`.</gray>'
+        blocks-prefix: Блоки по фазі -
+        blocks: '<yellow>[name], </yellow>'
+        wrap-at: '50'
+    tips:
+      click-to-previous: '<yellow>Натисніть </yellow><gray>, щоб переглянути попередню сторінку.</gray>'
+      click-to-next: '<yellow>Натисніть </yellow><gray>, щоб переглянути наступну сторінку.</gray>'
+      click-to-change: '<yellow>Натисніть </yellow><gray>, щоб змінити.</gray>'
+  island:
+    starting-hologram: |-
+      <green>Ласкаво просимо до AOneBlock
+      </green><yellow>Розбийте цей блок, щоб почати</yellow>

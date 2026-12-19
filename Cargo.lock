@@ -21,8 +21,10 @@ dependencies = [
 name = "bentobox-core"
 version = "0.1.0"
 dependencies = [
+ "include_dir",
  "serde",
  "serde_json",
+ "serde_yaml_ng",
  "toml",
 ]
 

@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use bentobox_core::locale::DEFAULT_LANGUAGE;
 use bentobox_core::{
     BentoBox, BlockPos, BreakOutcome, ChestItem, CommandSpec, Env, Flag, Root, GameMode, JsonFileStorage, Platform, PlatformError, PlayerHandle, PlayerId,
     Task, WorldAccess,
@@ -78,8 +79,10 @@ pub fn metadata() -> PluginMetadata {
     }
 }
 
+/// Rich text from a MiniMessage string.
 fn text(message: &str) -> TextComponent {
-    TextComponent::from_legacy_string_with_code(message, '&')
+    TextComponent::from_json(&bentobox_core::text::to_json(message))
+        .unwrap_or_else(|_| TextComponent::text(&bentobox_core::text::to_plain(message)))
 }
 
 fn host_pos(p: BlockPos) -> HostPos {
@@ -119,7 +122,7 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
         let tree = bentobox.command_tree(root);
         for spec in tree.all() {
             let node = host_node(&bentobox.permission_node(spec.permission));
-            let description = bentobox.msg(&format!("{}.description", spec.locale_key()), &[]);
+            let description = bentobox_core::text::to_plain(&bentobox.tr(DEFAULT_LANGUAGE, &format!("{}.description", spec.locale_key()), &[]));
             if let Err(e) = context.register_permission(&Permission { node: node.clone(), description, default, children: vec![] }) {
                 warn!("could not register permission {node}: {e}");
             }
@@ -129,7 +132,7 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
             Root::Admin => &settings.admin_command_aliases,
         };
         let handler = |path: &[&'static str]| CommandRunner { bentobox: bentobox.clone(), root, path: path.to_vec() };
-        let mut command = Command::new(aliases, &bentobox.msg(&format!("{}.description", tree.locale_key()), &[]))
+        let mut command = Command::new(aliases, &bentobox_core::text::to_plain(&bentobox.tr(DEFAULT_LANGUAGE, &format!("{}.description", tree.locale_key()), &[])))
             .execute(handler(&[]));
         for child in &tree.children {
             command = command.then(command_node(child, &[], &handler));
@@ -264,6 +267,10 @@ struct PumpkinPlayer {
 }
 
 impl PlayerHandle for PumpkinPlayer {
+    fn locale(&self) -> String {
+        self.player.get_locale()
+    }
+
     async fn has_permission(&self, node: &str) -> bool {
         self.player.has_permission(host_node(node)).await
     }
@@ -347,6 +354,10 @@ struct PumpkinUser {
 impl PlayerHandle for PumpkinUser {
     fn is_player(&self) -> bool {
         self.player.is_some()
+    }
+
+    fn locale(&self) -> String {
+        self.player.as_ref().map_or_else(|| DEFAULT_LANGUAGE.to_string(), |p| p.get_locale())
     }
 
     async fn has_permission(&self, node: &str) -> bool {
@@ -472,7 +483,7 @@ fn pos_of(p: HostPos) -> BlockPos {
 /// Asks the core whether `player` may do what `flag` guards at `pos`. Operators may.
 fn check<G: GameMode>(bentobox: &BentoBox<G>, player: &Player, world: &str, pos: BlockPos, flag: Flag) -> Result<(), String> {
     let bypass = !matches!(player.get_permission_level(), PermissionLevel::Zero | PermissionLevel::One);
-    bentobox.check(world, pos, &PlayerId(player.get_id().to_string()), bypass, flag)
+    bentobox.check(world, pos, &PlayerId(player.get_id().to_string()), &player.get_locale(), bypass, flag)
 }
 
 /// One handler type for every protection event; each event gets its own impl.

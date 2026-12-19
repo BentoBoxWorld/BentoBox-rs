@@ -1,0 +1,135 @@
+protection:
+  flags:
+    MAGIC_BLOCK:
+      name: Mágikus Blokk Védelem
+      description: |-
+        <aqua>Rang, amely képes
+        szétrombolni a mágikus
+        blokkot, ha tud blokkokat
+        rombolni.</aqua>
+      hint: "<red>A rangod nem törheti szét a mágikus blokkot!</red>"
+    START_SAFETY:
+      name: Kezdő Biztonság
+      description: |-
+        <aqua>Megakadályozza az új játékosokat
+        a mozgásban 1 percig,
+        hogy ne essenek le.</aqua>
+      hint: "<red>Mozgás blokkolva biztonsági okokból még [number] másodpercig!</red>"
+      free-to-move: "<green>Szabadon mozoghatsz. Légy óvatos!</green>"
+    ONEBLOCK_BOSSBAR:
+      name: Boss Bar
+      description: |-
+        <aqua>Állapotjelző sávot
+        mutat minden fázishoz.</aqua>
+    ONEBLOCK_ACTIONBAR:
+      name: Műveleti Sáv (Action Bar)
+      description: |-
+        <aqua>Állapotot mutat
+        minden fázishoz
+        a Műveleti Sávban.</aqua>
+aoneblock:
+  bossbar:
+    title: Blokkok maradtak
+    status: '<green>Fázisblokkok </green><aqua>[done] </aqua><light_purple>/ </light_purple><aqua>[total]</aqua>'
+    color: RED
+    style: SEGMENTED_20
+    not-active: '<red>A Boss Bar nem aktív ezen a szigeten</red>'
+  actionbar:
+    status: "<green>Fázis: </green><aqua>[phase-name] </aqua><light_purple>| </light_purple><green>Blokkok: </green><aqua>[done] </aqua><light_purple>/ </light_purple><aqua>[total] </aqua><light_purple>| </light_purple><green>Haladás: </green><aqua>[percent-done]</aqua>"
+    not-active: "<red>Az akciósáv nem aktív ezen a szigeten</red>"
+  commands:
+    admin:
+      setcount:
+        parameters: <név> <szám>
+        description: állítsa be a játékos blokkszámát
+        set: '<green>[name] számának beállítása erre: [number]</green>'
+        set-lifetime: '<green>[name] élettartama a következőre van állítva: [number]</green>'
+      setchest:
+        parameters: <fázis> <ritkaság>
+        description: helyezze a nézett mellkasát egy szakaszba a megadott ritkasággal
+        chest-is-empty: '<red>A mellkas üres, ezért nem adható hozzá</red>'
+        unknown-phase: '<red>Ismeretlen fázis. A Tab-Complete használatával megtekintheti őket</red>'
+        unknown-rarity: '<red>Ismeretlen ritkaság. Használjon COMMON, UNCOMMON, RARE vagy EPIC</red>'
+        look-at-chest: '<red>Nézzen meg egy töltött mellkasat, hogy beállítsa</red>'
+        only-single-chest: '<red>Csak egyetlen ládát lehet beállítani</red>'
+        success: és egy mellkas sikeresen hozzáadva a fázishoz
+        failure: '<red>A mellkas nem adható hozzá a fázishoz! A hibákat lásd a konzolon</red>'
+      sanity:
+        parameters: <Fázisban>
+        description: >-
+          jelenítse meg a fázis valószínűségeinek józanság-ellenőrzését a
+          konzolban
+        see-console: '<green>Lásd a jelentés konzolt</green>'
+    count:
+      description: mutassa meg a blokkok számát és a fázist
+      info: '<green>Ön a </green><aqua>[number] blokkban van a </aqua><green>[name] fázisban</green>'
+    info:
+      count: 'Az <green>sziget a </green><aqua>[number]</aqua><green> blokkon található, a </green><aqua>[name] </aqua><green>fázisban. Élettartam száma </green><aqua>[lifetime] </aqua><green>.</green>'
+    phases:
+      description: az összes fázis felsorolása
+      title: '<dark_green>OneBlock Fázis</dark_green>'
+      name-syntax: '<green>[name]</green>'
+      description-syntax: '<aqua>[number] blokkolja</aqua>'
+    island:
+      bossbar:
+        description: váltók fázisú főnök sáv
+        status_on: '<aqua>Bossbar </aqua><green>bekapcsolt</green>'
+        status_off: '<aqua>Bossbar </aqua><red>kikapcsolt</red>'
+      actionbar:
+        description: fázis akciósáv ki/bekapcsolása
+        status_on: "<aqua>Akciósáv </aqua><green>bekapcsolva</green>"
+        status_off: "<aqua>Akciósáv </aqua><red>kikapcsolva</red>"
+      setcount:
+        parameters: <szám>
+        description: állítsa be a blokkszámot a korábban kitöltött értékre
+        set: '<green>A számláló értéke [szám].</green>'
+        too-high: '<red>A beállítható maximum [number]!</red>'
+    respawn-block:
+      description: varázsblokkot hoz újra olyan helyzetekben, amikor eltűnik
+      block-exist: '<green>Blokk létezik, nem igényelt újbóli megjelenést. megjelöltem neked.</green>'
+      block-respawned: '<green>blokk újjáéledt.</green>'
+  phase:
+    insufficient-level: '<red>A sziget szintje túl alacsony a folytatáshoz! Ennek a következőnek kell lennie: [number].</red>'
+    insufficient-funds: '<red>A kerete túl kevés a folytatáshoz! Ezeknek [number]-nak kell lenniük.</red>'
+    insufficient-bank-balance: '<red>A sziget banki egyenlege túl alacsony a folytatáshoz! Ennek a következőnek kell lennie: [number].</red>'
+    insufficient-permission: '<red>Nem folytathatja tovább, amíg meg nem szerzi a [name] engedélyt!</red>'
+    cooldown: '<red>A következő szakasz [number] másodpercen belül elérhető lesz!</red>'
+  placeholders:
+    infinite: Végtelen
+    my-island-phase-default: Ismeretlen
+  gui:
+    titles:
+      phases: '<black><bold>OneBlock fázisok</bold></black>'
+    buttons:
+      previous:
+        name: '<white><bold>Előző oldal</bold></white>'
+        description: '<gray>Váltás a [number] oldalra</gray>'
+      next:
+        name: '<white><bold>Következő oldal</bold></white>'
+        description: '<gray>Váltás a [number] oldalra</gray>'
+      phase:
+        name: '<white><bold>[phase]</bold></white>'
+        description: |-
+          [starting-block]
+          [biome]
+          [bank]
+          [economy]
+          [level]
+          [permission]
+        starting-block: '<gray>Az </gray><yellow>[number] blokk feltörése után indul.</yellow>'
+        biome: '<gray>életrajz: </gray><yellow>[biome]</yellow>'
+        bank: '<gray>Szükséges </gray><yellow>$[number] </yellow><gray>bankszámlára.</gray>'
+        economy: '<gray></gray><yellow>$[number] </yellow><gray>játékos fiókot igényel.</gray>'
+        level: '<gray></gray><yellow>[number] </yellow><gray>szigetszint szükséges.</gray>'
+        permission: '<gray>`</gray><yellow>[permission]</yellow><gray>` engedély szükséges.</gray>'
+        blocks-prefix: '<gray>Blokkok fázisban -</gray>'
+        blocks: '<yellow>[name], </yellow>'
+        wrap-at: '50'
+    tips:
+      click-to-previous: '<yellow>Kattintson a </yellow><gray>gombra az előző oldal megtekintéséhez.</gray>'
+      click-to-next: '<yellow>Kattintson a </yellow><gray>gombra a következő oldal megtekintéséhez.</gray>'
+      click-to-change: '<yellow>Kattintson a </yellow><gray>gombra a módosításhoz.</gray>'
+  island:
+    starting-hologram: |-
+      <green>Üdvözlünk az AOneBlockban
+      </green><yellow>Szüntesse meg ezt a blokkot a kezdéshez</yellow>

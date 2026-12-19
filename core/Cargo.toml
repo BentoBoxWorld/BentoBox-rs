@@ -10,3 +10,5 @@ description = "BentoBox island framework: platform-independent core"
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+serde_yaml_ng.workspace = true
+include_dir.workspace = true

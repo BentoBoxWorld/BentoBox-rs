@@ -65,6 +65,9 @@ pub struct OneBlock {
     rng: Mutex<u64>,
 }
 
+/// Java AOneBlock's locale files.
+static LOCALES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales");
+
 /// The phase files shipped with the plugin, copied to the data folder on first run.
 static RESOURCES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/resources");
 
@@ -212,34 +215,38 @@ impl GameMode for OneBlock {
         bentobox: &BentoBox<Self>,
         call: &CommandCall<'_, P, U>,
     ) -> Result<(), Fail> {
-        let msg = |key: &str, vars: &[(&str, &str)]| bentobox.msg(&format!("aoneblock.commands.{key}"), vars);
+        let tell = |key: &str, vars: &[(&str, &str)]| bentobox.tell(call.user, &format!("aoneblock.commands.{key}"), vars);
         match (name, call.args) {
             ("count", []) => {
                 let island = bentobox.own_island(&call.user.id())?;
                 let number = self.block_number(&island.unique_id);
                 let phase = &self.phases.locate(number).0.name;
-                call.user.send_message(&msg("count.info", &[("number", &number.to_string()), ("name", phase)]));
+                tell("count.info", &[("number", &number.to_string()), ("name", phase)]);
                 Ok(())
             }
             ("phases", []) => {
-                call.user.send_message(&msg("phases.title", &[]));
+                tell("phases.title", &[]);
+                let language = call.user.locale();
                 for phase in &self.phases.phases {
-                    call.user.send_message(&msg("phases.syntax", &[("name", &phase.name), ("number", &phase.start.to_string())]));
+                    // Java shows these two as an item's name and description in a panel.
+                    let name = bentobox.tr(&language, "aoneblock.commands.phases.name-syntax", &[("name", &phase.name)]);
+                    let blocks = [("number", phase.start.to_string())];
+                    let blocks = bentobox.tr(&language, "aoneblock.commands.phases.description-syntax", &[(blocks[0].0, &blocks[0].1)]);
+                    call.user.send_message(&format!("{name} <gray>-</gray> {blocks}"));
                 }
                 Ok(())
             }
             ("setcount", [player, count, lifetime @ ..]) if lifetime.len() <= 1 => {
                 let number = |text: &str| {
-                    text.parse::<u64>().map_err(|_| Fail::Message(bentobox.msg("general.errors.must-be-positive-number", &[("number", text)])))
+                    text.parse::<u64>().map_err(|_| Fail::key("general.errors.must-be-positive-number", &[("number", text)]))
                 };
                 let count = number(count)?;
                 let lifetime = lifetime.first().map(|l| number(l)).transpose()?;
                 let island = bentobox.island_of_named(player)?;
                 self.set_count(&island.unique_id, count, lifetime);
-                call.user.send_message(&msg("admin.setcount.set", &[("name", player), ("number", &count.to_string())]));
+                tell("admin.setcount.set", &[("name", player), ("number", &count.to_string())]);
                 if let Some(lifetime) = lifetime {
-                    let text = msg("admin.setcount.set-lifetime", &[("name", player), ("number", &lifetime.to_string())]);
-                    call.user.send_message(&text);
+                    tell("admin.setcount.set-lifetime", &[("name", player), ("number", &lifetime.to_string())]);
                 }
                 Ok(())
             }
@@ -247,8 +254,9 @@ impl GameMode for OneBlock {
         }
     }
 
-    fn locale(&self) -> Option<&'static str> {
-        Some(include_str!("../locales/en-US.toml"))
+    fn locales(&self) -> Vec<(&'static str, &'static str)> {
+        let files = LOCALES.files().filter(|f| f.path().extension().is_some_and(|e| e == "yml"));
+        files.filter_map(|f| Some((f.path().file_stem()?.to_str()?, f.contents_utf8()?))).collect()
     }
 
     fn load_warnings(&self) -> Vec<String> {
@@ -380,15 +388,20 @@ mod tests {
     }
 
     #[test]
-    fn every_added_command_has_help_text() {
+    fn every_added_command_has_help_text_in_every_shipped_language_file() {
         let ob = oneblock(Arc::new(MemoryStorage::default()));
-        let locale = bentobox_core::Locale::from_toml(ob.locale().unwrap()).unwrap();
+        let mut locales = bentobox_core::Locales::default();
+        for (language, text) in ob.locales() {
+            locales.add(language, text).unwrap();
+        }
+        assert!(locales.languages().len() > 10, "{:?}", locales.languages());
         for root in [Root::Player, Root::Admin] {
             for spec in ob.commands(root) {
-                let key = format!("{}.description", spec.locale_key());
-                assert_ne!(locale.get(&key, &[]), key);
+                assert!(locales.has(&format!("{}.description", spec.locale_key())));
             }
         }
+        let info = locales.get("en_us", "aoneblock.commands.count.info", &[("number", "10"), ("name", "Plains")]);
+        assert_eq!(bentobox_core::text::to_plain(&info), "You are on block 10 in the Plains phase");
     }
 
     #[test]

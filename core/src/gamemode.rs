@@ -148,9 +148,10 @@ pub trait GameMode: Send + Sync + Sized + 'static {
         Err(Fail::Usage)
     }
 
-    /// Extra locale messages as TOML, in the same form as the core's locale file.
-    fn locale(&self) -> Option<&'static str> {
-        None
+    /// The game mode's own locale files as `(language, YAML)`, e.g. `("en-US", "...")`, in
+    /// the same form as BentoBox's locale files.
+    fn locales(&self) -> Vec<(&'static str, &'static str)> {
+        Vec::new()
     }
 
     /// Problems found while loading that an admin should see in the log.

@@ -55,11 +55,15 @@ pub trait PlayerHandle {
     fn is_player(&self) -> bool {
         true
     }
+    /// Their client language, e.g. `en_us` or `fr_fr`.
+    fn locale(&self) -> String {
+        crate::locale::DEFAULT_LANGUAGE.to_string()
+    }
     /// True if they hold the permission node, e.g. `oneblock.island.team.invite`.
     async fn has_permission(&self, node: &str) -> bool;
     fn id(&self) -> PlayerId;
     fn name(&self) -> String;
-    /// Sends a chat message. `&` colour codes are allowed.
+    /// Sends a chat message, written in MiniMessage (see [`crate::text`]).
     fn send_message(&self, message: &str);
     /// Where the player is standing.
     fn position(&self) -> [f64; 3];

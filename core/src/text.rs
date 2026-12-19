@@ -1,0 +1,529 @@
+//! Message text: MiniMessage, as used in Java BentoBox's locale files.
+//!
+//! Messages are written with MiniMessage tags (`<green>`, `<bold>`, `<#55FF55>`,
+//! `<gradient:red:blue>`, `<click:run_command:'/x'>`, `<hover:show_text:'tip'>`). Legacy
+//! `&a`/`§a` codes and `&#55FF55` still work, because phase files and old locale files use
+//! them. [`parse`] turns either into [`Span`]s, which convert to the game's JSON chat
+//! format, to plain text, or to legacy codes.
+
+/// What clicking a piece of text does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Click {
+    RunCommand(String),
+    SuggestCommand(String),
+    OpenUrl(String),
+    CopyToClipboard(String),
+}
+
+/// A run of text with one style.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Span {
+    pub text: String,
+    /// A colour name such as `red`, or `#RRGGBB`.
+    pub color: Option<String>,
+    pub bold: bool,
+    pub italic: bool,
+    pub underlined: bool,
+    pub strikethrough: bool,
+    pub obfuscated: bool,
+    pub click: Option<Click>,
+    /// Text shown when the pointer is over this span, itself MiniMessage.
+    pub hover: Option<String>,
+}
+
+/// The sixteen named colours: name, legacy code, RGB.
+const COLORS: [(&str, char, u32); 16] = [
+    ("black", '0', 0x000000),
+    ("dark_blue", '1', 0x0000AA),
+    ("dark_green", '2', 0x00AA00),
+    ("dark_aqua", '3', 0x00AAAA),
+    ("dark_red", '4', 0xAA0000),
+    ("dark_purple", '5', 0xAA00AA),
+    ("gold", '6', 0xFFAA00),
+    ("gray", '7', 0xAAAAAA),
+    ("dark_gray", '8', 0x555555),
+    ("blue", '9', 0x5555FF),
+    ("green", 'a', 0x55FF55),
+    ("aqua", 'b', 0x55FFFF),
+    ("red", 'c', 0xFF5555),
+    ("light_purple", 'd', 0xFF55FF),
+    ("yellow", 'e', 0xFFFF55),
+    ("white", 'f', 0xFFFFFF),
+];
+
+fn named_color(name: &str) -> Option<&'static str> {
+    let name = match name {
+        "grey" => "gray",
+        "dark_grey" => "dark_gray",
+        other => other,
+    };
+    COLORS.iter().find(|c| c.0 == name).map(|c| c.0)
+}
+
+fn hex_color(text: &str) -> Option<String> {
+    let hex = text.strip_prefix('#')?;
+    (hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit())).then(|| format!("#{}", hex.to_ascii_uppercase()))
+}
+
+fn color(text: &str) -> Option<String> {
+    named_color(text).map(String::from).or_else(|| hex_color(text))
+}
+
+fn rgb(color: &str) -> u32 {
+    match color.strip_prefix('#') {
+        Some(hex) => u32::from_str_radix(hex, 16).unwrap_or(0xFFFFFF),
+        None => COLORS.iter().find(|c| c.0 == color).map_or(0xFFFFFF, |c| c.2),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Decoration {
+    Bold,
+    Italic,
+    Underlined,
+    Strikethrough,
+    Obfuscated,
+}
+
+fn decoration(name: &str) -> Option<Decoration> {
+    Some(match name {
+        "bold" | "b" => Decoration::Bold,
+        "italic" | "i" | "em" => Decoration::Italic,
+        "underlined" | "u" => Decoration::Underlined,
+        "strikethrough" | "st" => Decoration::Strikethrough,
+        "obfuscated" | "obf" => Decoration::Obfuscated,
+        _ => return None,
+    })
+}
+
+/// An open tag and what it changed.
+#[derive(Clone, Debug)]
+enum Open {
+    Color(Option<String>),
+    Decoration(Decoration, bool),
+    Gradient(Option<Vec<String>>),
+    Click(Option<Click>),
+    Hover(Option<String>),
+}
+
+#[derive(Default)]
+struct Parser {
+    out: Vec<Span>,
+    style: Span,
+    /// Colours of the gradient in force, if any.
+    gradient: Option<Vec<String>>,
+    /// Open tags by name, innermost last, each with the value it replaced.
+    open: Vec<(String, Open)>,
+}
+
+impl Parser {
+    fn push(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(last) = self.out.last_mut().filter(|last| Span { text: String::new(), ..(*last).clone() } == self.style) {
+            last.text.push_str(text);
+        } else {
+            self.out.push(Span { text: text.to_string(), ..self.style.clone() });
+        }
+    }
+
+    fn set_decoration(&mut self, d: Decoration, on: bool) -> bool {
+        let slot = match d {
+            Decoration::Bold => &mut self.style.bold,
+            Decoration::Italic => &mut self.style.italic,
+            Decoration::Underlined => &mut self.style.underlined,
+            Decoration::Strikethrough => &mut self.style.strikethrough,
+            Decoration::Obfuscated => &mut self.style.obfuscated,
+        };
+        std::mem::replace(slot, on)
+    }
+
+    fn reset(&mut self) {
+        self.style = Span::default();
+        self.gradient = None;
+        self.open.clear();
+    }
+
+    /// Applies an opening tag. Returns false if the tag is not known.
+    fn open_tag(&mut self, tag: &str) -> bool {
+        let mut parts = split_args(tag).into_iter();
+        let name = parts.next().unwrap_or_default().to_ascii_lowercase();
+        let args: Vec<String> = parts.collect();
+        let opened = if let Some(c) = color(&name) {
+            self.gradient = None;
+            Open::Color(self.style.color.replace(c))
+        } else if let Some(d) = decoration(&name) {
+            Open::Decoration(d, self.set_decoration(d, true))
+        } else {
+            match (name.as_str(), args.as_slice()) {
+                ("color" | "colour" | "c", [c]) => match color(&c.to_ascii_lowercase()) {
+                    Some(c) => Open::Color(self.style.color.replace(c)),
+                    None => return false,
+                },
+                ("gradient", colors) => {
+                    let mut colors: Vec<String> = colors.iter().filter_map(|c| color(&c.to_ascii_lowercase())).collect();
+                    if colors.is_empty() {
+                        colors = vec!["white".into(), "black".into()];
+                    }
+                    Open::Gradient(self.gradient.replace(colors))
+                }
+                ("rainbow", _) => {
+                    let colors = ["#FF0000", "#FFFF00", "#00FF00", "#00FFFF", "#0000FF", "#FF00FF"];
+                    Open::Gradient(self.gradient.replace(colors.iter().map(|c| c.to_string()).collect()))
+                }
+                ("click", [action, value]) => {
+                    let value = value.clone();
+                    let click = match action.to_ascii_lowercase().as_str() {
+                        "run_command" => Click::RunCommand(value),
+                        "suggest_command" => Click::SuggestCommand(value),
+                        "open_url" => Click::OpenUrl(value),
+                        "copy_to_clipboard" => Click::CopyToClipboard(value),
+                        _ => return false,
+                    };
+                    Open::Click(self.style.click.replace(click))
+                }
+                ("hover", [action, value]) if action.eq_ignore_ascii_case("show_text") => {
+                    Open::Hover(self.style.hover.replace(value.clone()))
+                }
+                ("reset", []) => {
+                    self.reset();
+                    return true;
+                }
+                ("newline" | "br", []) => {
+                    self.push("\n");
+                    return true;
+                }
+                _ => return false,
+            }
+        };
+        let name = if color(&name).is_some() { "color".to_string() } else { canonical(&name) };
+        self.open.push((name, opened));
+        true
+    }
+
+    /// Applies a closing tag. Returns false if no such tag is open.
+    fn close_tag(&mut self, name: &str) -> bool {
+        let name = name.to_ascii_lowercase();
+        let name = if color(&name).is_some() { "color".to_string() } else { canonical(&name) };
+        let Some(at) = self.open.iter().rposition(|(open, _)| *open == name) else { return false };
+        // Closing a tag closes the tags opened inside it too.
+        for (_, opened) in self.open.drain(at..).rev().collect::<Vec<_>>() {
+            match opened {
+                Open::Color(previous) => self.style.color = previous,
+                Open::Decoration(d, previous) => {
+                    self.set_decoration(d, previous);
+                }
+                Open::Gradient(previous) => self.gradient = previous,
+                Open::Click(previous) => self.style.click = previous,
+                Open::Hover(previous) => self.style.hover = previous,
+            }
+        }
+        true
+    }
+
+    /// A legacy code such as `a`, `l` or `r`. Returns false if `code` is not one.
+    fn legacy(&mut self, code: char) -> bool {
+        let code = code.to_ascii_lowercase();
+        if let Some(c) = COLORS.iter().find(|c| c.1 == code) {
+            // A legacy colour also switches every decoration off.
+            let (click, hover) = (self.style.click.take(), self.style.hover.take());
+            self.style = Span { color: Some(c.0.to_string()), click, hover, ..Default::default() };
+            self.gradient = None;
+            return true;
+        }
+        match code {
+            'l' => self.style.bold = true,
+            'o' => self.style.italic = true,
+            'n' => self.style.underlined = true,
+            'm' => self.style.strikethrough = true,
+            'k' => self.style.obfuscated = true,
+            'r' => self.reset(),
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// Aliases to the one name a tag is tracked under.
+fn canonical(name: &str) -> String {
+    match name {
+        "b" => "bold",
+        "i" | "em" => "italic",
+        "u" => "underlined",
+        "st" => "strikethrough",
+        "obf" => "obfuscated",
+        "colour" | "c" => "color",
+        "rainbow" => "gradient",
+        other => other,
+    }
+    .to_string()
+}
+
+/// Splits `click:run_command:'/is go'` at colons, keeping quoted parts whole.
+fn split_args(tag: &str) -> Vec<String> {
+    let mut parts = vec![String::new()];
+    let mut quote = None;
+    for c in tag.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (None, '\'' | '"') => quote = Some(c),
+            (None, ':') => parts.push(String::new()),
+            _ => parts.last_mut().unwrap().push(c),
+        }
+    }
+    parts
+}
+
+/// The number of characters before the `>` that ends a tag, skipping quoted arguments.
+fn tag_length(chars: &[char]) -> Option<usize> {
+    let mut quote = None;
+    for (n, c) in chars.iter().enumerate() {
+        match (quote, *c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(*c),
+            (None, '>') => return Some(n),
+            // A tag does not run on to another line or into another tag.
+            (None, '<' | '\n') => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Parses MiniMessage (and legacy colour codes) into styled spans.
+pub fn parse(message: &str) -> Vec<Span> {
+    let mut p = Parser::default();
+    let chars: Vec<char> = message.chars().collect();
+    let mut plain = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '\\' if chars.get(i + 1) == Some(&'<') => {
+                plain.push('<');
+                i += 2;
+                continue;
+            }
+            '<' => {
+                if let Some(len) = tag_length(&chars[i + 1..]) {
+                    let tag: String = chars[i + 1..i + 1 + len].iter().collect();
+                    let before = std::mem::take(&mut plain);
+                    p.push_text(&before);
+                    let known = match tag.strip_prefix('/') {
+                        Some(name) => p.close_tag(name.trim()),
+                        None => p.open_tag(tag.trim()),
+                    };
+                    if known {
+                        i += len + 2;
+                        continue;
+                    }
+                }
+                plain.push('<');
+            }
+            '&' | '§' => {
+                // &#RRGGBB, then single-letter codes.
+                let hex: String = chars[i + 1..].iter().take(7).collect();
+                if let Some(color) = hex_color(&hex) {
+                    p.push_text(&std::mem::take(&mut plain));
+                    p.style.color = Some(color);
+                    p.gradient = None;
+                    i += 8;
+                    continue;
+                }
+                let before = std::mem::take(&mut plain);
+                p.push_text(&before);
+                if chars.get(i + 1).is_some_and(|code| p.legacy(*code)) {
+                    i += 2;
+                    continue;
+                }
+                plain.push(c);
+            }
+            _ => plain.push(c),
+        }
+        i += 1;
+    }
+    p.push_text(&plain);
+    p.out
+}
+
+impl Parser {
+    /// Adds text in the current style, spreading the gradient over it if there is one.
+    fn push_text(&mut self, text: &str) {
+        let Some(colors) = self.gradient.clone() else { return self.push(text) };
+        let count = text.chars().count();
+        for (n, c) in text.chars().enumerate() {
+            // Position along the gradient, from 0 to the last colour.
+            let at = if count < 2 { 0.0 } else { n as f64 / (count - 1) as f64 * (colors.len() - 1) as f64 };
+            let (from, to) = (at.floor() as usize, (at.ceil() as usize).min(colors.len() - 1));
+            let (a, b, t) = (rgb(&colors[from]), rgb(&colors[to]), at - at.floor());
+            let mix = |shift: u32| {
+                let (x, y) = (f64::from((a >> shift) & 0xFF), f64::from((b >> shift) & 0xFF));
+                ((x + (y - x) * t).round() as u32) << shift
+            };
+            self.style.color = Some(format!("#{:06X}", mix(16) | mix(8) | mix(0)));
+            self.push(&c.to_string());
+        }
+        self.style.color = None;
+    }
+}
+
+/// The message with all styling removed.
+pub fn to_plain(message: &str) -> String {
+    parse(message).into_iter().map(|s| s.text).collect()
+}
+
+/// The message with legacy `§` codes, for places that cannot take rich text. Hex colours
+/// become the nearest named colour.
+pub fn to_legacy(message: &str) -> String {
+    let mut out = String::new();
+    for span in parse(message) {
+        out.push_str("§r");
+        if let Some(color) = &span.color {
+            let target = rgb(color);
+            let distance = |c: u32| (0..3).map(|i| (((c >> (8 * i)) & 0xFF) as i64 - ((target >> (8 * i)) & 0xFF) as i64).pow(2)).sum::<i64>();
+            let nearest = COLORS.iter().min_by_key(|c| distance(c.2)).unwrap();
+            out.push('§');
+            out.push(nearest.1);
+        }
+        for (on, code) in [(span.bold, 'l'), (span.italic, 'o'), (span.underlined, 'n'), (span.strikethrough, 'm'), (span.obfuscated, 'k')] {
+            if on {
+                out.push('§');
+                out.push(code);
+            }
+        }
+        out.push_str(&span.text);
+    }
+    out.strip_prefix("§r").map(String::from).unwrap_or(out)
+}
+
+fn span_json(span: &Span) -> serde_json::Value {
+    let mut json = serde_json::json!({ "text": span.text });
+    let map = json.as_object_mut().unwrap();
+    if let Some(color) = &span.color {
+        map.insert("color".into(), color.clone().into());
+    }
+    for (on, key) in [
+        (span.bold, "bold"),
+        (span.italic, "italic"),
+        (span.underlined, "underlined"),
+        (span.strikethrough, "strikethrough"),
+        (span.obfuscated, "obfuscated"),
+    ] {
+        if on {
+            map.insert(key.into(), true.into());
+        }
+    }
+    if let Some(click) = &span.click {
+        let (action, field, value) = match click {
+            Click::RunCommand(v) => ("run_command", "command", v),
+            Click::SuggestCommand(v) => ("suggest_command", "command", v),
+            Click::OpenUrl(v) => ("open_url", "url", v),
+            Click::CopyToClipboard(v) => ("copy_to_clipboard", "value", v),
+        };
+        map.insert("click_event".into(), serde_json::json!({ "action": action, field: value }));
+    }
+    if let Some(hover) = &span.hover {
+        let value = serde_json::Value::Array(parse(hover).iter().map(span_json).collect());
+        map.insert("hover_event".into(), serde_json::json!({ "action": "show_text", "value": value }));
+    }
+    json
+}
+
+/// The message as a JSON chat component, the form the game sends to clients.
+pub fn to_json(message: &str) -> String {
+    let spans: Vec<_> = parse(message).iter().map(span_json).collect();
+    // An empty first part stops later parts inheriting the first one's style.
+    serde_json::json!({ "text": "", "extra": spans }).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn styled(text: &str, color: &str) -> Span {
+        Span { text: text.into(), color: Some(color.into()), ..Default::default() }
+    }
+
+    #[test]
+    fn tags_set_and_restore_styles() {
+        assert_eq!(
+            parse("<green>You are on block </green><aqua>[number] </aqua>done"),
+            [styled("You are on block ", "green"), styled("[number] ", "aqua"), Span { text: "done".into(), ..Default::default() }]
+        );
+        let nested = parse("<red>a<bold>b</bold>c<blue>d</blue>e</red>");
+        let look: Vec<_> = nested.iter().map(|s| (s.text.as_str(), s.color.as_deref(), s.bold)).collect();
+        assert_eq!(
+            look,
+            [("a", Some("red"), false), ("b", Some("red"), true), ("c", Some("red"), false), ("d", Some("blue"), false), ("e", Some("red"), false)]
+        );
+        // Closing an outer tag closes what was opened inside it.
+        assert_eq!(to_plain("<red><bold>x</red>y"), "xy");
+        assert!(!parse("<red><bold>x</red>y")[1].bold);
+    }
+
+    #[test]
+    fn hex_colours_aliases_and_reset() {
+        assert_eq!(parse("<#55ff55>a")[0].color.as_deref(), Some("#55FF55"));
+        assert_eq!(parse("<color:#123456>a")[0].color.as_deref(), Some("#123456"));
+        assert_eq!(parse("<c:gold>a")[0].color.as_deref(), Some("gold"));
+        assert_eq!(parse("<grey>a")[0].color.as_deref(), Some("gray"));
+        let spans = parse("<b><i><u><st><obf>x<reset>y");
+        assert!(spans[0].bold && spans[0].italic && spans[0].underlined && spans[0].strikethrough && spans[0].obfuscated);
+        assert_eq!(spans[1], Span { text: "y".into(), ..Default::default() });
+    }
+
+    #[test]
+    fn unknown_tags_and_escapes_stay_as_text() {
+        assert_eq!(to_plain("use <player> here"), "use <player> here");
+        assert_eq!(to_plain("<player> [range]"), "<player> [range]");
+        assert_eq!(to_plain("a \\<red> b"), "a <red> b");
+        assert_eq!(to_plain("1 < 2 and </nothing>"), "1 < 2 and </nothing>");
+        assert_eq!(to_plain("line<newline>two<br>three"), "line\ntwo\nthree");
+    }
+
+    #[test]
+    fn legacy_codes_still_work() {
+        assert_eq!(parse("&aGood &lLuck&r!"), [
+            styled("Good ", "green"),
+            Span { bold: true, ..styled("Luck", "green") },
+            Span { text: "!".into(), ..Default::default() }
+        ]);
+        assert_eq!(parse("§cred")[0], styled("red", "red"));
+        assert_eq!(parse("&#55FF55hex")[0], styled("hex", "#55FF55"));
+        // A legacy colour switches decorations off; an ampersand that is not a code is text.
+        assert!(!parse("&l&abold?")[0].bold);
+        assert_eq!(to_plain("fish & chips"), "fish & chips");
+    }
+
+    #[test]
+    fn gradients_run_from_the_first_colour_to_the_last() {
+        let spans = parse("<gradient:#000000:#FFFFFF>abc</gradient>d");
+        let colors: Vec<_> = spans.iter().map(|s| s.color.as_deref()).collect();
+        assert_eq!(colors, [Some("#000000"), Some("#808080"), Some("#FFFFFF"), None]);
+    }
+
+    #[test]
+    fn click_and_hover_are_kept() {
+        let spans = parse("<click:run_command:'/ob team accept'><hover:show_text:'<green>Click'>[Accept]</hover></click> x");
+        assert_eq!(spans[0].click, Some(Click::RunCommand("/ob team accept".into())));
+        assert_eq!(spans[0].hover.as_deref(), Some("<green>Click"));
+        assert_eq!(spans[1].click, None);
+        let json: serde_json::Value = serde_json::from_str(&to_json("<click:run_command:'/x'><hover:show_text:'tip'>go")).unwrap();
+        assert_eq!(json["extra"][0]["click_event"]["command"], "/x");
+        assert_eq!(json["extra"][0]["hover_event"]["value"][0]["text"], "tip");
+    }
+
+    #[test]
+    fn converts_to_json_plain_and_legacy() {
+        let message = "<red>Stop <bold>now</bold></red>!";
+        assert_eq!(to_plain(message), "Stop now!");
+        assert_eq!(to_legacy(message), "§cStop §r§c§lnow§r!");
+        assert_eq!(to_legacy("<#FF5454>x"), "§cx");
+        let json: serde_json::Value = serde_json::from_str(&to_json(message)).unwrap();
+        assert_eq!(json["extra"][0], serde_json::json!({"text": "Stop ", "color": "red"}));
+        assert_eq!(json["extra"][1], serde_json::json!({"text": "now", "color": "red", "bold": true}));
+        assert_eq!(json["extra"][2], serde_json::json!({"text": "!"}));
+    }
+}

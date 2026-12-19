@@ -1,0 +1,6 @@
+# Messages that only BentoBox-rs has. Everything else comes from Java BentoBox's locale
+# files in ../locales, which are copied from the BentoBox repository unchanged.
+bentobox-rs:
+  errors:
+    general: '<red>That did not work: [error]</red>'
+    no-world: '<red>The [gamemode] world is not available. Check the server log.</red>'

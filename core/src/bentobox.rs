@@ -5,7 +5,7 @@ use crate::commands::{Root, CommandSpec, Invite, PLAYERS, Pending, PlayerRecord}
 use crate::flags::Flag;
 use crate::gamemode::{BreakOutcome, Env, GameMode};
 use crate::islands_manager::IslandsManager;
-use crate::locale::Locale;
+use crate::locale::Locales;
 use crate::island::Island;
 use crate::platform::{Platform, PlayerHandle, WorldAccess};
 use crate::storage::Storage;
@@ -15,7 +15,7 @@ use crate::types::{BlockPos, PlayerId};
 pub struct BentoBox<G: GameMode> {
     pub islands: Mutex<IslandsManager>,
     pub game_mode: G,
-    pub locale: Locale,
+    pub locales: Locales,
     /// Players whose island command is still in progress.
     busy: Mutex<HashSet<PlayerId>>,
     pub(crate) storage: Arc<dyn Storage>,
@@ -28,6 +28,11 @@ pub struct BentoBox<G: GameMode> {
     pub(crate) player_commands: CommandSpec,
     pub(crate) admin_commands: CommandSpec,
 }
+
+/// Java BentoBox's locale files, unchanged.
+static CORE_LOCALES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales");
+/// Messages only BentoBox-rs has.
+static CORE_LOCALES_RS: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales-rs");
 
 /// How long to wait for an island's chunk before giving up (10 seconds).
 const MAX_CHUNK_WAIT_TICKS: u32 = 200;
@@ -52,9 +57,35 @@ impl<G: GameMode> BentoBox<G> {
             .map(|p| (p.unique_id, p.player_name))
             .collect();
         let game_mode = G::load(env)?;
-        let mut locale = Locale::en_us();
-        if let Some(extra) = game_mode.locale() {
-            locale.merge(Locale::from_toml(extra).map_err(|e| format!("the game mode's locale: {e}"))?);
+        // Shipped locale files first, then the copies an admin may have edited on disk.
+        let mut locales = Locales::default();
+        for file in CORE_LOCALES.files().chain(CORE_LOCALES_RS.files()) {
+            if let (Some(language), Some(text)) = (file.path().file_stem().and_then(|s| s.to_str()), file.contents_utf8())
+                && file.path().extension().is_some_and(|e| e == "yml")
+            {
+                locales.add(language, text)?;
+            }
+        }
+        let shipped = game_mode.locales();
+        for (language, text) in &shipped {
+            locales.add(language, text)?;
+        }
+        if env.data_dir.is_dir() {
+            let (core_dir, gm_dir) = (env.data_dir.join("locales/BentoBox"), env.data_dir.join("locales").join(game_mode.name()));
+            if !core_dir.exists() {
+                let _ = std::fs::create_dir_all(&core_dir);
+                for file in CORE_LOCALES.files() {
+                    let _ = std::fs::write(core_dir.join(file.path()), file.contents());
+                }
+            }
+            if !gm_dir.exists() && !shipped.is_empty() {
+                let _ = std::fs::create_dir_all(&gm_dir);
+                for (language, text) in &shipped {
+                    let _ = std::fs::write(gm_dir.join(format!("{language}.yml")), text);
+                }
+            }
+            locales.add_dir(&core_dir)?;
+            locales.add_dir(&gm_dir)?;
         }
         Ok(Self {
             storage: storage.clone(),
@@ -65,14 +96,20 @@ impl<G: GameMode> BentoBox<G> {
             admin_commands: CommandSpec::admin_root().extended(game_mode.commands(Root::Admin)),
             islands: Mutex::new(IslandsManager::load(storage).map_err(|e| format!("loading islands: {e}"))?),
             game_mode,
-            locale,
+            locales,
             busy: Mutex::new(HashSet::new()),
         })
     }
 
-    /// The locale's message for `key`, with `[name]` placeholders filled in.
-    pub fn msg(&self, key: &str, vars: &[(&str, &str)]) -> String {
-        self.locale.get(key, vars)
+    /// The message for `key` in a language, with placeholders filled in.
+    pub fn tr(&self, language: &str, key: &str, vars: &[(&str, &str)]) -> String {
+        self.locales.get(language, key, vars)
+    }
+
+    /// Sends the message for `key` to a user in their own language, as Java BentoBox's
+    /// `User.sendMessage` does.
+    pub fn tell<U: PlayerHandle>(&self, user: &U, key: &str, vars: &[(&str, &str)]) {
+        user.send_message(&self.tr(&user.locale(), key, vars));
     }
 
     /// The player command with no arguments: go to your island, making it first if needed.
@@ -81,7 +118,7 @@ impl<G: GameMode> BentoBox<G> {
     /// later callbacks, once the chunk has loaded.
     pub fn island_command<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U) {
         if let Err(error) = self.start_go_or_create(platform, player) {
-            player.send_message(&self.msg("general.errors.general", &[("error", &error)]));
+            self.tell(player, "bentobox-rs.errors.general", &[("error", &error)]);
         }
     }
 
@@ -90,17 +127,18 @@ impl<G: GameMode> BentoBox<G> {
         let settings = self.game_mode.settings();
         let id = player.id();
         let Some(world) = platform.world(&settings.world_name) else {
-            return Err(self.msg("general.errors.no-world", &[("gamemode", &settings.friendly_name)]));
+            self.tell(player, "bentobox-rs.errors.no-world", &[("gamemode", &settings.friendly_name)]);
+            return Ok(());
         };
         if !self.busy.lock().unwrap().insert(id.clone()) {
-            player.send_message(&self.msg("commands.island.create.already-creating", &[]));
+            self.tell(player, "commands.island.go.in-progress", &[]);
             return Ok(());
         }
         let existing = self.islands.lock().unwrap().island_of(gm, &id).cloned();
         let (island, is_new, first_ever) = match existing {
             Some(island) => (island, false, false),
             None => {
-                player.send_message(&self.msg("commands.island.create.creating-island", &[]));
+                self.tell(player, "commands.island.create.creating-island", &[]);
                 let mut islands = self.islands.lock().unwrap();
                 let made = islands.create_island(gm, settings, id.clone(), platform.now_ms());
                 match made {
@@ -163,44 +201,45 @@ impl<G: GameMode> BentoBox<G> {
             }
         };
         self.busy.lock().unwrap().remove(&arrival.player);
-        let settings = self.game_mode.settings();
-        let message = match result {
-            Ok(()) => {
-                let key = if arrival.is_new { "commands.island.create.done" } else { "commands.island.go.teleport" };
-                self.msg(key, &[("gamemode", &settings.friendly_name)])
-            }
-            Err(error) => {
-                if arrival.is_new {
-                    // Do not leave a record for an island that was never built.
-                    let _ = self.islands.lock().unwrap().abandon_island(island);
-                }
-                self.msg("general.errors.general", &[("error", &error)])
-            }
-        };
+        if result.is_err() && arrival.is_new {
+            // Do not leave a record for an island that was never built.
+            let _ = self.islands.lock().unwrap().abandon_island(island);
+        }
         if let Some(player) = &player {
-            player.send_message(&message);
+            match result {
+                Ok(()) if arrival.is_new => self.tell(player, "commands.island.create.pasting.done", &[]),
+                Ok(()) => self.tell(player, "commands.island.go.teleport", &[]),
+                Err(error) => self.tell(player, "bentobox-rs.errors.general", &[("error", &error)]),
+            }
         }
     }
 
     /// Checks whether `player` may do what `flag` guards at `pos`. On refusal the error is
-    /// the message to show them. `bypass` is for operators.
+    /// the message to show them, in `language`. `bypass` is for operators.
     ///
     /// Outside the game world everything is allowed. Inside it, players may only act within
     /// the protected area of an island where their rank is high enough.
-    pub fn check(&self, world: &str, pos: BlockPos, player: &PlayerId, bypass: bool, flag: Flag) -> Result<(), String> {
+    pub fn check(
+        &self,
+        world: &str,
+        pos: BlockPos,
+        player: &PlayerId,
+        language: &str,
+        bypass: bool,
+        flag: Flag,
+    ) -> Result<(), String> {
         if bypass || world != self.game_mode.settings().world_name {
             return Ok(());
         }
+        let refusal = |key: &str| {
+            let hint = self.tr(language, &format!("protection.flags.{}.hint", flag.id()), &[]);
+            Err(self.tr(language, key, &[("description", &hint)]))
+        };
         match self.island_at(world, pos) {
             Some(island) if island.on_island(pos.x, pos.z) => {
-                if island.is_allowed(player, flag) {
-                    Ok(())
-                } else {
-                    let what = self.msg(&format!("protection.flags.{}.hint", flag.id()), &[]);
-                    Err(self.msg("protection.protected", &[("description", &what)]))
-                }
+                if island.is_allowed(player, flag) { Ok(()) } else { refusal("protection.protected") }
             }
-            _ => Err(self.msg("protection.world-protected", &[("gamemode", &self.game_mode.settings().friendly_name)])),
+            _ => refusal("protection.world-protected"),
         }
     }
 

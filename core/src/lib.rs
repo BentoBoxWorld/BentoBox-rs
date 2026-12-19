@@ -14,6 +14,7 @@ pub mod locale;
 pub mod platform;
 pub mod ranks;
 pub mod storage;
+pub mod text;
 pub mod types;
 
 #[cfg(test)]
@@ -25,7 +26,7 @@ pub use flags::Flag;
 pub use gamemode::{BreakOutcome, ChestItem, Env, GameMode, Replacement, WorldSettings};
 pub use island::Island;
 pub use islands_manager::IslandsManager;
-pub use locale::Locale;
+pub use locale::{Locale, Locales};
 pub use platform::{Platform, PlatformError, PlayerHandle, Task, WorldAccess};
 pub use ranks::RanksManager;
 pub use storage::{JsonFileStorage, MemoryStorage, Storage};

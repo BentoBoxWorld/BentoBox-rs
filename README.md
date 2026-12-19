@@ -25,13 +25,15 @@ commands do not exist yet.
 - Protection: break, place, bucket and block-use flags by rank inside the island's
   protected area; the magic block cannot fall, be pushed by pistons or be blown up.
 - Players who die in the game world respawn on their island.
+- Locales: Java BentoBox's and AOneBlock's YAML locale files, in MiniMessage, for every
+  language they ship. Each player gets their client's language, falling back to en-US.
 - Islands are stored as JSON, one file per island.
 
 ## Not done yet
 
 Phase finales, requirements, holograms, biomes and start/end commands; team ranks beyond member (trust, coop, promote); the
 settings panel;
-most admin commands; locales other than en-US.
+most admin commands.
 
 ## Commands
 
@@ -43,11 +45,19 @@ wrong-argument messages and confirmation for all of them:
   `bentobox:oneblock.island.team.invite`. Player commands are allowed by default; admin
   commands need operator level 2.
 - Help text comes from the locale keys `commands.<command path>.description` and
-  `.parameters`.
+  `.parameters`, the keys Java BentoBox uses.
 - Commands that need confirming are confirmed by entering the same command again within
   10 seconds.
 - A game mode adds its own commands to the same tree (`GameMode::commands`) and its own
   locale text (`GameMode::locale`), so they behave like every other command.
+
+## Locales
+
+`core/locales/` and `gamemodes/oneblock/locales/` hold the locale files from Java BentoBox
+and AOneBlock. Keep them identical to the Java files so that text and translations can
+move between the projects; messages that only BentoBox-rs has go in `core/locales-rs/`.
+Text is MiniMessage; legacy `&` colour codes still work. On first run the files are copied
+to `plugins/data/bentobox/locales/`, where admins can edit them.
 
 ## Layout
 
