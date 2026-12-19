@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
+use bentobox_core::items::pretty;
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
     Addon, BentoBox, Button, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform, PlayerHandle, PlayerId, Reloadable,
@@ -40,11 +41,14 @@ pub struct Config {
     pub zero_new_island_levels: bool,
     /// Whether large levels are shortened, e.g. `1.5k`.
     pub shorthand: bool,
+    /// Whether a level asked for from the console is followed by a report of what was
+    /// counted.
+    pub log_report_to_console: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { disabled_game_modes: Vec::new(), level_cost: 100, level_wait: 60, zero_new_island_levels: true, shorthand: false }
+        Self { disabled_game_modes: Vec::new(), level_cost: 100, level_wait: 60, zero_new_island_levels: true, shorthand: false, log_report_to_console: true }
     }
 }
 
@@ -67,8 +71,24 @@ impl Config {
         if let Some(shorthand) = root.get("shorthand").and_then(Value::as_bool) {
             config.shorthand = shorthand;
         }
+        if let Some(report) = root.get("log-report-to-console").and_then(Value::as_bool) {
+            config.log_report_to_console = report;
+        }
         Ok(config)
     }
+}
+
+/// A number with commas between its thousands.
+fn grouped(number: i64) -> String {
+    let digits = number.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    if number < 0 { format!("-{out}") } else { out }
 }
 
 /// `blockconfig.yml`: what each block is worth, by name without `minecraft:`.
@@ -349,6 +369,7 @@ impl Level {
     fn finish<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, job: Job) {
         let points = self.values.points(&job.counts);
         let cost = self.config.level_cost;
+        let previous = self.levels.lock().unwrap().get(&job.island.unique_id).map_or(0, |record| record.level);
         let record = {
             let mut levels = self.levels.lock().unwrap();
             let record = levels.entry(job.island.unique_id.clone()).or_default();
@@ -371,9 +392,11 @@ impl Level {
         }
         // The one who asked gets the progress too; the rest of the team just the level.
         let level = self.format(record.level);
-        if job.asker.is_none() {
-            // Asked for from the console.
-            platform.log(false, &format!("Level of island {}: {level} ({points} points)", job.island.unique_id));
+        if job.asker.is_none() && self.config.log_report_to_console {
+            // Asked for from the console: the whole count, as Java Level logs it.
+            for line in self.report(&bentobox.game_mode.settings().friendly_name, &job.island, &record, previous) {
+                platform.log(false, &line);
+            }
         }
         // An admin who asked about somebody else's island is told as well.
         let mut told: Vec<&PlayerId> = job.island.team().collect();
@@ -386,6 +409,65 @@ impl Level {
                 bentobox.tell(&player, "island.level.required-points-to-next-level", &[("progress", &progress), ("levelcost", &cost.to_string())]);
             }
         }
+    }
+
+    /// What was counted on an island and what it came to, line by line, in the form of
+    /// Java Level's console report.
+    fn report(&self, game_mode: &str, island: &Island, record: &IslandLevels, previous: i64) -> Vec<String> {
+        const LINE_BREAK: &str = "==================================";
+        let (center, cost) = (island.center, self.config.level_cost);
+        let mut lines = vec![
+            format!("Level Log for island in {game_mode} at {},{},{}", center.x, center.y, center.z),
+            format!("Island owner UUID = {}", island.owner.as_ref().map_or("none", |owner| owner.0.as_str())),
+            format!("Total block value count = {}", grouped(record.total_points)),
+            "Formula to calculate island level: blocks / level_cost".to_string(),
+            format!("Level cost = {cost}"),
+            format!("Island members = {}", island.team().count()),
+        ];
+        if self.config.zero_new_island_levels {
+            lines.push(format!("Initial island count = {}", -record.initial_count.unwrap_or(0)));
+        }
+        if let Some(handicap) = record.initial_level.filter(|handicap| *handicap != 0) {
+            lines.push(format!("Level handicap = {}", -handicap));
+        }
+        lines.push(format!("Previous level = {previous}"));
+        lines.push(format!("New level = {}", record.level));
+        lines.push(LINE_BREAK.to_string());
+
+        // Blocks that are worth something, the most numerous first.
+        let mut worth: Vec<(&str, u64, i64)> = Vec::new();
+        for (block, count) in &record.md_count {
+            let block = block.trim_start_matches("minecraft:");
+            if let Some(value) = self.values.value(block).filter(|value| *value != 0) {
+                worth.push((block, *count, value));
+            }
+        }
+        worth.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        let limited = |block: &str, count: u64| self.values.limits.get(block).map_or(count, |limit| count.min(*limit));
+        let counted: u64 = worth.iter().map(|(block, count, _)| limited(block, *count)).sum();
+        lines.push("Regular block count".to_string());
+        lines.push(format!("Total number of blocks = {}", grouped(i64::try_from(counted).unwrap_or(i64::MAX))));
+        let mut subtotal = 0i64;
+        for (block, count, value) in &worth {
+            let counted = i64::try_from(limited(block, *count)).unwrap_or(i64::MAX);
+            let points = value.saturating_mul(counted);
+            subtotal += points;
+            lines.push(format!("{}: {} blocks x {value} = {points}", pretty(block), grouped(counted)));
+        }
+        lines.push(format!("Subtotal = {subtotal}"));
+        lines.push(LINE_BREAK.to_string());
+
+        let over: Vec<(&str, u64, u64)> = worth
+            .iter()
+            .filter_map(|(block, count, _)| self.values.limits.get(*block).filter(|limit| count > *limit).map(|limit| (*block, count - limit, *limit)))
+            .collect();
+        let excess: u64 = over.iter().map(|(_, excess, _)| excess).sum();
+        lines.push(format!("Blocks not counted because they exceeded limits: {}", grouped(i64::try_from(excess).unwrap_or(i64::MAX))));
+        for (block, excess, limit) in over {
+            lines.push(format!("{}: {} blocks (max {limit})", pretty(block), grouped(i64::try_from(excess).unwrap_or(i64::MAX))));
+        }
+        lines.push(LINE_BREAK.to_string());
+        lines
     }
 
     /// The top ten panel, laid out by the `top_panel` template. Its button types are
@@ -734,6 +816,23 @@ mod tests {
         let counts: BTreeMap<String, u64> =
             [("minecraft:gold_block".to_string(), 2), ("minecraft:netherrack".to_string(), 500), ("minecraft:mystery".to_string(), 9)].into();
         assert_eq!(values.points(&counts), 310);
+    }
+
+    #[test]
+    fn a_level_asked_for_from_the_console_is_followed_by_a_report() {
+        let (bentobox, platform, alice, island) = loaded("report");
+        bentobox.player_joined(&platform, &alice);
+        build(&platform, &island, "minecraft:diamond_block", 7);
+        let console = FakePlayer { console: true, ..platform.join_admin("console") };
+        let heard = run(&bentobox, &platform, &console, Root::Admin, &["level", "alice"]);
+        assert!(heard.contains("Calculating level"), "{heard} / {:?}", platform.commands.borrow());
+        let log: Vec<String> = platform.commands.borrow().iter().filter_map(|line| line.strip_prefix("LOG ").map(str::to_string)).collect();
+        let log = log.join("\n");
+        assert!(log.contains("Level Log for island in OneBlock at"), "{log}");
+        assert!(log.contains("Previous level = 0\nNew level = 21"), "{log}");
+        assert!(log.contains("Diamond Block: 7 blocks x 300 = 2100"), "{log}");
+        assert!(log.contains("Blocks not counted because they exceeded limits: 0"), "{log}");
+        assert_eq!(grouped(-1234567), "-1,234,567");
     }
 
     #[test]
