@@ -118,17 +118,28 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
     bentobox.resume_deletions(&PumpkinPlatform { server: context.get_server() });
     // Pumpkin shows players in a plugin world the main world's time of day while the
     // plugin world keeps its own, which starts again at every restart. Mobs then burn in
-    // what players see as night. Until that is fixed, the game world follows the main
-    // world's clock.
+    // what players see as night. Until that is fixed, the two clocks are kept together:
+    // when someone sets the time in either world, the other follows.
     let game_world = bentobox.game_mode.settings().world_name.clone();
+    let last_seen = Arc::new(std::sync::Mutex::new(None::<(i64, i64)>));
     scheduler::schedule_repeating_task(TIME_SYNC_TICKS, TIME_SYNC_TICKS, move |server| {
-        let game_world = game_world.clone();
+        let (game_world, last_seen) = (game_world.clone(), last_seen.clone());
         async move {
-            let (Some(world), Some(main)) = (server.get_world_by_name(&game_world), main_world(&server, &game_world)) else { return };
-            let time = main.get_time_of_day();
-            if world.get_time_of_day().abs_diff(time) > TIME_SYNC_TICKS / 2 {
-                world.set_time_of_day(time);
-            }
+            let (Some(game), Some(main)) = (server.get_world_by_name(&game_world), main_world(&server, &game_world)) else { return };
+            let now = (game.get_time_of_day() as i64, main.get_time_of_day() as i64);
+            let before = last_seen.lock().unwrap().replace(now);
+            let agreed = match clock_to_follow(before, now, TIME_SYNC_TICKS as i64) {
+                None => return,
+                Some(Clock::Game) => {
+                    main.set_time_of_day(now.0 as u64);
+                    now.0
+                }
+                Some(Clock::Main) => {
+                    game.set_time_of_day(now.1 as u64);
+                    now.1
+                }
+            };
+            *last_seen.lock().unwrap() = Some((agreed, agreed));
         }
     });
     let gm = bentobox.game_mode.name().to_string();
@@ -255,6 +266,44 @@ struct PumpkinWorld {
 /// How often the game world's clock is checked against the main world's.
 const TIME_SYNC_TICKS: u64 = 100;
 
+/// One of the two clocks that are kept together.
+#[derive(Debug, PartialEq, Eq)]
+enum Clock {
+    Game,
+    Main,
+}
+
+/// Which clock the other should be set to, if they have drifted apart. `before` and `now`
+/// are (game world, main world) times one check apart. The clock that jumped since the
+/// last check was set by someone, so it leads; otherwise the main world's does, since it
+/// is the one that is saved.
+fn clock_to_follow(before: Option<(i64, i64)>, now: (i64, i64), period: i64) -> Option<Clock> {
+    if (now.0 - now.1).abs() <= period / 2 {
+        return None;
+    }
+    let Some(before) = before else { return Some(Clock::Main) };
+    let jump = |then: i64, now: i64| (now - then - period).abs();
+    Some(if jump(before.0, now.0) > jump(before.1, now.1) { Clock::Game } else { Clock::Main })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Clock, clock_to_follow};
+
+    #[test]
+    fn the_clock_that_was_set_leads_and_the_main_world_leads_at_the_start() {
+        // Just started: the game world's clock begins at 0, the main world's was saved.
+        assert_eq!(clock_to_follow(None, (100, 240_600), 100), Some(Clock::Main));
+        // Running together: nothing to do.
+        assert_eq!(clock_to_follow(Some((5000, 5000)), (5100, 5100), 100), None);
+        // `/time set night` in the game world, then in the main world.
+        assert_eq!(clock_to_follow(Some((5000, 5000)), (13_000, 5100), 100), Some(Clock::Game));
+        assert_eq!(clock_to_follow(Some((5000, 5000)), (5100, 13_000), 100), Some(Clock::Main));
+        // Time stopped in both worlds and they agree: leave them.
+        assert_eq!(clock_to_follow(Some((5000, 5000)), (5000, 5000), 100), None);
+    }
+}
+
 /// The server's main overworld: the first overworld that is not the game world.
 fn main_world(server: &Server, game_world: &str) -> Option<World> {
     server.get_all_worlds().into_iter().find(|w| w.get_dimension() == "minecraft:overworld" && w.get_name() != game_world)
@@ -335,7 +384,7 @@ impl WorldAccess for PumpkinWorld {
     }
 
     fn set_time_of_day(&self, ticks: u64) {
-        // The game world follows the main world's clock (see `on_load`), so set that too.
+        // The two worlds' clocks are kept together (see `on_load`), so set both.
         if let Some(main) = &self.main {
             main.set_time_of_day(ticks);
         }
