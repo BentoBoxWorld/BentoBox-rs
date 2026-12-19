@@ -11,7 +11,7 @@ use bentobox_core::storage::{self, Storage};
 use bentobox_core::{Completes, Effect, 
     BentoBox, CommandCall, CommandSpec, Fail, Platform, PlayerHandle, Root, BlockPos, BreakOutcome, Env, GameMode, Island, PlatformError, Replacement, WorldAccess, WorldSettings,
 };
-use phases::{Entry, Phase, Phases};
+use phases::{Entry, Phase, Phases, Requirement};
 use serde::{Deserialize, Serialize};
 
 const TABLE: &str = "OneBlockIslands";
@@ -72,6 +72,10 @@ fn biome(center: BlockPos, biome: Option<&String>) -> Option<Effect> {
     biome.map(|biome| Effect::Biome { center, radius: BIOME_RADIUS, biome: biome.clone() })
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
 /// How many blocks ahead random blocks are picked, as in Java AOneBlock.
 const MAX_LOOK_AHEAD: usize = 5;
 
@@ -105,6 +109,9 @@ pub struct OneBlockIsland {
     pub lifetime: u64,
     #[serde(default)]
     pub phase_name: String,
+    /// When the island last changed phase, in milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub last_phase_change_time: u64,
 }
 
 pub struct OneBlock {
@@ -400,6 +407,37 @@ impl GameMode for OneBlock {
         self.phases.warnings.clone()
     }
 
+    async fn may_break<U: PlayerHandle>(&self, bentobox: &BentoBox<Self>, island: &Island, pos: BlockPos, player: Option<&U>) -> Result<(), String> {
+        if pos != island.center {
+            return Ok(());
+        }
+        // Is the next block the start of a phase the island is not in yet?
+        let record = self.islands.lock().unwrap().get(&island.unique_id).cloned().unwrap_or_default();
+        let phase = self.phases.locate(self.phases.wrap(record.block_number + 1)).0;
+        if phase.name == record.phase_name || phase.requirements.is_empty() {
+            return Ok(());
+        }
+        // As in Java AOneBlock, only a player can meet requirements.
+        let Some(player) = player else { return Err(String::new()) };
+        let refuse = |key: &str, var: (&str, &str)| Err(bentobox.tr(&player.locale(), &format!("aoneblock.phase.{key}"), &[var]));
+        for requirement in &phase.requirements {
+            match requirement {
+                Requirement::Permission(permission) => {
+                    if !player.has_permission(permission).await {
+                        return refuse("insufficient-permission", ("name", permission));
+                    }
+                }
+                Requirement::Cooldown(seconds) => {
+                    let waited = now_ms().saturating_sub(record.last_phase_change_time) / 1000;
+                    if waited < *seconds {
+                        return refuse("cooldown", ("number", &(seconds - waited).to_string()));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn on_block_break(&self, island: &Island, pos: BlockPos) -> BreakOutcome {
         if pos != island.center {
             return BreakOutcome::Allow;
@@ -418,6 +456,7 @@ impl GameMode for OneBlock {
                 let first_time = record.block_number >= record.lifetime;
                 commands = self.phase_commands(island, &record.phase_name, phase, first_time);
                 record.phase_name = phase.name.clone();
+                record.last_phase_change_time = now_ms();
             }
             record.clone()
         };
@@ -511,7 +550,7 @@ mod tests {
             &*storage,
             TABLE,
             "OneBlock_1_0_0",
-            &OneBlockIsland { unique_id: "OneBlock_1_0_0".into(), block_number: last, lifetime: last, phase_name: String::new() },
+            &OneBlockIsland { unique_id: "OneBlock_1_0_0".into(), block_number: last, lifetime: last, ..Default::default() },
         )
         .unwrap();
         let ob = oneblock(storage);
@@ -599,6 +638,76 @@ mod tests {
         // A new island has no phase to end.
         let fresh = ob.phase_commands(&island, "", &second, true);
         assert_eq!(fresh.len(), 1);
+    }
+
+    /// A player for tests: holds the permissions listed, hears messages.
+    #[derive(Default)]
+    struct Tester {
+        permissions: Vec<&'static str>,
+    }
+
+    impl PlayerHandle for Tester {
+        async fn has_permission(&self, node: &str) -> bool {
+            self.permissions.contains(&node)
+        }
+        fn id(&self) -> PlayerId {
+            PlayerId("tester".into())
+        }
+        fn name(&self) -> String {
+            "tester".into()
+        }
+        fn send_message(&self, _message: &str) {}
+        fn position(&self) -> [f64; 3] {
+            [0.0; 3]
+        }
+        fn world(&self) -> String {
+            String::new()
+        }
+    }
+
+    #[test]
+    fn a_phase_with_requirements_holds_the_island_at_the_end_of_the_one_before() {
+        let storage = Arc::new(MemoryStorage::default());
+        let ob = oneblock(storage.clone());
+        let mut phases = ob.phases.phases.clone();
+        phases[1].requirements = vec![Requirement::Permission("ready.for.battle".into()), Requirement::Cooldown(60)];
+        let config = Config::default();
+        let ob = OneBlock::new(config, Phases { phases, ..ob.phases }, storage.clone(), 1).unwrap();
+        let env = Env { data_dir: "unused".into(), storage, minecraft_version: "26.4".into() };
+        let bentobox = BentoBox::<OneBlock>::load(&env).unwrap();
+        let island = island();
+        let last_of_first = ob.phases.phases[1].start - 1;
+        let may = |ob: &OneBlock, player: Option<&Tester>| {
+            let result = pollster(ob.may_break(&bentobox, &island, island.center, player));
+            result.map_err(|m| bentobox_core::text::to_plain(&m))
+        };
+
+        // Within a phase nothing is asked.
+        ob.set_count(&island.unique_id, 5, None);
+        assert_eq!(may(&ob, None), Ok(()));
+        // At the last block of the phase, the next phase's requirements apply.
+        ob.set_count(&island.unique_id, last_of_first, None);
+        let (plain, ready) = (Tester::default(), Tester { permissions: vec!["ready.for.battle"] });
+        assert_eq!(may(&ob, Some(&plain)), Err("You can proceed no further until you obtain the ready.for.battle permission!".into()));
+        assert_eq!(may(&ob, None), Err(String::new()), "nobody to ask");
+        // With the permission, the cooldown since the last change of phase still holds.
+        ob.islands.lock().unwrap().get_mut(&island.unique_id).unwrap().last_phase_change_time = now_ms() - 30_000;
+        let wait = may(&ob, Some(&ready)).unwrap_err();
+        assert!(wait == "Next phase will be available in 30 seconds!" || wait == "Next phase will be available in 29 seconds!", "{wait}");
+        ob.islands.lock().unwrap().get_mut(&island.unique_id).unwrap().last_phase_change_time = now_ms() - 61_000;
+        assert_eq!(may(&ob, Some(&ready)), Ok(()));
+        // Other blocks are never held.
+        assert_eq!(pollster(ob.may_break(&bentobox, &island, BlockPos::new(3, 120, 3), None::<&Tester>)), Ok(()));
+    }
+
+    /// Runs a future that never has to wait.
+    fn pollster<F: std::future::Future>(future: F) -> F::Output {
+        let mut future = std::pin::pin!(future);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match future.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(output) => output,
+            std::task::Poll::Pending => panic!("the future waited"),
+        }
     }
 
     #[test]

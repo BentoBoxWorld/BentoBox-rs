@@ -65,6 +65,8 @@ pub struct Phase {
     pub end_commands: Vec<String>,
     /// Run only the first time an island completes the phase.
     pub end_commands_first_time: Vec<String>,
+    /// What must hold before an island may start this phase.
+    pub requirements: Vec<Requirement>,
 }
 
 impl Phase {
@@ -91,6 +93,15 @@ pub struct Phases {
     pub goto_at_end: u64,
     /// Things in the files that were skipped or not understood.
     pub warnings: Vec<String>,
+}
+
+/// Something that must hold before an island may start a phase.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Requirement {
+    /// The player breaking the block has this permission.
+    Permission(String),
+    /// This many seconds have passed since the island last changed phase.
+    Cooldown(u64),
 }
 
 /// `GRASS_BLOCK` or `minecraft:grass_block` to `minecraft:grass_block`.
@@ -229,7 +240,20 @@ impl Loader<'_> {
         self.weighted(file, body.get("blocks"), false, &mut phase.pool);
         self.weighted(file, body.get("mobs"), true, &mut phase.pool);
         self.custom(file, body.get("custom-blocks"), &mut phase.pool);
-        for key in ["finale", "requirements"] {
+        if let Some(Value::Mapping(map)) = body.get("requirements") {
+            for (key, value) in map {
+                let key = as_str(key).unwrap_or_default();
+                match (key.as_str(), value) {
+                    ("permission", value) => phase.requirements.extend(as_str(value).map(Requirement::Permission)),
+                    ("cooldown", Value::Number(n)) => phase.requirements.extend(n.as_u64().map(Requirement::Cooldown)),
+                    ("level" | "bank-balance" | "economy-balance", _) => {
+                        self.warn(file, format!("requirement '{key}' needs an addon that does not exist yet; ignored"));
+                    }
+                    _ => self.warn(file, format!("unknown requirement '{key}'; ignored")),
+                }
+            }
+        }
+        for key in ["finale"] {
             if body.get(key).is_some() {
                 self.warn(file, format!("'{key}' is not supported yet; ignored"));
             }

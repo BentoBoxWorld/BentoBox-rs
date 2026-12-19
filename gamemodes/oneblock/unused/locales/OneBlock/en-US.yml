@@ -1,0 +1,189 @@
+###########################################################################################
+# This is a YML file. Be careful when editing. Check your edits in a YAML checker like    #
+# the one at http://yaml-online-parser.appspot.com                                        #
+###########################################################################################
+
+protection:
+  flags:
+    MAGIC_BLOCK:
+      name: Magic Block Protection
+      description: |-
+        <aqua>Rank that can break the magic
+        block if they can break blocks.</aqua>
+      hint: "<red>Your rank cannot break the magic block!</red>"
+    START_SAFETY:
+      name: Starting Safety
+      description: |-
+        <aqua>Prevents new players
+        from moving for 1 minute
+        so they don't fall off.</aqua>
+      hint: "<red>Movement blocked for safety for [number] more seconds!</red>"
+      free-to-move: "<green>You are free to move. Be careful!</green>"
+    ONEBLOCK_BOSSBAR:
+      name: Boss Bar
+      description: |-
+        <aqua>Shows a status bar
+        for each phase.</aqua>
+    ONEBLOCK_ACTIONBAR:
+      name: Action Bar
+      description: |-
+        <aqua>Shows a status
+        for each phase
+        in the Action Bar.</aqua>
+
+aoneblock:
+  bossbar:
+    title: "Blocks remaining"
+    # status: "&a Phase blocks &b [total]. Blocks left: [todo]"
+    # status: "&a [phase-name] : [percent-done]"
+    status: "<green>Phase blocks </green><aqua>[done] </aqua><light_purple>/ </light_purple><aqua>[total]</aqua>"
+    # RED, WHITE, PINK, BLUE, GREEN, YELLOW, or PURPLE
+    color: RED
+    # SOLID, SEGMENTED_6,  SEGMENTED_10, SEGMENTED_12, SEGMENTED_20
+    style: SOLID
+    not-active: "<red>Boss Bar is not active for this island</red>"
+  actionbar:
+    status: "<green>Phase: </green><aqua>[phase-name] </aqua><light_purple>| </light_purple><green>Blocks: </green><aqua>[done] </aqua><light_purple>/ </light_purple><aqua>[total] </aqua><light_purple>| </light_purple><green>Progression: </green><aqua>[percent-done]</aqua>"
+    not-active: "<red>Action Bar is not active for this island</red>"
+  commands:
+    admin:
+      setcount:
+        parameters: "<name> <count> [lifetime]"
+        description: "set player's block count"
+        set: "<green>[name]'s count set to [number]</green>"
+        set-lifetime: "<green>[name]'s lifetime count set to [number]</green>"
+      setchest:
+        parameters: "<phase> <rarity>"
+        description: "put the looked-at chest in a phase with the rarity specified"
+        chest-is-empty: "<red>That chest is empty so cannot be added</red>"
+        unknown-phase: "<red>Unknown phase. Use tab-complete to see them</red>"
+        unknown-rarity: "<red>Unknown rarity. Use COMMON, UNCOMMON, RARE or EPIC</red>"
+        look-at-chest: "<red>Look at a filled chest to set it</red>"
+        only-single-chest: "<red>Only single chests can be set</red>"
+        success: "<green>Chest successfully added to phase</green>"
+        failure: "<red>Chest could not be added to the phase! See console for errors</red>"
+      sanity:
+        parameters: "<phase>"
+        description: "display a sanity check of the phase probabilities in the console"
+        see-console: "<green>See the console for the report</green>"
+      phases:
+        description: "open the phase order editor"
+        no-index: "<red>No phase index is loaded, so phases cannot be reordered</red>"
+        saved: "<green>Phase order saved and applied</green>"
+        save-failed: "<red>Could not save the phase order! See console for errors</red>"
+        gui:
+          title: "<dark_green>Phase Order</dark_green>"
+          info-title: "<white>How to use</white>"
+          instructions: |-
+            <gray>Click a phase to pick it up,
+            then click where it should go.
+            Right-click toggles a phase
+            on or off.</gray>
+          repeat: "<gray>After the last phase the count jumps to </gray><aqua>[number]</aqua>"
+          phase-name: "<green>[name]</green>"
+          start: "<gray>Start: </gray><aqua>[number]</aqua>"
+          length: "<gray>Length: </gray><aqua>[number]</aqua>"
+          disabled: "<red>Disabled</red>"
+          version-locked: "<red>Needs Minecraft [version]+</red>"
+          pick-up: "<yellow>Click to move</yellow>"
+          toggle: "<yellow>Right-click to toggle</yellow>"
+          set-length: "<yellow>Shift-left-click to set length</yellow>"
+          drop-here: "<yellow>Click to drop here</yellow>"
+          drop-at-end: "<green>Drop at the end</green>"
+          held: "<yellow>Moving: [name]</yellow>"
+          put-back: "<yellow>Click to put back</yellow>"
+          enter-length: "<yellow>Enter a new length in chat for </yellow><green>[name] </green><yellow>- it is currently </yellow><aqua>[number] </aqua><yellow>blocks. Type </yellow><red>cancel </red><yellow>to keep it.</yellow>"
+          invalid-length: "<red>The length must be a whole number above 0</red>"
+          length-cancelled: "<red>Length unchanged</red>"
+          cancel-word: "cancel"
+    count:
+      description: show the block count and phase
+      info: "<green>You are on block </green><aqua>[number] </aqua><green>in the </green><aqua>[name] </aqua><green>phase</green>"
+    info:
+      count: "<green>Island is on block </green><aqua>[number] </aqua><green>in the </green><aqua>[name] </aqua><green>phase. Lifetime count </green><aqua>[lifetime] </aqua><green>.</green>"
+    phases:
+      description: show a list of all the phases
+      title: "<dark_green>OneBlock Phases</dark_green>"
+      name-syntax: "<green>[name]</green>"
+      description-syntax: "<aqua>[number] blocks</aqua>"
+    island:
+      bossbar:
+        description: "toggles phase boss bar"
+        status_on: "<aqua>Bossbar turned </aqua><green>on</green>"
+        status_off: "<aqua>Bossbar turned </aqua><red>off</red>"
+      actionbar:
+        description: "toggles phase action bar"
+        status_on: "<aqua>Action Bar turned </aqua><green>on</green>"
+        status_off: "<aqua>Action Bar turned </aqua><red>off</red>"
+      setcount:
+        parameters: "<count>"
+        description: "set block count to previously completed value"
+        set: "<green>Count set to [number].</green>"
+        too-high: "<red>The maximum you can set is [number]!</red>"
+    respawn-block:
+      description: "respawns magic block in situations when it disappears"
+      block-exist: "<green>Block exists, did not require respawning. I marked it for you.</green>"
+      block-respawned: "<green>Block respawned.</green>"
+  phase:
+    insufficient-level: "<red>Your island level is too low to proceed! It must be [number].</red>"
+    insufficient-funds: "<red>Your funds are too low to proceed! They must be [number].</red>"
+    insufficient-bank-balance: "<red>The island bank balance is too low to proceed! It must be [number].</red>"
+    insufficient-permission: "<red>You can proceed no further until you obtain the [name] permission!</red>"
+    cooldown: "<red>Next phase will be available in [number] seconds!</red>"
+  finale:
+    start: "<dark_red><bold>[name]</bold></dark_red> <red>rises from the magic block! Defeat it to move on.</red>"
+    defeat-boss: "<red>The magic block is sealed until [name] is defeated!</red>"
+    defeated: "<green><bold>[name]</bold></green> <green>has been defeated! The magic block is yours again.</green>"
+    pending: "<red>Phase boss: <bold>[name]</bold> - hit the magic block to face it</red>"
+    retreat: "<yellow>[name] has retreated. Hit the magic block when you are ready to face it again.</yellow>"
+  placeholders:
+    infinite: Infinite
+    my-island-phase-default: Unknown
+  gui:
+    titles:
+      phases: '<black><bold>OneBlock Phases</bold></black>'
+    # This section contains all button names and lore (description)
+    buttons:
+      # List of buttons in GUI's
+      # Button that is used in multipage GUIs which allows to return to previous page.
+      previous:
+        name: "<white><bold>Previous Page</bold></white>"
+        description: |-
+          <gray>Switch to [number] page</gray>
+      # Button that is used in multipage GUIs which allows to go to next page.
+      next:
+        name: "<white><bold>Next Page</bold></white>"
+        description: |-
+          <gray>Switch to [number] page</gray>
+      phase:
+        name: "<white><bold>[phase]</bold></white>"
+        description: |-
+          [starting-block]
+          [biome]
+          [bank]
+          [economy]
+          [level]
+          [permission]
+          [blocks]
+        # Replaces text with [starting-block]
+        starting-block: "<gray>Starts after breaking </gray><yellow>[number] blocks.</yellow>"
+        # Replaces text with [biome]
+        biome: "<gray>Biome: </gray><yellow>[biome]</yellow>"
+        # Replaces text with [bank]
+        bank: "<gray>Requires </gray><yellow>$[number] </yellow><gray>in bank account.</gray>"
+        # Replaces text with [economy]
+        economy: "<gray>Requires </gray><yellow>$[number] </yellow><gray>in player account.</gray>"
+        # Replaces text with [level]
+        level: "<gray>Requires </gray><yellow>[number] </yellow><gray>island level.</gray>"
+        # Replaces text with [permission]
+        permission: "<gray>Requires `</gray><yellow>[permission]</yellow><gray>` permission.</gray>"
+        # Replaces text with [blocks]
+        blocks-prefix: '<gray>Blocks in phase - </gray>'
+        blocks: '<yellow>[name], </yellow>'
+        wrap-at: '50'
+    tips:
+      click-to-previous: "<yellow>Click </yellow><gray>to view previous page.</gray>"
+      click-to-next: "<yellow>Click </yellow><gray>to view next page.</gray>"
+      click-to-change: "<yellow>Click </yellow><gray>to change.</gray>"
+  island:
+    starting-hologram: "<green>Welcome to AOneBlock\n</green><yellow>Break This Block to Begin</yellow>"

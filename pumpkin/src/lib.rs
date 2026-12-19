@@ -653,6 +653,15 @@ impl<G: GameMode> EventHandler<BlockBreakEvent> for BreakHandler<G> {
             let _ = event.update(|e| e.cancelled = true);
             return;
         }
+        // A second handle to the same player: the event keeps its own.
+        let breaker = data.player.as_ref().and_then(|p| server.get_player_by_uuid(p.get_id())).map(|player| PumpkinPlayer { player });
+        if let Err(message) = self.bentobox.may_break(&world_name, pos, breaker.as_ref()).await {
+            if let (Some(player), false) = (&breaker, message.is_empty()) {
+                player.send_message(&message);
+            }
+            let _ = event.update(|e| e.cancelled = true);
+            return;
+        }
         match self.bentobox.block_break(&world_name, pos) {
             BreakOutcome::Allow => {}
             BreakOutcome::Cancel => {

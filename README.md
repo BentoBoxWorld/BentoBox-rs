@@ -30,6 +30,7 @@ commands do not exist yet.
 - Islands are stored as JSON, one file per island.
 
 - The magic block is marked by glyphs drifting into it and sparks when it is hit.
+- Phase requirements: permission and cooldown.
 - Phase start and end commands, with Java's placeholders and `[SUDO]`.
 - Phase holograms and biomes, a welcome hologram on a new island, and warning sounds
   before hostile mobs appear.
@@ -38,7 +39,7 @@ commands do not exist yet.
 
 ## Not done yet
 
-Phase finales and requirements; team ranks beyond member (trust, coop, promote); the
+Phase finales; the level, bank and economy phase requirements; team ranks beyond member (trust, coop, promote); the
 settings panel;
 most admin commands.
 

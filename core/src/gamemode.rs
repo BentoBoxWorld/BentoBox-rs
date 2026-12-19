@@ -179,6 +179,19 @@ pub trait GameMode: Send + Sync + Sized + 'static {
         Vec::new()
     }
 
+    /// Called before [`on_block_break`](Self::on_block_break), with whoever is breaking
+    /// the block if it is a player. Return `Err` with a message for the player, already in
+    /// their language, to stop the break; the message may be empty.
+    async fn may_break<U: PlayerHandle>(
+        &self,
+        _bentobox: &BentoBox<Self>,
+        _island: &Island,
+        _pos: BlockPos,
+        _player: Option<&U>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Called when a player starts to break a block on an island. Returns what to show.
     fn on_block_damage(&self, _island: &Island, _pos: BlockPos) -> Vec<Effect> {
         Vec::new()

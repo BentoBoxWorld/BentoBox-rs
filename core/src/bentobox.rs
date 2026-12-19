@@ -269,6 +269,15 @@ impl<G: GameMode> BentoBox<G> {
         blocks.len() != before
     }
 
+    /// Asks the game mode whether a block may be broken at all. See
+    /// [`GameMode::may_break`]. Call before [`block_break`](Self::block_break).
+    pub async fn may_break<U: PlayerHandle>(&self, world: &str, pos: BlockPos, player: Option<&U>) -> Result<(), String> {
+        match self.island_at(world, pos) {
+            Some(island) => self.game_mode.may_break(self, &island, pos, player).await,
+            None => Ok(()),
+        }
+    }
+
     /// Decides what happens when a block is broken.
     pub fn block_break(&self, world: &str, pos: BlockPos) -> BreakOutcome {
         let settings = self.game_mode.settings();

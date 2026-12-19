@@ -1,0 +1,132 @@
+protection:
+  flags:
+    MAGIC_BLOCK:
+      name: Zaštita Magičnog Bloka
+      description: |-
+        <aqua>Rang koji može razbiti
+        magični blok, ako
+        može razbiti blokove.</aqua>
+      hint: "<red>Vaš rang ne može razbiti magični blok!</red>"
+    START_SAFETY:
+      name: Početna Sigurnost
+      description: |-
+        <aqua>Sprječava nove igrače
+        da se kreću 1 minutu
+        da ne padnu.</aqua>
+      hint: "<red>Kretanje je blokirano iz sigurnosnih razloga još [number] sekundi!</red>"
+      free-to-move: "<green>Slobodni ste za kretanje. Budite oprezni!</green>"
+    ONEBLOCK_BOSSBAR:
+      name: Boss Traka
+      description: |-
+        <aqua>Prikazuje statusnu traku
+        za svaku fazu.</aqua>
+    ONEBLOCK_ACTIONBAR:
+      name: Traka Akcije
+      description: |-
+        <aqua>Prikazuje status
+        za svaku fazu
+        u Traci Akcije.</aqua>
+aoneblock:
+  bossbar:
+    title: Preostali blokovi
+    status: '<green>Fazni blokovi </green><aqua>[done] </aqua><light_purple>/ </light_purple><aqua>[total]</aqua>'
+    color: RED
+    style: SEGMENTED_20
+    not-active: '<red>Boss bar nije aktivan za ovaj otok</red>'
+  actionbar:
+    status: "<green>Faza: </green><aqua>[phase-name] </aqua><light_purple>| </light_purple><green>Blokovi: </green><aqua>[done] </aqua><light_purple>/ </light_purple><aqua>[total] </aqua><light_purple>| </light_purple><green>Napredak: </green><aqua>[percent-done]</aqua>"
+    not-active: "<red>Akcijska traka nije aktivna za ovaj otok</red>"
+  commands:
+    admin:
+      setcount:
+        parameters: <ime> <broj>
+        description: postavljanje broja blokova igrača
+        set: '<green>broj [name] postavljen je na [number]</green>'
+        set-lifetime: '<aqua>roj životnog vijeka [name] postavljen na [number]</aqua>'
+      setchest:
+        parameters: <phase> <rarity>
+        description: stavite pregledani sanduk u fazu s specificiranom rijetkošću
+        chest-is-empty: '<red>Taj je škrinja prazna pa se ne može dodati</red>'
+        unknown-phase: '<red>Nepoznata faza. Da biste ih vidjeli, upotrijebite karticu</red>'
+        unknown-rarity: '<red>Nepoznata rijetkost. Koristite COMMON, UNCOMMON, RARE ili EPIC</red>'
+        look-at-chest: '<red>Pogledajte napunjen škrinju da ga postavite</red>'
+        only-single-chest: '<red>Mogu se postaviti samo pojedinačne škrinje</red>'
+        success: '<green>Komoda uspješno dodana u fazu</green>'
+        failure: '<red>Grudište se nije moglo dodati u fazu! Pogledajte konzolu za pogreške</red>'
+      sanity:
+        parameters: <Faza>
+        description: prikazati provjeru ispravnosti faznih vjerojatnosti u konzoli
+        see-console: '<green>Pogledajte konzolu za izvješće</green>'
+    count:
+      description: prikazuju broj i fazu bloka
+      info: '<green>Nalazite se na bloku </green><aqua>[number] u fazi </aqua><green>[name]</green>'
+    info:
+      count: '<green>Otok je u bloku </green><aqua>[number]</aqua><green> u </green><aqua>[name] </aqua><green>fazi. Životni vijek </green><aqua>[lifetime] </aqua><green>.</green>'
+    phases:
+      description: prikažite popis svih faza
+      title: '<dark_green>OneBlock Faze</dark_green>'
+      name-syntax: '<green>[name]</green>'
+      description-syntax: '<aqua>[number] blokova</aqua>'
+    island:
+      bossbar:
+        description: prebacuje fazni boss bar
+        status_on: '<aqua>Bossbar se </aqua><green>uključio</green>'
+        status_off: '<aqua>Bossbar se </aqua><green>isključio</green>'
+      actionbar:
+        description: uključuje/isključuje akcijsku traku faze
+        status_on: "<aqua>Akcijska traka </aqua><green>uključena</green>"
+        status_off: "<aqua>Akcijska traka </aqua><red>isključena</red>"
+      setcount:
+        parameters: <count>
+        description: postaviti broj blokova na prethodno dovršenu vrijednost
+        set: '<green>Brojanje postavljeno na [number].</green>'
+        too-high: '<red>Maksimalno što možete postaviti je [number]!</red>'
+    respawn-block:
+      description: ponovno rađa magični blok u situacijama kada nestane
+      block-exist: '<green>blok postoji, nije zahtijevao ponovno stvaranje. Označila sam za tebe.</green>'
+      block-respawned: '<green>blok se ponovno pojavio.</green>'
+  phase:
+    insufficient-level: '<red>Vaša razina otoka je preniska za nastavak! Mora biti [number].</red>'
+    insufficient-funds: '<red>Vaša su sredstva premala za nastavak! Moraju biti [number].</red>'
+    insufficient-bank-balance: '<red>Stanje otočne banke je premalo za nastavak! Mora biti [number].</red>'
+    insufficient-permission: '<red>Ne možete nastaviti dok ne dobijete dopuštenje [name]!</red>'
+    cooldown: '<red>Sljedeća faza bit će dostupna za [number] sekundi!</red>'
+  placeholders:
+    infinite: Beskonačno
+    my-island-phase-default: Nepoznato
+  gui:
+    titles:
+      phases: '<black><bold>OneBlock faze</bold></black>'
+    buttons:
+      previous:
+        name: '<white><bold>Prethodna stranica</bold></white>'
+        description: '<gray>Prijeđi na stranicu [number].</gray>'
+      next:
+        name: '<white><bold>Sljedeća stranica</bold></white>'
+        description: '<gray>Prijeđi na stranicu [number].</gray>'
+      phase:
+        name: '<white><bold>[phase]</bold></white>'
+        description: |-
+          [starting-block]
+          [biome]
+          [bank]
+          [economy]
+          [level]
+          [permission]
+        starting-block: '<gray>Počinje nakon razbijanja </gray><yellow>[number] blokova.</yellow>'
+        biome: '<gray>Biome: </gray><yellow>[biome]</yellow>'
+        bank: '<gray>Zahtijeva </gray><yellow>$[number] </yellow><gray>na bankovnom računu.</gray>'
+        economy: '<gray>Zahtijeva </gray><yellow>$[number] </yellow><gray>na računu igrača.</gray>'
+        level: '<gray>Zahtijeva </gray><yellow>[number] </yellow><gray>razinu otoka.</gray>'
+        permission: '<gray>Zahtijeva dozvolu `</gray><yellow>[permission]</yellow><gray>`.</gray>'
+        blocks-prefix: '<gray>Blokovi u fazi -</gray>'
+        blocks: '<yellow>[name], </yellow>'
+        wrap-at: '50'
+    tips:
+      click-to-previous: '<yellow>Kliknite </yellow><gray>za pregled prethodne stranice.</gray>'
+      click-to-next: '<yellow>Kliknite </yellow><gray>za pregled sljedeće stranice.</gray>'
+      click-to-change: '<yellow>Kliknite </yellow><gray>za promjenu.</gray>'
+  island:
+    starting-hologram: |-
+      <green>Dobro došli u AOneBlock
+      </green><yellow>Razbijte ovaj blok za početak</yellow>
