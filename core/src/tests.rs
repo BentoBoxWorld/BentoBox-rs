@@ -365,7 +365,11 @@ fn wrong_arguments_show_the_commands_help_line() {
         "/island team invite <player>: invite a player to join your island"
     );
     assert!(run(&bb, &platform, &alice, &["nonsense"]).starts_with("/island: the main island command"));
-    assert!(run(&bb, &platform, &alice, &["sethome", "one", "two"]).contains("/island sethome"));
+    // The words of a home's name are one name.
+    run(&bb, &platform, &alice, &["sethome", "sky", "dock"]);
+    assert!(said(&bb, &platform, &alice, &["homes"]).contains("default\nsky dock"), "{}", alice.heard());
+    assert!(run(&bb, &platform, &alice, &["go", "sky", "dock"]).contains("sky dock"));
+    assert_eq!(said(&bb, &platform, &alice, &["deletehome"]).lines().next(), Some("The default home cannot be deleted. Use sethome to move it."));
 }
 
 #[test]

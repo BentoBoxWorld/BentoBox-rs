@@ -699,16 +699,17 @@ impl<G: GameMode> BentoBox<G> {
     fn go<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         match call.args {
             [] => self.island_command(call.platform, call.user),
-            [home] => {
+            // A home's name may be several words.
+            words => {
+                let home = words.join(" ");
                 let island = self.own_island(&call.user.id())?;
-                if !island.homes.contains_key(*home) {
+                if !island.homes.contains_key(&home) {
                     self.tell(call.user, "commands.island.go.unknown-home", &[]);
                     self.list_homes(call.user, &island);
                     return Ok(());
                 }
-                self.go_home(call.platform, call.user, home);
+                self.go_home(call.platform, call.user, &home);
             }
-            _ => return Err(Fail::Usage),
         }
         Ok(())
     }
@@ -717,10 +718,16 @@ impl<G: GameMode> BentoBox<G> {
     fn list_homes<U: PlayerHandle>(&self, user: &U, island: &Island) {
         self.tell(user, "commands.island.sethome.homes-are", &[]);
         let label = self.game_mode.settings().player_command_aliases.first().cloned().unwrap_or_default();
-        for name in island.homes.keys().filter(|name| !name.is_empty()) {
-            let line = self.tr(&user.locale(), "commands.island.sethome.home-list-syntax", &[("name", name)]);
+        // The default home has no name. Java BentoBox leaves it out, which shows an empty
+        // list to a player with one home; here it is listed first, under a word for it.
+        let default = self.tr(&user.locale(), "bentobox-rs.homes.default", &[]);
+        let names = std::iter::once("").chain(island.homes.keys().filter(|name| !name.is_empty()).map(String::as_str));
+        for name in names {
+            let shown = if name.is_empty() { default.as_str() } else { name };
+            let line = self.tr(&user.locale(), "commands.island.sethome.home-list-syntax", &[("name", shown)]);
             let hover = self.tr(&user.locale(), "commands.island.sethome.click-to-teleport", &[]).replace('\'', "\u{2019}");
-            user.send_message(&format!("<click:run_command:'/{label} go {name}'><hover:show_text:'{hover}'>{line}</hover></click>"));
+            let command = format!("/{label} go {name}");
+            user.send_message(&format!("<click:run_command:'{}'><hover:show_text:'{hover}'>{line}</hover></click>", command.trim_end()));
         }
     }
 
@@ -734,26 +741,28 @@ impl<G: GameMode> BentoBox<G> {
     }
 
     fn delete_home<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
-        let [name] = call.args else { return Err(Fail::Usage) };
+        let name = call.args.join(" ");
         let mut island = self.own_island(&call.user.id())?;
-        if name.is_empty() || !island.homes.contains_key(*name) {
+        if name.is_empty() {
+            // Only named homes can go: the island always has its default one.
+            self.tell(call.user, "bentobox-rs.homes.cannot-delete-default", &[]);
+            self.list_homes(call.user, &island);
+            return Ok(());
+        }
+        if !island.homes.contains_key(&name) {
             self.tell(call.user, "commands.island.go.unknown-home", &[]);
             self.list_homes(call.user, &island);
             return Ok(());
         }
         self.ask_confirmation(&call, None)?;
-        island.homes.remove(*name);
+        island.homes.remove(&name);
         self.save_island(island)?;
         self.tell(call.user, "general.success", &[]);
         Ok(())
     }
 
     fn set_home<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
-        let name = match call.args {
-            [] => String::new(),
-            [name] => name.to_string(),
-            _ => return Err(Fail::Usage),
-        };
+        let name = call.args.join(" ");
         let mut island = self.own_island(&call.user.id())?;
         let at = call.user.position();
         let (x, z) = (at[0].floor() as i32, at[2].floor() as i32);

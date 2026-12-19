@@ -4,3 +4,6 @@ bentobox-rs:
   errors:
     general: '<red>That did not work: [error]</red>'
     no-world: '<red>The [gamemode] world is not available. Check the server log.</red>'
+  homes:
+    default: 'default'
+    cannot-delete-default: '<red>The default home cannot be deleted. Use sethome to move it.</red>'

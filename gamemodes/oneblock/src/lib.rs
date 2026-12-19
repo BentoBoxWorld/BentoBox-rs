@@ -346,10 +346,11 @@ impl OneBlock {
         let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(language, &format!("aoneblock.gui.{key}"), vars);
         let island = bentobox.own_island(player).ok();
         let current = island.as_ref().map(|island| self.phases.locate(self.block_number(&island.unique_id)).0.name.clone());
-        // The owner can go back to any phase the island has reached.
+        // Once the island has been through every phase, the owner can go back to any.
         let reached = island
             .filter(|island| island.owner.as_ref() == Some(player))
-            .and_then(|island| self.islands.lock().unwrap().get(&island.unique_id).map(|r| r.lifetime));
+            .and_then(|island| self.islands.lock().unwrap().get(&island.unique_id).map(|r| r.lifetime))
+            .filter(|lifetime| *lifetime >= self.phases.total_length());
         let phases = &self.phases.phases;
         let pages = phases.len().div_ceil(PER_PAGE).max(1);
         let page = page.min(pages - 1);
@@ -1330,7 +1331,12 @@ mod tests {
         bb.game_mode.set_counts.lock().unwrap().clear();
         block_on(bb.command(&platform, &alice, Root::Player, &["phases"]));
         let shown = || platform.panels.borrow()[&alice.id()].clone();
-        assert_eq!((shown().items[10].id.as_str(), shown().items[11].id.as_str(), shown().items[12].id.as_str()), ("", "phase:700", ""));
+        // Not until the island has been through every phase once.
+        assert!(shown().items.iter().all(|item| item.id.is_empty()));
+        let all = bb.game_mode.phases.total_length();
+        bb.game_mode.set_count(&island.unique_id, 10, Some(all));
+        block_on(bb.command(&platform, &alice, Root::Player, &["phases"]));
+        assert_eq!((shown().items[10].id.as_str(), shown().items[11].id.as_str()), ("", "phase:700"));
         assert!(bb.panel_click(&platform, &alice.id(), 11, Click::Left));
         platform.run_ticks();
         assert_eq!(bb.game_mode.block_number(&island.unique_id), 700);

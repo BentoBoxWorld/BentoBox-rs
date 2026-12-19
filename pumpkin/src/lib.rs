@@ -347,7 +347,16 @@ impl Platform for PumpkinPlatform {
         let id = player.id();
         // Change the items of a menu that is already up; open one otherwise.
         let open = MENUS.with(|menus| menus.borrow().get(&id).cloned());
-        let open = open.filter(|(_, title, size)| *title == panel.title && *size == rows && player.player.has_open_inventory());
+        let showing = player.player.has_open_inventory();
+        if let Some((_, title, size)) = &open
+            && !(*title == panel.title && *size == rows && showing)
+        {
+            warn!("menu reopened: title same {}, rows same {}, showing {showing}", *title == panel.title, *size == rows);
+        }
+        if open.is_none() {
+            warn!("menu opened: none was remembered for this player");
+        }
+        let open = open.filter(|(_, title, size)| *title == panel.title && *size == rows && showing);
         if let Some((inventory, ..)) = open {
             for slot in 0..slots {
                 let stack = match panel.items.iter().find(|item| item.slot == slot) {
@@ -790,7 +799,9 @@ fn command_node<G: GameMode>(bentobox: &Arc<BentoBox<G>>, root: Root, spec: &Com
     // Each argument hangs under the one before it, so build from the last one back.
     let mut chain: Option<CommandNode> = None;
     for (index, name) in params.iter().enumerate().rev() {
-        let mut arg = CommandNode::argument(name, &ArgumentType::String(StringType::SingleWord)).execute(run());
+        // The last argument takes the rest of the line, for names of several words.
+        let kind = if index + 1 == params.len() { StringType::Greedy } else { StringType::SingleWord };
+        let mut arg = CommandNode::argument(name, &ArgumentType::String(kind)).execute(run());
         if spec.completes.get(index).is_some_and(|c| *c != Completes::Nothing) {
             arg = arg.suggest(Suggester { bentobox: bentobox.clone(), root, path: path.clone(), index });
         }
