@@ -6,16 +6,19 @@
 //! another. Other code asks for an island's level with `bentobox.request("level", island)`.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bentobox_core::items::pretty;
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
-    Addon, BentoBox, Button, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform, PlayerHandle, PlayerId, Reloadable,
-    Root, WorldAccess,
+    Addon, BentoBox, BlockPos, Button, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform, PlayerHandle, PlayerId,
+    Reloadable, Root, WorldAccess,
 };
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
+
+pub mod formula;
 
 /// The table island levels are saved in, as in Java.
 const TABLE: &str = "IslandLevels";
@@ -23,6 +26,15 @@ const TABLE: &str = "IslandLevels";
 const STRIP: i32 = 4;
 /// Ticks to wait for chunks to load before giving up on an island.
 const MAX_WAIT_TICKS: u32 = 200;
+/// The lowest block of a world, where the count of blocks under the sea starts.
+const WORLD_BOTTOM: i32 = -64;
+/// How far past an island's points the points for its next level are looked for, as in
+/// Java.
+const MAX_AMOUNT: i64 = 10_000_000;
+/// Seconds one island is taken to need before any has been timed, as in Java.
+const START_DURATION: u64 = 10;
+/// The line between the parts of the console report.
+const LINE_BREAK: &str = "==================================";
 
 static CONFIG: &str = include_str!("../resources/config.yml");
 static BLOCK_CONFIG: &str = include_str!("../resources/blockconfig.yml");
@@ -44,11 +56,30 @@ pub struct Config {
     /// Whether a level asked for from the console is followed by a report of what was
     /// counted.
     pub log_report_to_console: bool,
+    /// What a block at or below sea level is worth, times its usual value.
+    pub underwater: f64,
+    /// The sum that turns points into a level. See [`formula`].
+    pub level_calc: String,
+    /// Points an island loses for each death. Zero for none.
+    pub death_penalty: i64,
+    /// Whether the deaths of the whole team count, or only the owner's.
+    pub sum_team_deaths: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { disabled_game_modes: Vec::new(), level_cost: 100, level_wait: 60, zero_new_island_levels: true, shorthand: false, log_report_to_console: true }
+        Self {
+            disabled_game_modes: Vec::new(),
+            level_cost: 100,
+            level_wait: 60,
+            zero_new_island_levels: true,
+            shorthand: false,
+            log_report_to_console: true,
+            underwater: 1.0,
+            level_calc: formula::DEFAULT.to_string(),
+            death_penalty: 100,
+            sum_team_deaths: false,
+        }
     }
 }
 
@@ -73,6 +104,18 @@ impl Config {
         }
         if let Some(report) = root.get("log-report-to-console").and_then(Value::as_bool) {
             config.log_report_to_console = report;
+        }
+        if let Some(underwater) = root.get("underwater").and_then(Value::as_f64).filter(|times| times.is_finite() && *times >= 0.0) {
+            config.underwater = underwater;
+        }
+        if let Some(calc) = root.get("level-calc").and_then(Value::as_str).filter(|calc| !calc.trim().is_empty()) {
+            config.level_calc = calc.trim().to_string();
+        }
+        if let Some(penalty) = root.get("deathpenalty").and_then(Value::as_i64).filter(|penalty| *penalty >= 0) {
+            config.death_penalty = penalty;
+        }
+        if let Some(sum) = root.get("sumteamdeaths").and_then(Value::as_bool) {
+            config.sum_team_deaths = sum;
         }
         Ok(config)
     }
@@ -128,14 +171,29 @@ impl BlockValues {
 
     /// The points for a count of each block, by block name.
     pub fn points(&self, counts: &BTreeMap<String, u64>) -> i64 {
-        counts
-            .iter()
-            .map(|(block, count)| {
-                let block = block.trim_start_matches("minecraft:");
-                let counted = self.limits.get(block).map_or(*count, |limit| (*count).min(*limit));
-                self.values.get(block).copied().unwrap_or(0).saturating_mul(i64::try_from(counted).unwrap_or(i64::MAX))
-            })
-            .sum()
+        self.points_of(counts, |block, count| self.counted(block, 0, count).1)
+    }
+
+    /// How many of a block count towards the level, of those at or below sea level and of
+    /// the rest. A block's limit is used up by the ones under the sea first.
+    pub fn counted(&self, block: &str, underwater: u64, regular: u64) -> (u64, u64) {
+        match self.limits.get(block.trim_start_matches("minecraft:")) {
+            Some(limit) => {
+                let underwater = underwater.min(*limit);
+                (underwater, regular.min(limit - underwater))
+            }
+            None => (underwater, regular),
+        }
+    }
+
+    /// The points for the blocks in `counts`, with `counted` saying how many of each
+    /// count.
+    fn points_of(&self, counts: &BTreeMap<String, u64>, counted: impl Fn(&str, u64) -> u64) -> i64 {
+        let points = counts.iter().map(|(block, count)| {
+            let block = block.trim_start_matches("minecraft:");
+            self.values.get(block).copied().unwrap_or(0).saturating_mul(i64::try_from(counted(block, *count)).unwrap_or(i64::MAX))
+        });
+        points.fold(0i64, i64::saturating_add)
     }
 }
 
@@ -151,8 +209,10 @@ pub struct IslandLevels {
     pub initial_count: Option<i64>,
     pub points_to_next_level: i64,
     pub total_points: i64,
-    /// How many of each block were counted.
+    /// How many of each block were counted, those at or below sea level left out.
     pub md_count: BTreeMap<String, u64>,
+    /// How many of each block were counted at or below sea level.
+    pub uw_count: BTreeMap<String, u64>,
     /// True if an admin took the island out of the top ten. The next calculation puts
     /// it back.
     pub hidden_from_top: bool,
@@ -170,6 +230,22 @@ struct Job {
     /// Ticks spent waiting for the first of them to load.
     waited: u32,
     counts: BTreeMap<String, u64>,
+    /// The blocks at or below sea level, which are not in `counts`.
+    underwater: BTreeMap<String, u64>,
+    /// When counting began, in milliseconds.
+    started: Option<u64>,
+}
+
+/// What a calculation found besides what is saved, for the messages and the report.
+struct Outcome {
+    /// The level before this calculation.
+    previous: i64,
+    /// Deaths that count against the island.
+    handicap: i64,
+    /// Whose deaths they are, by name.
+    deaths: Vec<(String, u32)>,
+    /// Points gained since the island reached its level.
+    points_from_current_level: i64,
 }
 
 pub struct Level {
@@ -184,6 +260,11 @@ pub struct Level {
     running: Mutex<bool>,
     /// When each player last asked for a calculation, in milliseconds.
     asked: Mutex<HashMap<PlayerId, u64>>,
+    /// The height of the sea: blocks at or below it are worth `underwater` times as much.
+    /// Zero, as in a world without a sea, turns that off.
+    sea_height: AtomicI32,
+    /// The milliseconds spent on calculations so far, and how many there were.
+    timing: Mutex<(u64, u64)>,
     warnings: Vec<String>,
 }
 
@@ -199,6 +280,8 @@ impl Level {
             queue: Default::default(),
             running: Default::default(),
             asked: Default::default(),
+            sea_height: AtomicI32::new(0),
+            timing: Default::default(),
             warnings: Vec::new(),
         })
     }
@@ -219,6 +302,43 @@ impl Level {
     /// What is saved for an island.
     pub fn record(&self, island_id: &str) -> Option<IslandLevels> {
         self.levels.lock().unwrap().get(island_id).cloned()
+    }
+
+    /// The height of the sea in the game world. Zero if it has none.
+    pub fn sea_height(&self) -> i32 {
+        self.sea_height.load(Ordering::Relaxed)
+    }
+
+    /// Sets the height of the sea. Blocks at or below it are counted apart from then on,
+    /// and are worth the config's `underwater` times their value.
+    pub fn set_sea_height(&self, height: i32) {
+        self.sea_height.store(height, Ordering::Relaxed);
+    }
+
+    /// Seconds one island takes to count: the average so far, as Java works it out.
+    pub fn seconds_an_island(&self) -> u64 {
+        let (spent, count) = *self.timing.lock().unwrap();
+        if spent == 0 || count == 0 { START_DURATION } else { spent / count / 1000 }
+    }
+
+    /// The level that `points` come to for an island with `members` in its team: the
+    /// config's formula, with the points the island started with taken off first. A
+    /// formula that cannot be worked out gives level zero, as in Java.
+    fn level_for(&self, points: i64, start: i64, members: usize) -> i64 {
+        // Rounded towards zero, as Java's cast to a long does.
+        formula::level(&self.config.level_calc, points - start, self.config.level_cost, members).map_or(0, |level| level as i64)
+    }
+
+    /// The deaths that count against an island: its owner's, or with `sumteamdeaths`
+    /// those of its whole team, owner first.
+    fn deaths<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island) -> Vec<(String, u32)> {
+        let mut who: Vec<&PlayerId> = island.owner.iter().collect();
+        if self.config.sum_team_deaths {
+            let mut team: Vec<&PlayerId> = island.team().filter(|member| island.owner.as_ref() != Some(*member)).collect();
+            team.sort();
+            who.extend(team);
+        }
+        who.into_iter().map(|player| (bentobox.name_of(player), bentobox.deaths(player))).collect()
     }
 
     /// How many islands are waiting to be counted.
@@ -289,7 +409,16 @@ impl Level {
                     x = end + 1;
                 }
             }
-            queue.push_back(Job { island: island.clone(), asker, initial, strips, waited: 0, counts: BTreeMap::new() });
+            queue.push_back(Job {
+                island: island.clone(),
+                asker,
+                initial,
+                strips,
+                waited: 0,
+                counts: BTreeMap::new(),
+                underwater: BTreeMap::new(),
+                started: None,
+            });
             queue.len()
         };
         let mut running = self.running.lock().unwrap();
@@ -319,6 +448,7 @@ impl Level {
     async fn step<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P) {
         let job = self.queue.lock().unwrap().pop_front();
         if let Some(mut job) = job {
+            job.started.get_or_insert_with(|| platform.now_ms());
             let mut failed = None;
             match (platform.world(&job.island.world), job.strips.front().copied()) {
                 (None, _) => failed = Some("island.level.time-out"),
@@ -332,9 +462,23 @@ impl Level {
                         let (center, range) = (job.island.center, job.island.protection_range);
                         let from = ((min.0 << 4).max(center.x - range), (min.1 << 4).max(center.z - range));
                         let to = (((max.0 << 4) + 15).min(center.x + range - 1), ((max.1 << 4) + 15).min(center.z + range - 1));
+                        // Where there is a sea, what is at or below it is counted apart.
+                        let sea = self.sea_height();
+                        let mut below = if sea > 0 {
+                            world.count_blocks_in(BlockPos::new(from.0, WORLD_BOTTOM, from.1), BlockPos::new(to.0, sea, to.1))
+                        } else {
+                            HashMap::new()
+                        };
                         for (block, count) in world.count_blocks(from, to) {
                             // Kept without `minecraft:`, as the block values are.
-                            *job.counts.entry(block.trim_start_matches("minecraft:").to_string()).or_default() += count;
+                            let under = below.remove(&block).unwrap_or(0).min(count);
+                            let name = block.trim_start_matches("minecraft:");
+                            if under > 0 {
+                                *job.underwater.entry(name.to_string()).or_default() += under;
+                            }
+                            if count > under {
+                                *job.counts.entry(name.to_string()).or_default() += count - under;
+                            }
                         }
                         world.release_chunks(min, max);
                         job.strips.pop_front();
@@ -367,34 +511,60 @@ impl Level {
 
     /// Turns a finished count into a level, saves it and tells whoever asked.
     fn finish<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, job: Job) {
-        let points = self.values.points(&job.counts);
-        let cost = self.config.level_cost;
+        if let Some(started) = job.started {
+            let mut timing = self.timing.lock().unwrap();
+            *timing = (timing.0 + platform.now_ms().saturating_sub(started), timing.1 + 1);
+        }
+        // Blocks under the sea are worth more or less than the rest; the fraction left
+        // over is dropped, as in Java.
+        let under = self.values.points_of(&job.underwater, |block, count| self.values.counted(block, count, 0).0);
+        let regular = self.values.points_of(&job.counts, |block, count| self.values.counted(block, job.underwater.get(block).copied().unwrap_or(0), count).1);
+        let points = regular.saturating_add((under as f64 * self.config.underwater) as i64);
+        let (cost, members) = (self.config.level_cost, job.island.team().count());
+        let deaths = self.deaths(&**bentobox, &job.island);
+        let handicap: i64 = deaths.iter().map(|(_, deaths)| i64::from(*deaths)).sum();
         let previous = self.levels.lock().unwrap().get(&job.island.unique_id).map_or(0, |record| record.level);
-        let record = {
+        let (record, points_from_current_level) = {
             let mut levels = self.levels.lock().unwrap();
             let record = levels.entry(job.island.unique_id.clone()).or_default();
             record.unique_id = job.island.unique_id.clone();
             record.md_count = job.counts;
+            record.uw_count = job.underwater;
             record.total_points = points;
             if job.initial {
                 record.initial_count = Some(points);
             }
             let start = if self.config.zero_new_island_levels { record.initial_count.unwrap_or(0) } else { 0 };
-            let net = points - start;
-            record.level = net.div_euclid(cost) - record.initial_level.unwrap_or(0);
-            record.points_to_next_level = cost - net.rem_euclid(cost);
+            // Each death takes points off before the level is worked out.
+            let net = points.saturating_sub(handicap.saturating_mul(self.config.death_penalty));
+            let level = self.level_for(net, start, members);
+            record.level = level - record.initial_level.unwrap_or(0);
+            // The fewest points that make the next level, and the fewest that made this
+            // one: looked for rather than worked out, because the formula may be anything.
+            let (mut lo, mut hi) = (net + 1, net.saturating_add(MAX_AMOUNT));
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if self.level_for(mid, start, members) > level { hi = mid } else { lo = mid + 1 }
+            }
+            record.points_to_next_level = lo - net;
+            let (mut lo, mut hi) = (start.max(net.saturating_sub(MAX_AMOUNT)), net);
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if self.level_for(mid, start, members) >= level { hi = mid } else { lo = mid + 1 }
+            }
             record.hidden_from_top = false;
-            record.clone()
+            (record.clone(), (net - lo).max(0))
         };
         self.save(&record);
         if job.initial {
             return;
         }
+        let outcome = Outcome { previous, handicap, deaths, points_from_current_level };
         // The one who asked gets the progress too; the rest of the team just the level.
         let level = self.format(record.level);
         if job.asker.is_none() && self.config.log_report_to_console {
             // Asked for from the console: the whole count, as Java Level logs it.
-            for line in self.report(&bentobox.game_mode.settings().friendly_name, &job.island, &record, previous) {
+            for line in self.report(&bentobox.game_mode.settings().friendly_name, &job.island, &record, &outcome) {
                 platform.log(false, &line);
             }
         }
@@ -405,62 +575,103 @@ impl Level {
             let Some(player) = platform.player(member) else { continue };
             bentobox.tell(&player, "island.level.island-level-is", &[("level", &level)]);
             if job.asker.as_ref() == Some(member) {
-                let progress = (cost - record.points_to_next_level).to_string();
-                bentobox.tell(&player, "island.level.required-points-to-next-level", &[("progress", &progress), ("levelcost", &cost.to_string())]);
+                if self.config.death_penalty != 0 {
+                    bentobox.tell(&player, "island.level.deaths", &[("number", &outcome.handicap.to_string())]);
+                }
+                // The size of this level: what was gained in it and what is left of it.
+                let mut interval = outcome.points_from_current_level + record.points_to_next_level;
+                if interval <= 0 {
+                    interval = cost;
+                }
+                bentobox.tell(
+                    &player,
+                    "island.level.required-points-to-next-level",
+                    &[
+                        ("points", &record.points_to_next_level.to_string()),
+                        ("progress", &outcome.points_from_current_level.to_string()),
+                        ("levelcost", &interval.to_string()),
+                    ],
+                );
             }
         }
     }
 
+    /// The lines of one part of the report: the blocks worth something, the most numerous
+    /// first, with what they came to. `counted` says how many of a block count.
+    fn report_blocks(&self, counts: &BTreeMap<String, u64>, counted: impl Fn(&str, u64) -> u64) -> Vec<String> {
+        let mut worth: Vec<(&str, u64, i64)> = Vec::new();
+        for (block, count) in counts {
+            let block = block.trim_start_matches("minecraft:");
+            if let Some(value) = self.values.value(block).filter(|value| *value != 0) {
+                worth.push((block, counted(block, *count), value));
+            }
+        }
+        worth.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        let total: u64 = worth.iter().map(|(_, count, _)| count).sum();
+        let mut lines = Vec::new();
+        let mut subtotal = 0i64;
+        for (block, count, value) in worth {
+            let count = i64::try_from(count).unwrap_or(i64::MAX);
+            let points = value.saturating_mul(count);
+            subtotal = subtotal.saturating_add(points);
+            lines.push(format!("{}: {} blocks x {value} = {points}", pretty(block), grouped(count)));
+        }
+        lines.insert(0, grouped(i64::try_from(total).unwrap_or(i64::MAX)));
+        lines.push(format!("Subtotal = {subtotal}"));
+        lines.push(LINE_BREAK.to_string());
+        lines
+    }
+
     /// What was counted on an island and what it came to, line by line, in the form of
     /// Java Level's console report.
-    fn report(&self, game_mode: &str, island: &Island, record: &IslandLevels, previous: i64) -> Vec<String> {
-        const LINE_BREAK: &str = "==================================";
+    fn report(&self, game_mode: &str, island: &Island, record: &IslandLevels, outcome: &Outcome) -> Vec<String> {
         let (center, cost) = (island.center, self.config.level_cost);
         let mut lines = vec![
             format!("Level Log for island in {game_mode} at {},{},{}", center.x, center.y, center.z),
             format!("Island owner UUID = {}", island.owner.as_ref().map_or("none", |owner| owner.0.as_str())),
             format!("Total block value count = {}", grouped(record.total_points)),
-            "Formula to calculate island level: blocks / level_cost".to_string(),
+            format!("Formula to calculate island level: {}", self.config.level_calc),
             format!("Level cost = {cost}"),
             format!("Island members = {}", island.team().count()),
+            format!("Deaths handicap = {}", outcome.handicap),
         ];
+        for (name, deaths) in &outcome.deaths {
+            lines.push(format!("  Deaths by {name} = {deaths}"));
+        }
         if self.config.zero_new_island_levels {
             lines.push(format!("Initial island count = {}", -record.initial_count.unwrap_or(0)));
         }
         if let Some(handicap) = record.initial_level.filter(|handicap| *handicap != 0) {
             lines.push(format!("Level handicap = {}", -handicap));
         }
-        lines.push(format!("Previous level = {previous}"));
+        lines.push(format!("Previous level = {}", outcome.previous));
         lines.push(format!("New level = {}", record.level));
         lines.push(LINE_BREAK.to_string());
 
-        // Blocks that are worth something, the most numerous first.
-        let mut worth: Vec<(&str, u64, i64)> = Vec::new();
-        for (block, count) in &record.md_count {
+        let under = |block: &str| record.uw_count.get(block).copied().unwrap_or(0);
+        if !record.uw_count.is_empty() {
+            // Java prints the multiplier as a decimal, e.g. x2.0.
+            lines.push(format!("Underwater block count (Multiplier = x{:?}) value", self.config.underwater));
+            let mut blocks = self.report_blocks(&record.uw_count, |block, count| self.values.counted(block, count, 0).0);
+            lines.push(format!("Total number of underwater blocks = {}", blocks.remove(0)));
+            lines.extend(blocks);
+        }
+        lines.push("Regular block count".to_string());
+        let mut blocks = self.report_blocks(&record.md_count, |block, count| self.values.counted(block, under(block), count).1);
+        lines.push(format!("Total number of blocks = {}", blocks.remove(0)));
+        lines.extend(blocks);
+
+        // Blocks over their limit, wherever they are.
+        let mut over: Vec<(&str, u64, u64)> = Vec::new();
+        let names: std::collections::BTreeSet<&str> = record.md_count.keys().chain(record.uw_count.keys()).map(|block| block.as_str()).collect();
+        for block in names {
             let block = block.trim_start_matches("minecraft:");
-            if let Some(value) = self.values.value(block).filter(|value| *value != 0) {
-                worth.push((block, *count, value));
+            let Some(limit) = self.values.limits.get(block) else { continue };
+            let found = under(block) + record.md_count.get(block).copied().unwrap_or(0);
+            if found > *limit && self.values.value(block).is_some_and(|value| value != 0) {
+                over.push((block, found - limit, *limit));
             }
         }
-        worth.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-        let limited = |block: &str, count: u64| self.values.limits.get(block).map_or(count, |limit| count.min(*limit));
-        let counted: u64 = worth.iter().map(|(block, count, _)| limited(block, *count)).sum();
-        lines.push("Regular block count".to_string());
-        lines.push(format!("Total number of blocks = {}", grouped(i64::try_from(counted).unwrap_or(i64::MAX))));
-        let mut subtotal = 0i64;
-        for (block, count, value) in &worth {
-            let counted = i64::try_from(limited(block, *count)).unwrap_or(i64::MAX);
-            let points = value.saturating_mul(counted);
-            subtotal += points;
-            lines.push(format!("{}: {} blocks x {value} = {points}", pretty(block), grouped(counted)));
-        }
-        lines.push(format!("Subtotal = {subtotal}"));
-        lines.push(LINE_BREAK.to_string());
-
-        let over: Vec<(&str, u64, u64)> = worth
-            .iter()
-            .filter_map(|(block, count, _)| self.values.limits.get(*block).filter(|limit| count > *limit).map(|limit| (*block, count - limit, *limit)))
-            .collect();
         let excess: u64 = over.iter().map(|(_, excess, _)| excess).sum();
         lines.push(format!("Blocks not counted because they exceeded limits: {}", grouped(i64::try_from(excess).unwrap_or(i64::MAX))));
         for (block, excess, limit) in over {
@@ -532,10 +743,15 @@ impl Level {
             })
         };
         let mut warnings = Vec::new();
-        let config = Config::parse(&read("config.yml", CONFIG)).unwrap_or_else(|e| {
+        let mut config = Config::parse(&read("config.yml", CONFIG)).unwrap_or_else(|e| {
             warnings.push(format!("{e}; using the default settings"));
             Config::default()
         });
+        // A formula that cannot be worked out would make every island level zero.
+        if let Err(e) = formula::level(&config.level_calc, 1000, config.level_cost, 1) {
+            warnings.push(format!("config.yml: level-calc '{}': {e}; using '{}'", config.level_calc, formula::DEFAULT));
+            config.level_calc = formula::DEFAULT.to_string();
+        }
         let values = match BlockValues::parse(&read("blockconfig.yml", BLOCK_CONFIG)) {
             Ok(values) => values,
             Err(e) => {
@@ -582,6 +798,7 @@ impl Addon for Level {
                         .completing(&[Completes::Players]),
                 ]),
                 CommandSpec::addon("levelstatus", "admin.levelstatus", false, "Level:status", "admin.levelstatus"),
+                CommandSpec::addon("stats", "admin.stats", false, "Level:stats", "admin.stats"),
                 CommandSpec::addon("top", "admin.top", false, "Level:admin-top", "admin.top").with(vec![
                     CommandSpec::addon("remove", "admin.top.remove", false, "Level:top-remove", "admin.top.remove").completing(&[Completes::Players]),
                 ]),
@@ -597,6 +814,14 @@ impl Addon for Level {
     ) -> Result<(), Fail> {
         let tell = |key: &str, vars: &[(&str, &str)]| bentobox.tell(call.user, key, vars);
         let level_is = |island: &Island| tell("island.level.island-level-is", &[("level", &self.format(self.level_of(&island.unique_id)))]);
+        // What Java says when a count is queued: `place` is the island's place in the queue.
+        let queued = |place: usize| {
+            tell("island.level.calculating", &[]);
+            tell("island.level.estimated-wait", &[("number", &(self.seconds_an_island() * place as u64).to_string())]);
+            if place > 1 {
+                tell("island.level.in-queue", &[("number", &place.to_string())]);
+            }
+        };
         match (name, call.args) {
             // Counts the player's own island.
             ("level", []) => {
@@ -613,10 +838,7 @@ impl Addon for Level {
                 match self.calculate(bentobox, call.platform, &island, Some(id.clone()), false) {
                     Some(place) => {
                         self.asked.lock().unwrap().insert(id, now);
-                        tell("island.level.calculating", &[]);
-                        if place > 1 {
-                            tell("island.level.in-queue", &[("number", &place.to_string())]);
-                        }
+                        queued(place);
                     }
                     None => tell("island.level.in-progress", &[]),
                 }
@@ -658,9 +880,12 @@ impl Addon for Level {
             ("admin-level", [player]) => {
                 let island = bentobox.island_of_named(player)?;
                 let asker = call.user.is_player().then(|| call.user.id());
-                tell("island.level.calculating", &[]);
-                if self.calculate(bentobox, call.platform, &island, asker, false).is_none() {
-                    tell("island.level.in-progress", &[]);
+                match self.calculate(bentobox, call.platform, &island, asker, false) {
+                    Some(place) => queued(place),
+                    None => {
+                        tell("island.level.calculating", &[]);
+                        tell("island.level.in-progress", &[]);
+                    }
                 }
                 Ok(())
             }
@@ -684,6 +909,38 @@ impl Addon for Level {
             }
             ("status", []) => {
                 tell("admin.levelstatus.islands-in-queue", &[("number", &self.queued().to_string())]);
+                Ok(())
+            }
+            // The spread of island levels, as Java's `admin stats` shows it.
+            ("stats", []) => {
+                tell("admin.stats.title", &[]);
+                let mut levels: Vec<i64> = self.top(bentobox, usize::MAX).into_iter().map(|(_, level)| level).collect();
+                levels.sort_unstable();
+                let (Some(lowest), Some(highest)) = (levels.first().copied(), levels.last().copied()) else {
+                    tell("admin.stats.no-data", &[]);
+                    return Ok(());
+                };
+                tell("admin.stats.world", &[("name", &bentobox.game_mode.settings().world_name)]);
+                let average = levels.iter().sum::<i64>() as f64 / levels.len() as f64;
+                let mut frequency: BTreeMap<i64, usize> = BTreeMap::new();
+                let mut ranges: BTreeMap<i64, usize> = BTreeMap::new();
+                for level in &levels {
+                    *frequency.entry(*level).or_default() += 1;
+                    *ranges.entry(level.div_euclid(100) * 100).or_default() += 1;
+                }
+                // The commonest level; the lowest of them if several are as common.
+                let mode = frequency.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map_or(lowest, |(level, _)| *level);
+                let number = |key: &str, number: String| tell(&format!("admin.stats.{key}"), &[("number", &number)]);
+                number("average-level", format!("{average:?}"));
+                number("median-level", levels[levels.len() / 2].to_string());
+                number("mode-level", mode.to_string());
+                number("highest-level", highest.to_string());
+                number("lowest-level", lowest.to_string());
+                tell("admin.stats.distribution", &[]);
+                let islands = bentobox.tr(&call.user.locale(), "admin.stats.islands", &[]);
+                for (start, count) in ranges {
+                    call.user.send_message(&format!("{start}-{}: {count} {islands}", start + 99));
+                }
                 Ok(())
             }
             ("admin-top", []) => {
@@ -761,7 +1018,6 @@ impl Addon for Level {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bentobox_core::BlockPos;
     use bentobox_core::storage::MemoryStorage;
     use bentobox_core::testing::{FakePlatform, FakePlayer, FakeWorld, block_on};
     use bentobox_core::text::to_plain;
@@ -832,7 +1088,190 @@ mod tests {
         assert!(log.contains("Previous level = 0\nNew level = 21"), "{log}");
         assert!(log.contains("Diamond Block: 7 blocks x 300 = 2100"), "{log}");
         assert!(log.contains("Blocks not counted because they exceeded limits: 0"), "{log}");
+        assert!(log.contains("Formula to calculate island level: blocks / level_cost\nLevel cost = 100\nIsland members = 1"), "{log}");
+        assert!(log.contains("Deaths handicap = 0\n  Deaths by alice = 0\nInitial island count = "), "{log}");
+        assert!(!log.contains("Underwater block count"), "{log}");
         assert_eq!(grouped(-1234567), "-1,234,567");
+    }
+
+    /// The lines logged since the last call.
+    fn logged(platform: &FakePlatform) -> String {
+        let log: Vec<String> = platform.commands.borrow().iter().filter_map(|line| line.strip_prefix("LOG ").map(str::to_string)).collect();
+        platform.commands.borrow_mut().clear();
+        log.join("\n")
+    }
+
+    /// Puts a player in an island's team.
+    fn add_member(bentobox: &BentoBox<Mode>, island: &Island, player: PlayerId) {
+        let mut island = island.clone();
+        island.members.insert(player, bentobox_core::RanksManager::MEMBER_RANK);
+        bentobox.islands.lock().unwrap().save(island).unwrap();
+    }
+
+    fn console(platform: &FakePlatform) -> FakePlayer {
+        FakePlayer { console: true, ..platform.join_admin("console") }
+    }
+
+    #[test]
+    fn deaths_take_points_off_the_level() {
+        let (bentobox, platform, alice, island) = loaded("deaths");
+        let level = bentobox.addon::<Level>().unwrap();
+        bentobox.player_joined(&platform, &alice);
+        let bob = platform.join("bob");
+        bentobox.player_joined(&platform, &bob);
+        add_member(&bentobox, &island, bob.id());
+        build(&platform, &island, "minecraft:diamond_block", 7);
+        for _ in 0..3 {
+            bentobox.count_death(&island.world, &alice.id());
+        }
+        for _ in 0..2 {
+            bentobox.count_death(&island.world, &bob.id());
+        }
+
+        // Only the owner's deaths count: 2100 points less 3 deaths of 100 is level 18.
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["level"]);
+        assert!(heard.contains("Island level is 18"), "{heard}");
+        assert!(heard.contains("(3 deaths)"), "{heard}");
+        assert!(heard.contains("Level progress: 0/100 points"), "{heard}");
+
+        // With `sumteamdeaths` the whole team's do, and the report says whose they are.
+        level.config.set(Config { sum_team_deaths: true, ..Config::default() });
+        logged(&platform);
+        run(&bentobox, &platform, &console(&platform), Root::Admin, &["level", "alice"]);
+        let log = logged(&platform);
+        assert!(log.contains("Island members = 2\nDeaths handicap = 5\n  Deaths by alice = 3\n  Deaths by bob = 2\n"), "{log}");
+        assert!(log.contains("Previous level = 18\nNew level = 16"), "{log}");
+        // The total is what the blocks are worth, before deaths.
+        assert_eq!(level.record(&island.unique_id).unwrap().total_points - level.record(&island.unique_id).unwrap().initial_count.unwrap(), 2100);
+
+        // A penalty of zero turns it off, and the player is not told of deaths.
+        level.config.set(Config { death_penalty: 0, level_wait: 0, ..Config::default() });
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["level"]);
+        let heard = heard.rsplit("Calculating").next().unwrap();
+        assert!(heard.contains("Island level is 21") && !heard.contains("deaths"), "{heard}");
+    }
+
+    #[test]
+    fn the_level_formula_can_be_changed() {
+        let (bentobox, platform, alice, island) = loaded("formula");
+        let level = bentobox.addon::<Level>().unwrap();
+        bentobox.player_joined(&platform, &alice);
+        level.config.set(Config { level_calc: "3 * sqrt(blocks / level_cost)".into(), ..Config::default() });
+        // 12 diamond blocks are 3600 points: 3 x the root of 36 is level 18. Level 19
+        // starts at 4012 points, so this level is 412 points long.
+        build(&platform, &island, "minecraft:diamond_block", 12);
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["level"]);
+        assert!(heard.contains("Island level is 18"), "{heard}");
+        assert!(heard.contains("Level progress: 0/412 points"), "{heard}");
+        assert_eq!(level.record(&island.unique_id).unwrap().points_to_next_level, 412);
+
+        // One more block is 300 points into that level.
+        build(&platform, &island, "minecraft:diamond_block", 13);
+        logged(&platform);
+        let admin = platform.join_admin("admin");
+        let heard = run(&bentobox, &platform, &admin, Root::Admin, &["level", "alice"]);
+        assert!(heard.contains("Island level is 18") && heard.contains("Level progress: 300/412 points"), "{heard}");
+        run(&bentobox, &platform, &console(&platform), Root::Admin, &["level", "alice"]);
+        assert!(logged(&platform).contains("Formula to calculate island level: 3 * sqrt(blocks / level_cost)"));
+
+        // A team shares its points out with `island_members`.
+        level.config.set(Config { level_calc: "blocks / level_cost / island_members".into(), ..Config::default() });
+        add_member(&bentobox, &island, PlayerId("bob".into()));
+        let heard = run(&bentobox, &platform, &admin, Root::Admin, &["level", "alice"]);
+        assert!(heard.contains("Island level is 19"), "{heard}");
+
+        // A formula that cannot be worked out makes the level zero rather than a crash.
+        level.config.set(Config { level_calc: "blocks / nonsense".into(), ..Config::default() });
+        let heard = run(&bentobox, &platform, &admin, Root::Admin, &["level", "alice"]);
+        assert!(heard.contains("Island level is 0"), "{heard}");
+    }
+
+    #[test]
+    fn a_formula_that_cannot_be_worked_out_is_warned_about() {
+        let data_dir = std::env::temp_dir().join(format!("bentobox-level-test-{}-badformula", std::process::id()));
+        std::fs::create_dir_all(data_dir.join("level")).unwrap();
+        std::fs::write(data_dir.join("level/config.yml"), "level-calc: blocks / (level_cost\nunderwater: 2.5\ndeathpenalty: 7\nsumteamdeaths: true\n").unwrap();
+        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let (config, _, warnings) = Level::read(&env).unwrap();
+        let _ = std::fs::remove_dir_all(&data_dir);
+        assert_eq!(config.level_calc, formula::DEFAULT);
+        assert_eq!((config.underwater, config.death_penalty, config.sum_team_deaths), (2.5, 7, true));
+        assert!(warnings.iter().any(|warning| warning.contains("level-calc 'blocks / (level_cost'")), "{warnings:?}");
+    }
+
+    #[test]
+    fn blocks_under_the_sea_are_worth_more() {
+        let (bentobox, platform, alice, island) = loaded("underwater");
+        let level = bentobox.addon::<Level>().unwrap();
+        bentobox.player_joined(&platform, &alice);
+        // A sea well below the island, so that what it started with stays dry.
+        let sea = island.center.y - 30;
+        assert!(sea > 0);
+        level.set_sea_height(sea);
+        level.config.set(Config { underwater: 2.0, ..Config::default() });
+        build(&platform, &island, "minecraft:diamond_block", 3);
+        for i in 0..4 {
+            let pos = BlockPos::new(island.center.x + i, sea - i % 2, island.center.z);
+            platform.world.as_ref().unwrap().blocks.borrow_mut().insert(pos, "minecraft:diamond_block".into());
+        }
+        // 3 dry blocks are 900 points and 4 wet ones 1200, doubled: level 33.
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["level"]);
+        assert!(heard.contains("Island level is 33"), "{heard}");
+        let record = level.record(&island.unique_id).unwrap();
+        assert_eq!((record.uw_count.get("diamond_block"), record.md_count.get("diamond_block")), (Some(&4), Some(&3)));
+
+        logged(&platform);
+        run(&bentobox, &platform, &console(&platform), Root::Admin, &["level", "alice"]);
+        let log = logged(&platform);
+        let underwater =
+            "Underwater block count (Multiplier = x2.0) value\nTotal number of underwater blocks = 4\nDiamond Block: 4 blocks x 300 = 1200\nSubtotal = 1200\n";
+        assert!(log.contains(&format!("{underwater}{LINE_BREAK}\nRegular block count\n")), "{log}");
+        assert!(log.contains("Diamond Block: 3 blocks x 300 = 900"), "{log}");
+
+        // A limit is used up under the sea first, and the rest is reported as left out.
+        let mut values = level.values().clone();
+        values.limits.insert("diamond_block".into(), 5);
+        assert_eq!(values.counted("minecraft:diamond_block", 4, 3), (4, 1));
+        assert_eq!(values.counted("diamond_block", 9, 3), (5, 0));
+        level.values.set(values);
+        run(&bentobox, &platform, &console(&platform), Root::Admin, &["level", "alice"]);
+        let log = logged(&platform);
+        assert!(log.contains("Diamond Block: 1 blocks x 300 = 300"), "{log}");
+        assert!(log.contains("Blocks not counted because they exceeded limits: 2\nDiamond Block: 2 blocks (max 5)"), "{log}");
+        // 1200 doubled and 300: level 27.
+        assert!(log.contains("New level = 27"), "{log}");
+    }
+
+    #[test]
+    fn stats_show_the_spread_of_levels() {
+        let (bentobox, platform, alice, island) = loaded("stats");
+        let admin = platform.join_admin("admin");
+        let heard = run(&bentobox, &platform, &admin, Root::Admin, &["stats"]);
+        assert!(heard.contains("Server Island Stats") && heard.contains("No data to process."), "{heard}");
+
+        let bob = platform.join("bob");
+        bentobox.island_command(&platform, &bob);
+        platform.run_ticks();
+        let bobs = bentobox.own_island(&bob.id()).ok().unwrap();
+        build(&platform, &island, "minecraft:diamond_block", 2);
+        build(&platform, &bobs, "minecraft:diamond_block", 50);
+        // The first in the queue is told how long an island takes.
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["level"]);
+        assert!(heard.contains("Estimated wait: 10 seconds") && !heard.contains("in the queue"), "{heard}");
+        run(&bentobox, &platform, &bob, Root::Player, &["level"]);
+        let heard = run(&bentobox, &platform, &admin, Root::Admin, &["stats"]);
+        for line in [
+            "Average Island Level: 78.0",
+            "Median Island Level: 150",
+            "Mode Island Level: 6",
+            "Highest Island Level: 150",
+            "Lowest Island Level: 6",
+            "Island Level Distribution:",
+            "0-99: 1 islands",
+            "100-199: 1 islands",
+        ] {
+            assert!(heard.contains(line), "{line}: {heard}");
+        }
     }
 
     #[test]
