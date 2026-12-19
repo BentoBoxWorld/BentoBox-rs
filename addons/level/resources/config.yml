@@ -83,6 +83,7 @@ include-chests: false
 # Underwater block multiplier
 # If blocks are below sea-level, they can have a higher value. e.g. 2x
 # Promotes under-water development if there is a sea. Value can be fractional.
+# Only used in a game mode whose world has a sea height above 0.
 underwater: 1.0
 # 
 # Value of one island level. Default 100. Minimum value is 1.
@@ -91,7 +92,8 @@ levelcost: 100
 # Island level calculation formula
 # blocks - the sum total of all block values, less any death penalty
 # level_cost - in a linear equation, the value of one level
-# This formula can include +,=,*,/,sqrt,^,sin,cos,tan,log (natural log). Result will always be rounded to a long integer
+# island_members - the number of players in the island's team
+# This formula can include +,-,*,/,sqrt,^,sin,cos,tan,log (natural log). Result will always be rounded to a long integer
 # for example, an alternative non-linear option could be: 3 * sqrt(blocks / level_cost)
 level-calc: blocks / level_cost
 # 
@@ -101,17 +103,14 @@ levelwait: 60
 # Death penalty
 # How many block values the island will lose per death.
 # Default value of 100 means that for every death, the island will lose 1 level (if levelcost is 100)
-# Deaths are tracked per island: only deaths that happen in the island's space count against it,
-# and they stay with the island even if the player later leaves the team.
-# The per-player count is capped by the deaths max setting in the GameModeAddon's config.yml,
+# Deaths are those the game mode counts for a player in its worlds, wherever they happen.
+# The per-player count is capped by the deaths max setting in the game mode's config.yml,
 # and deaths are only recorded if deaths counted is enabled there.
-# The game mode's admin deaths commands (set/add/remove/reset) also change the island's deaths.
-# Set and reset also clear deaths left by former members and deaths carried over from older versions.
+# The game mode's admin deaths commands (set/add/remove/reset) change them.
 # Set to zero to not use this feature
 deathpenalty: 100
-# Deprecated - no longer used for level calculation, which now always counts all deaths
-# that occurred on the island. Only read once, when migrating legacy per-world death counts:
-# if true the migrated count is the sum of all team members' deaths, otherwise the owner's deaths.
+# Whose deaths count against an island: if true the sum of all team members' deaths,
+# otherwise the owner's deaths.
 sumteamdeaths: false
 # Shorthand island level
 # Shows large level values rounded down, e.g., 10,345 -> 10k

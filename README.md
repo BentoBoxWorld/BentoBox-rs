@@ -77,10 +77,16 @@ islands and go to its nether and end. See the roadmap for what is still to come.
 - Reset and delete remove everything built on the old island.
 - **Level** addon: `/ob level` counts the blocks on an island against Java Level's
   `blockconfig.yml` (values and limits) and `config.yml` (`levelcost`, `levelwait`,
-  `zero-new-island-levels`, `shorthand`, `disabled-game-modes`); `/ob level <player>`
-  shows a level; `/ob top` opens the top ten, laid out by Java's `top_panel.yml`;
-  `/ob value [hand|<block>]`; admin `level <player>`, `level sethandicap`,
-  `levelstatus`, `top` and `top remove`. A phase's `level` requirement and the
+  `zero-new-island-levels`, `shorthand`, `disabled-game-modes`, `log-report-to-console`);
+  `/ob level <player>` shows a level; `/ob top` opens the top ten, laid out by Java's
+  `top_panel.yml`; `/ob value [hand|<block>]`; admin `level <player>`,
+  `level sethandicap`, `levelstatus`, `stats`, `top` and `top remove`. The level comes
+  from the `level-calc` formula (`blocks`, `level_cost`, `island_members`; `+ - * / ^`,
+  brackets, `sqrt`, `sin`, `cos`, `tan`, `log`). Each death takes `deathpenalty` points
+  off: the owner's deaths, or the whole team's with `sumteamdeaths`. Blocks at or below
+  sea level are worth `underwater` times their value in a world with a sea (no game mode
+  has one yet). A level asked for from the console is followed by Java's report of what
+  was counted. A phase's `level` requirement and the
   `[level]` placeholder in phase commands use it. Files are in
   `plugins/data/bentobox/level/`.
 - **Welcome Warp Signs** addon: a sign whose first line is `[Welcome]`, placed on your
@@ -133,8 +139,8 @@ MythicMobs bosses in finales; a finale boss can still change blocks (creepers, w
 Challenges' admin panels (challenges are edited in `default.json`), team challenges,
 money, removing blocks and mobs, biome and advancement requirements, statistics about one
 item or mob, and the history log; Warps' `PLACE_WARP` flag (team members may place signs), warps in other worlds and on
-maps, and turning an old sign red when a new one replaces it; Level's top ten by day, week and month, its detail, donation and value panels, death
-penalties, underwater multiplier, chest contents, nether and end, and custom formulas; the
+maps, and turning an old sign red when a new one replaces it; Level's top ten by day, week and month, its detail, donation and value panels, donated
+blocks, chest contents, nether and end, and deaths counted by island; the
 most of the 150 flags (see the roadmap), command ranks;
 the admin `purge` commands; the admin blueprint commands (copy, paste,
 save and the bundle editor: blueprints are made on a Java server for now); blueprint
