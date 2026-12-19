@@ -6,10 +6,12 @@
 use std::sync::Arc;
 
 use bentobox_core::{
-    BentoBox, BlockPos, BreakOutcome, ChestItem, Env, Flag, GameMode, JsonFileStorage, Platform, PlatformError, PlayerHandle, PlayerId,
+    BentoBox, BlockPos, BreakOutcome, ChestItem, Env, Flag, PLAYER_SUBCOMMANDS, GameMode, JsonFileStorage, Platform, PlatformError, PlayerHandle, PlayerId,
     Task, WorldAccess,
 };
-use pumpkin_plugin_api::command::{Command, CommandError, CommandSender, ConsumedArgs};
+use pumpkin_plugin_api::command::{
+    Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs, StringType,
+};
 use pumpkin_plugin_api::commands::CommandHandler;
 use pumpkin_plugin_api::events::{
     BlockBreakEvent, BlockExplodeEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent,
@@ -121,8 +123,15 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
     }) {
         warn!("could not register permission {node}: {e}");
     }
-    let command = Command::new(&settings.player_command_aliases, &format!("{gm} island command"))
-        .execute(IslandCommand { bentobox: bentobox.clone() });
+    // `/ob` alone, or `/ob <subcommand> [words...]`. Subcommands are literals so that
+    // clients can tab-complete them; whatever follows is passed on as plain words.
+    let mut command = Command::new(&settings.player_command_aliases, &format!("{gm} island command"))
+        .execute(IslandCommand { bentobox: bentobox.clone(), subcommand: None });
+    for name in PLAYER_SUBCOMMANDS {
+        let handler = || IslandCommand { bentobox: bentobox.clone(), subcommand: Some(name) };
+        let words = CommandNode::argument(ARGS, &ArgumentType::String(StringType::Greedy)).execute(handler());
+        command = command.then(CommandNode::literal(name).execute(handler()).then(words));
+    }
     context.register_command(command, node).await;
 
     context.register_event_handler(BreakHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
@@ -172,6 +181,11 @@ impl Platform for PumpkinPlatform {
     fn player(&self, id: &PlayerId) -> Option<PumpkinPlayer> {
         let uuid = pumpkin_plugin_api::uuid::parse(&id.0)?;
         self.server.get_player_by_uuid(uuid).map(|player| PumpkinPlayer { player })
+    }
+
+    fn player_by_name(&self, name: &str) -> Option<PumpkinPlayer> {
+        let all = self.server.get_all_players();
+        all.into_iter().find(|p| p.get_name().eq_ignore_ascii_case(name)).map(|player| PumpkinPlayer { player })
     }
 
     async fn teleport(&self, player: &PumpkinPlayer, world: &str, pos: [f64; 3]) -> Result<(), PlatformError> {
@@ -255,22 +269,40 @@ impl PlayerHandle for PumpkinPlayer {
     fn send_message(&self, message: &str) {
         self.player.send_system_message(text(message), false);
     }
+
+    fn position(&self) -> [f64; 3] {
+        let (x, y, z) = self.player.get_position();
+        [x, y, z]
+    }
+
+    fn world(&self) -> String {
+        self.player.get_world().get_name()
+    }
 }
 
 // ---------------------------------------------------------------------------------------
 // Commands and events
 // ---------------------------------------------------------------------------------------
 
+/// Name of the argument that holds the words after a subcommand.
+const ARGS: &str = "args";
+
 struct IslandCommand<G: GameMode> {
     bentobox: Arc<BentoBox<G>>,
+    subcommand: Option<&'static str>,
 }
 
 impl<G: GameMode> CommandHandler for IslandCommand<G> {
-    async fn handle(&self, sender: CommandSender, server: Server, _args: ConsumedArgs) -> Result<i32, CommandError> {
+    async fn handle(&self, sender: CommandSender, server: Server, args: ConsumedArgs) -> Result<i32, CommandError> {
         let Some(player) = sender.as_player() else {
             return Err(CommandError::CommandFailed(text(&self.bentobox.locale.get("general.errors.use-in-game", &[]))));
         };
-        self.bentobox.island_command(&PumpkinPlatform { server }, &PumpkinPlayer { player });
+        let rest = match args.get_value(ARGS) {
+            Arg::Simple(words) | Arg::Msg(words) => words,
+            _ => String::new(),
+        };
+        let words: Vec<&str> = self.subcommand.into_iter().chain(rest.split_whitespace()).collect();
+        self.bentobox.command(&PumpkinPlatform { server }, &PumpkinPlayer { player }, &words).await;
         Ok(1)
     }
 }

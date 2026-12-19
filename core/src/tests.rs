@@ -77,6 +77,12 @@ impl PlayerHandle for FakePlayer {
     fn send_message(&self, message: &str) {
         self.messages.borrow_mut().push(message.into());
     }
+    fn position(&self) -> [f64; 3] {
+        self.at.borrow().as_ref().map_or([0.0; 3], |at| at.1)
+    }
+    fn world(&self) -> String {
+        self.at.borrow().as_ref().map_or_else(|| "world".into(), |at| at.0.clone())
+    }
 }
 
 #[derive(Clone, Default)]
@@ -128,6 +134,9 @@ impl Platform for FakePlatform {
     fn player(&self, id: &PlayerId) -> Option<FakePlayer> {
         self.online.borrow().iter().find(|p| p.id == id.0).cloned()
     }
+    fn player_by_name(&self, name: &str) -> Option<FakePlayer> {
+        self.online.borrow().iter().find(|p| p.id.eq_ignore_ascii_case(name)).cloned()
+    }
     async fn teleport(&self, player: &FakePlayer, world: &str, pos: [f64; 3]) -> Result<(), PlatformError> {
         *player.at.borrow_mut() = Some((world.into(), pos));
         Ok(())
@@ -161,6 +170,9 @@ impl GameMode for TestMode {
     }
     fn is_fixed_block(&self, island: &Island, pos: BlockPos) -> bool {
         pos == island.center
+    }
+    async fn remove_island<W: WorldAccess>(&self, world: &W, island: &Island) {
+        let _ = world.set_block(island.center, "minecraft:air").await;
     }
 }
 
@@ -404,6 +416,113 @@ fn fixed_blocks_are_taken_out_of_explosions_and_piston_moves() {
     assert!(bb.remove_fixed_blocks("test_world", &mut blocks));
     assert_eq!(blocks, [BlockPos::new(1, 120, 0)]);
     assert!(!bb.remove_fixed_blocks("test_world", &mut blocks));
+}
+
+/// Two players, each on their own new island.
+fn two_islands() -> (Arc<BentoBox<TestMode>>, FakePlatform, FakePlayer, FakePlayer, Arc<MemoryStorage>) {
+    let storage = Arc::new(MemoryStorage::default());
+    let bb = bentobox(storage.clone());
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let (alice, bob) = (platform.join("alice"), platform.join("bob"));
+    for p in [&alice, &bob] {
+        block_on(bb.command(&platform, p, &[]));
+        platform.run_ticks();
+    }
+    (bb, platform, alice, bob, storage)
+}
+
+fn run(bb: &Arc<BentoBox<TestMode>>, platform: &FakePlatform, player: &FakePlayer, args: &[&str]) -> String {
+    block_on(bb.command(platform, player, args));
+    platform.run_ticks();
+    player.last_message()
+}
+
+#[test]
+fn sethome_moves_where_go_takes_you_and_only_works_on_your_island() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    *alice.at.borrow_mut() = Some(("test_world".into(), [10.5, 130.0, -3.5]));
+    assert!(run(&bb, &platform, &alice, &["sethome"]).contains("home has been set"));
+    *alice.at.borrow_mut() = None;
+    run(&bb, &platform, &alice, &["go"]);
+    assert_eq!(*alice.at.borrow(), Some(("test_world".to_string(), [10.5, 130.0, -3.5])));
+
+    // Bob is standing on Alice's island, not his own.
+    *bob.at.borrow_mut() = Some(("test_world".into(), [10.5, 130.0, -3.5]));
+    assert!(run(&bb, &platform, &bob, &["sethome"]).contains("must be on your island"));
+    assert!(run(&bb, &platform, &bob, &["nonsense"]).contains("Unknown command"));
+}
+
+#[test]
+fn reset_needs_confirming_then_gives_a_new_island_elsewhere() {
+    let (bb, platform, alice, _bob, _) = two_islands();
+    let world = platform.world.clone().unwrap();
+    assert!(run(&bb, &platform, &alice, &["reset"]).contains("reset confirm"));
+    assert_eq!(bb.islands.lock().unwrap().len(), 2);
+
+    // The old island's chunk is loaded when the command runs, so its block can be cleared.
+    world.loaded.borrow_mut().push((0, 0));
+    run(&bb, &platform, &alice, &["reset", "confirm"]);
+    assert_eq!(world.get_block(BlockPos::new(0, 120, 0)), "minecraft:air");
+    let islands = bb.islands.lock().unwrap();
+    assert_eq!(islands.len(), 2);
+    let new = islands.island_of("Test", &PlayerId("alice".into())).unwrap();
+    assert_ne!((new.center.x, new.center.z), (0, 0), "the old position is not reused");
+    assert_eq!(world.get_block(new.center), "minecraft:bedrock");
+}
+
+#[test]
+fn a_team_forms_by_invitation_and_members_can_leave_or_be_kicked() {
+    let (bb, platform, alice, bob, storage) = two_islands();
+    let bob_id = PlayerId("bob".into());
+
+    assert!(run(&bb, &platform, &alice, &["team", "invite", "alice"]).contains("cannot invite yourself"));
+    assert!(run(&bb, &platform, &alice, &["team", "invite", "carol"]).contains("not online"));
+    assert!(run(&bb, &platform, &bob, &["team", "accept"]).contains("No one has invited you"));
+
+    assert!(run(&bb, &platform, &alice, &["team", "invite", "Bob"]).contains("Invitation sent to bob"));
+    assert!(bob.last_message().contains("alice has invited you"));
+    // Bob has an island of his own, so he must confirm losing it.
+    assert!(run(&bb, &platform, &bob, &["team", "accept"]).contains("team accept confirm"));
+    assert_eq!(bb.islands.lock().unwrap().len(), 2);
+    run(&bb, &platform, &bob, &["team", "accept", "confirm"]);
+    assert_eq!(bb.islands.lock().unwrap().len(), 1);
+    assert_eq!(bob.at.borrow().as_ref().unwrap().1, [0.5, 121.0, 0.5], "bob is taken to the team island");
+    assert!(alice.last_message().contains("bob joined your island"));
+    assert_eq!(bb.check("test_world", BlockPos::new(1, 120, 1), &bob_id, false, Flag::BreakBlocks), Ok(()));
+
+    // Team rules.
+    run(&bb, &platform, &alice, &["team"]);
+    let listing = alice.messages.borrow().join("\n");
+    assert!(listing.contains("alice &7- Owner") && listing.contains("bob &7- Member"), "{listing}");
+    assert!(run(&bb, &platform, &alice, &["reset", "confirm"]).contains("Kick your team"));
+    assert!(run(&bb, &platform, &alice, &["team", "leave"]).contains("Owners cannot leave"));
+    assert!(run(&bb, &platform, &bob, &["team", "kick", "alice"]).contains("not the owner"));
+
+    // Names are saved, so a member can be kicked by name after a restart, while offline.
+    let bb = bentobox(storage);
+    platform.online.borrow_mut().retain(|p| p.id != "bob");
+    assert!(run(&bb, &platform, &alice, &["team", "kick", "BOB"]).contains("bob has been kicked"));
+    assert!(bb.check("test_world", BlockPos::new(1, 120, 1), &bob_id, false, Flag::BreakBlocks).is_err());
+    assert!(bb.islands.lock().unwrap().island_of("Test", &bob_id).is_none());
+}
+
+#[test]
+fn a_member_can_leave_and_the_team_size_is_limited() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+    run(&bb, &platform, &bob, &["team", "accept", "confirm"]);
+    assert!(run(&bb, &platform, &bob, &["team", "leave"]).contains("You left the island"));
+    assert!(alice.last_message().contains("bob left your island"));
+
+    // Fill the island up to its limit of four.
+    for name in ["carol", "dave", "erin"] {
+        let p = platform.join(name);
+        run(&bb, &platform, &alice, &["team", "invite", name]);
+        assert!(run(&bb, &platform, &p, &["team", "accept"]).contains("Teleporting"), "{}", p.last_message());
+    }
+    assert!(run(&bb, &platform, &alice, &["team", "invite", "bob"]).contains("island is full"));
+    run(&bb, &platform, &bob, &["team", "reject"]);
+    assert!(bob.last_message().contains("No one has invited you"));
 }
 
 #[test]

@@ -1,6 +1,7 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+use crate::commands::{Invite, PLAYERS, PlayerRecord};
 use crate::flags::Flag;
 use crate::gamemode::{BreakOutcome, Env, GameMode};
 use crate::islands_manager::IslandsManager;
@@ -17,6 +18,11 @@ pub struct BentoBox<G: GameMode> {
     pub locale: Locale,
     /// Players whose island command is still in progress.
     busy: Mutex<HashSet<PlayerId>>,
+    pub(crate) storage: Arc<dyn Storage>,
+    /// Last known names of players.
+    pub(crate) names: Mutex<HashMap<PlayerId, String>>,
+    /// Team invitations waiting for an answer, by invited player.
+    pub(crate) invites: Mutex<HashMap<PlayerId, Invite>>,
 }
 
 /// How long to wait for an island's chunk before giving up (10 seconds).
@@ -34,7 +40,15 @@ impl<G: GameMode> BentoBox<G> {
     /// Loads saved islands and the game mode.
     pub fn load(env: &Env) -> Result<Self, String> {
         let storage: Arc<dyn Storage> = env.storage.clone();
+        let names = crate::storage::load_all::<PlayerRecord>(&*storage, PLAYERS)
+            .map_err(|e| format!("loading player names: {e}"))?
+            .into_iter()
+            .map(|p| (p.unique_id, p.player_name))
+            .collect();
         Ok(Self {
+            storage: storage.clone(),
+            names: Mutex::new(names),
+            invites: Mutex::new(HashMap::new()),
             islands: Mutex::new(IslandsManager::load(storage).map_err(|e| format!("loading islands: {e}"))?),
             game_mode: G::load(env)?,
             locale: Locale::en_us(),
@@ -42,7 +56,7 @@ impl<G: GameMode> BentoBox<G> {
         })
     }
 
-    fn msg(&self, key: &str, vars: &[(&str, &str)]) -> String {
+    pub(crate) fn msg(&self, key: &str, vars: &[(&str, &str)]) -> String {
         self.locale.get(key, vars)
     }
 

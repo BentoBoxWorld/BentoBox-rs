@@ -4,6 +4,7 @@
 //! in [`platform`], which the adapter crate implements and tests replace with fakes.
 
 pub mod bentobox;
+pub mod commands;
 pub mod flags;
 pub mod gamemode;
 pub mod grid;
@@ -19,6 +20,7 @@ pub mod types;
 mod tests;
 
 pub use bentobox::BentoBox;
+pub use commands::PLAYER_SUBCOMMANDS;
 pub use flags::Flag;
 pub use gamemode::{BreakOutcome, ChestItem, Env, GameMode, Replacement, WorldSettings};
 pub use island::Island;

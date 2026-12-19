@@ -53,6 +53,10 @@ pub trait PlayerHandle {
     fn name(&self) -> String;
     /// Sends a chat message. `&` colour codes are allowed.
     fn send_message(&self, message: &str);
+    /// Where the player is standing.
+    fn position(&self) -> [f64; 3];
+    /// The name of the world the player is in.
+    fn world(&self) -> String;
 }
 
 /// Work to run later in a callback of its own. It is given a fresh platform.
@@ -68,6 +72,9 @@ pub trait Platform: Sized + 'static {
 
     /// The player, if they are online.
     fn player(&self, id: &PlayerId) -> Option<Self::Player>;
+
+    /// The online player with this name, ignoring case.
+    fn player_by_name(&self, name: &str) -> Option<Self::Player>;
 
     async fn teleport(&self, player: &Self::Player, world: &str, pos: [f64; 3]) -> Result<(), PlatformError>;
 

@@ -17,6 +17,8 @@ commands do not exist yet.
   blocks and mobs, fixed blocks, first blocks, chests by rarity, version gating, and the
   jump back at the end. Shipped phase files are written to the plugin's data folder on
   first run and can be edited there.
+- `/ob go`, `/ob sethome`, `/ob reset` and teams: `/ob team`, `team invite <player>`,
+  `team accept`, `team reject`, `team leave`, `team kick <player>`.
 - Protection: break, place, bucket and block-use flags by rank inside the island's
   protected area; the magic block cannot fall, be pushed by pistons or be blown up.
 - Players who die in the game world respawn on their island.
@@ -25,7 +27,8 @@ commands do not exist yet.
 ## Not done yet
 
 Phase finales, requirements, holograms, biomes and start/end commands; item data in chests
-(enchantments, potions, names); teams; `sethome`, `reset`, `delete`; the settings panel;
+(enchantments, potions, names); team ranks beyond member (trust, coop, promote); the
+settings panel;
 admin commands; locales other than en-US.
 
 ## Layout

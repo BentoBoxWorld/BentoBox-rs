@@ -24,6 +24,8 @@ pub struct WorldSettings {
     /// Player command and its aliases, e.g. `["ob", "oneblock"]`.
     pub player_command_aliases: Vec<String>,
     pub admin_command_aliases: Vec<String>,
+    /// The most players an island can have, the owner included.
+    pub max_team_size: usize,
 }
 
 impl Default for WorldSettings {
@@ -38,6 +40,7 @@ impl Default for WorldSettings {
             island_height: 120,
             player_command_aliases: vec!["island".into()],
             admin_command_aliases: vec!["bbox".into()],
+            max_team_size: 4,
         }
     }
 }
@@ -106,6 +109,10 @@ pub trait GameMode: Send + Sync + Sized + 'static {
         let c = island.center;
         [f64::from(c.x) + 0.5, f64::from(c.y) + 1.0, f64::from(c.z) + 0.5]
     }
+
+    /// Called when an island is deleted: clear what can be cleared of its blocks, and the
+    /// game mode's own data for it. Chunks that are not loaded are left as they are.
+    async fn remove_island<W: WorldAccess>(&self, _world: &W, _island: &Island) {}
 
     /// True if the block at `pos` must never move or change by itself: it must not fall,
     /// be pushed by a piston or be blown up.

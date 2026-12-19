@@ -36,6 +36,7 @@ impl Default for Config {
                 island_height: 120,
                 player_command_aliases: vec!["ob".into(), "oneblock".into()],
                 admin_command_aliases: vec!["oba".into()],
+                max_team_size: 4,
             },
         }
     }
@@ -161,6 +162,17 @@ impl GameMode for OneBlock {
 
     fn is_fixed_block(&self, island: &Island, pos: BlockPos) -> bool {
         pos == island.center
+    }
+
+    async fn remove_island<W: WorldAccess>(&self, world: &W, island: &Island) {
+        // Take the magic block away so that the old island cannot be played on. Whatever
+        // the player built around it stays.
+        let chunk = (island.center.x >> 4, island.center.z >> 4);
+        if world.chunks_loaded(chunk, chunk) {
+            let _ = world.set_block(island.center, "minecraft:air").await;
+        }
+        self.islands.lock().unwrap().remove(&island.unique_id);
+        let _ = self.storage.delete(TABLE, &island.unique_id);
     }
 
     fn load_warnings(&self) -> Vec<String> {
