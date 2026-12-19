@@ -15,12 +15,12 @@
 use std::sync::Arc;
 
 use crate::bentobox::BentoBox;
-use crate::commands::{CommandCall, CommandSpec, Fail, Root};
+use crate::commands::{CommandCall, CommandSpec, Fail, RangeChange, Root};
 use crate::gamemode::{Env, GameMode};
 use crate::island::Island;
 use crate::panels::{Click, Panel};
 use crate::platform::{Platform, PlayerHandle, WorldAccess};
-use crate::types::BlockPos;
+use crate::types::{BlockPos, PlayerId};
 
 /// One addon. Every method but `load` has a default that does nothing.
 #[allow(async_fn_in_trait)]
@@ -128,6 +128,18 @@ pub trait Addon: Send + Sync + Sized + 'static {
     /// An island was deleted or reset: forget what was kept about it.
     fn on_island_removed<G: GameMode>(&self, _bentobox: &BentoBox<G>, _island: &Island) {}
 
+    /// A player died in one of the game mode's worlds, at `pos`. Only called where the
+    /// game mode counts deaths.
+    fn on_player_death<G: GameMode>(&self, _bentobox: &BentoBox<G>, _world: &str, _pos: BlockPos, _player: &PlayerId) {}
+
+    /// A player left an island's team or was kicked from it. `island` is the island
+    /// without them.
+    fn on_team_left<G: GameMode>(&self, _bentobox: &BentoBox<G>, _island: &Island, _player: &PlayerId) {}
+
+    /// An admin changed a player's deaths with the `deaths` admin commands: `amount` is
+    /// the number given, and none for a reset.
+    fn on_deaths_changed<G: GameMode>(&self, _bentobox: &BentoBox<G>, _player: &PlayerId, _change: RangeChange, _amount: u32) {}
+
     /// Answers a question about an island for game modes and other addons, which ask with
     /// [`BentoBox::request`]. `key` names the question, e.g. `level`. `None` if the addon
     /// has no answer.
@@ -207,6 +219,9 @@ pub trait AddonSet: Send + Sync + Sized + 'static {
     fn on_block_broken<G: GameMode>(&self, bentobox: &BentoBox<G>, pos: BlockPos);
     fn on_island_created<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island);
     fn on_island_removed<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island);
+    fn on_player_death<G: GameMode>(&self, bentobox: &BentoBox<G>, world: &str, pos: BlockPos, player: &PlayerId);
+    fn on_team_left<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island, player: &PlayerId);
+    fn on_deaths_changed<G: GameMode>(&self, bentobox: &BentoBox<G>, player: &PlayerId, change: RangeChange, amount: u32);
     fn request<G: GameMode>(&self, bentobox: &BentoBox<G>, key: &str, island: &Island) -> Option<String>;
     /// Every addon's placeholders: see [`Addon::placeholders`].
     fn placeholders(&self) -> Vec<(String, String)>;
@@ -340,6 +355,18 @@ macro_rules! addon_set {
 
             fn on_island_removed<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island) {
                 $(self.$index.on_island_removed(bentobox, island);)*
+            }
+
+            fn on_player_death<G: GameMode>(&self, bentobox: &BentoBox<G>, world: &str, pos: BlockPos, player: &PlayerId) {
+                $(self.$index.on_player_death(bentobox, world, pos, player);)*
+            }
+
+            fn on_team_left<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island, player: &PlayerId) {
+                $(self.$index.on_team_left(bentobox, island, player);)*
+            }
+
+            fn on_deaths_changed<G: GameMode>(&self, bentobox: &BentoBox<G>, player: &PlayerId, change: RangeChange, amount: u32) {
+                $(self.$index.on_deaths_changed(bentobox, player, change, amount);)*
             }
 
             fn request<G: GameMode>(&self, bentobox: &BentoBox<G>, key: &str, island: &Island) -> Option<String> {

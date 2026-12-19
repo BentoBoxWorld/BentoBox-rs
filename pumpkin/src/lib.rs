@@ -1373,7 +1373,7 @@ impl<G: GameMode> EventHandler<PlayerDeathEvent> for BossGuard<G> {
             let world = data.player.get_world().get_name();
             let id = data.player.get_id().to_string();
             self.bentobox.player_died(&world, [x, y, z]);
-            self.bentobox.count_death(&world, &PlayerId(id.clone()));
+            self.bentobox.count_death_at(&world, [x, y, z], &PlayerId(id.clone()));
             DIED.with(|died| died.borrow_mut().insert(id, u64::MAX));
         }
     }

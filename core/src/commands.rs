@@ -1291,7 +1291,8 @@ impl<G: GameMode> BentoBox<G> {
         self.ask_confirmation(&call, None)?;
         island.members.remove(&id);
         let owner = island.owner.clone();
-        self.save_island(island)?;
+        self.save_island(island.clone())?;
+        self.addons.on_team_left(self, &island, &id);
         self.tell(call.user, "commands.island.team.leave.success", &[]);
         if lose_reset {
             self.change_player(&id, |record| record.resets += 1);
@@ -1316,7 +1317,8 @@ impl<G: GameMode> BentoBox<G> {
         }
         self.ask_confirmation(&call, None)?;
         island.members.remove(&target);
-        self.save_island(island)?;
+        self.save_island(island.clone())?;
+        self.addons.on_team_left(self, &island, &target);
         self.tell(call.user, "commands.island.team.kick.success", &[("name", &self.name_of(&target))]);
         if let Some(kicked) = call.platform.player(&target) {
             let vars = [("name", call.user.name()), ("gamemode", self.game_mode.settings().friendly_name.clone())];
@@ -1830,7 +1832,8 @@ impl<G: GameMode> BentoBox<G> {
         }
         island.members.remove(&target);
         let owner = self.owner_name(&island);
-        self.save_island(island)?;
+        self.save_island(island.clone())?;
+        self.addons.on_team_left(self, &island, &target);
         self.tell(call.user, &key("success"), &[("name", &self.name_of(&target)), ("owner", &owner)]);
         if let Some(online) = call.platform.player(&target) {
             self.tell(&online, &key("admin-kicked"), &[]);

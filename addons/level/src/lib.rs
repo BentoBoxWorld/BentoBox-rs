@@ -15,7 +15,7 @@ use bentobox_core::items::pretty;
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
     Addon, BentoBox, BlockPos, Button, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform, PlayerHandle, PlayerId,
-    Reloadable, Root, WorldAccess,
+    RangeChange, Reloadable, Root, WorldAccess,
 };
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
@@ -64,7 +64,9 @@ pub struct Config {
     pub level_calc: String,
     /// Points an island loses for each death. Zero for none.
     pub death_penalty: i64,
-    /// Whether the deaths of the whole team count, or only the owner's.
+    /// No longer used for the level, which counts every death on the island. Read once
+    /// per island, when deaths counted for players are carried over to it: true for the
+    /// sum of the team's deaths, false for the owner's.
     pub sum_team_deaths: bool,
 }
 
@@ -121,6 +123,12 @@ impl Config {
         }
         Ok(config)
     }
+}
+
+/// A number of deaths held to the most the game mode counts for a player, where it has
+/// such a limit.
+fn cap_deaths(max: u32, deaths: u32) -> u32 {
+    if max > 0 { deaths.min(max) } else { deaths }
 }
 
 /// A number with commas between its thousands.
@@ -218,6 +226,26 @@ pub struct IslandLevels {
     /// True if an admin took the island out of the top ten. The next calculation puts
     /// it back.
     pub hidden_from_top: bool,
+    /// Deaths on this island by those now in its team, by player id.
+    pub member_deaths: BTreeMap<String, u32>,
+    /// Deaths that count against the island but are nobody's now: what was carried over
+    /// from the deaths counted for players, and what members who left had.
+    pub anonymous_deaths: u64,
+    /// Whether the deaths counted for players have been carried over. False in a record
+    /// saved before deaths were kept for islands; a new record has nothing to carry.
+    pub deaths_migrated: bool,
+}
+
+impl IslandLevels {
+    /// The record of an island that had none.
+    fn new(island_id: &str) -> Self {
+        Self { unique_id: island_id.to_string(), deaths_migrated: true, ..Self::default() }
+    }
+
+    /// Every death that counts against the island.
+    pub fn total_deaths(&self) -> u64 {
+        self.member_deaths.values().fold(self.anonymous_deaths, |sum, deaths| sum.saturating_add(u64::from(*deaths)))
+    }
 }
 
 /// An island being counted.
@@ -244,8 +272,10 @@ struct Outcome {
     previous: i64,
     /// Deaths that count against the island.
     handicap: i64,
-    /// Whose deaths they are, by name.
+    /// The deaths of those in the team, by name.
     deaths: Vec<(String, u32)>,
+    /// The deaths that are nobody's now.
+    anonymous: u64,
     /// Points gained since the island reached its level.
     points_from_current_level: i64,
 }
@@ -331,16 +361,111 @@ impl Level {
         formula::level(&self.config.level_calc, points - start, self.config.level_cost, members).map_or(0, |level| level as i64)
     }
 
-    /// The deaths that count against an island: its owner's, or with `sumteamdeaths`
-    /// those of its whole team, owner first.
-    fn deaths<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island) -> Vec<(String, u32)> {
-        let mut who: Vec<&PlayerId> = island.owner.iter().collect();
-        if self.config.sum_team_deaths {
-            let mut team: Vec<&PlayerId> = island.team().filter(|member| island.owner.as_ref() != Some(*member)).collect();
-            team.sort();
-            who.extend(team);
+    /// Carries the deaths counted for players over to an island whose record was saved
+    /// before deaths were kept for islands, once: the team's deaths with `sumteamdeaths`,
+    /// or else the owner's. They become deaths that are nobody's, so the island's level
+    /// stays what it was. Java Level's `checkDeathsMigration`.
+    fn migrate_deaths<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island) {
+        let waiting = |levels: &HashMap<String, IslandLevels>| levels.get(&island.unique_id).is_some_and(|record| !record.deaths_migrated);
+        if !waiting(&self.levels.lock().unwrap()) {
+            return;
         }
-        who.into_iter().map(|player| (bentobox.name_of(player), bentobox.deaths(player))).collect()
+        let seed: u64 = if self.config.sum_team_deaths {
+            island.team().map(|member| u64::from(bentobox.deaths(member))).sum()
+        } else {
+            island.owner.as_ref().map_or(0, |owner| u64::from(bentobox.deaths(owner)))
+        };
+        let record = {
+            let mut levels = self.levels.lock().unwrap();
+            let Some(record) = levels.get_mut(&island.unique_id).filter(|record| !record.deaths_migrated) else { return };
+            record.anonymous_deaths = seed;
+            record.deaths_migrated = true;
+            record.clone()
+        };
+        self.save(&record);
+    }
+
+    /// Changes the deaths kept for an island and saves them. `change` is given the
+    /// record and the most deaths the game mode counts for a player.
+    fn change_deaths<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island, change: impl FnOnce(&mut IslandLevels, u32)) {
+        self.migrate_deaths(bentobox, island);
+        let max = bentobox.game_mode.settings().deaths_max;
+        let record = {
+            let mut levels = self.levels.lock().unwrap();
+            let record = levels.entry(island.unique_id.clone()).or_insert_with(|| IslandLevels::new(&island.unique_id));
+            change(record, max);
+            record.clone()
+        };
+        self.save(&record);
+    }
+
+    /// A death of a member on their island. A player's count stops at the game mode's
+    /// `deaths.max`. Java Level's `addDeath`.
+    pub fn add_death<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island, player: &PlayerId) {
+        if bentobox.game_mode.settings().deaths_max == 0 {
+            return;
+        }
+        self.change_deaths(bentobox, island, |record, max| {
+            let deaths = record.member_deaths.entry(player.0.clone()).or_default();
+            *deaths = deaths.saturating_add(1).min(max);
+        });
+    }
+
+    /// The deaths of a player who leaves the team stay with the island, as nobody's.
+    /// Java Level's `rollDeathsToAnonymous`.
+    pub fn roll_deaths_to_anonymous<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island, player: &PlayerId) {
+        self.change_deaths(bentobox, island, |record, _| {
+            let balance = record.member_deaths.remove(&player.0).unwrap_or(0);
+            record.anonymous_deaths = record.anonymous_deaths.saturating_add(u64::from(balance));
+        });
+    }
+
+    /// An admin sets a player's deaths on an island. The deaths that are nobody's go too:
+    /// an admin who sets the deaths expects them gone. Java Level's `setDeaths`.
+    pub fn set_deaths<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island, player: &PlayerId, deaths: u32) {
+        self.change_deaths(bentobox, island, |record, max| {
+            record.anonymous_deaths = 0;
+            match cap_deaths(max, deaths) {
+                0 => record.member_deaths.remove(&player.0),
+                count => record.member_deaths.insert(player.0.clone(), count),
+            };
+        });
+    }
+
+    /// An admin adds to a player's deaths on an island. Java Level's `addDeaths`.
+    pub fn add_deaths<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island, player: &PlayerId, amount: u32) {
+        if amount == 0 {
+            return;
+        }
+        self.change_deaths(bentobox, island, |record, max| {
+            let current = record.member_deaths.get(&player.0).copied().unwrap_or(0);
+            record.member_deaths.insert(player.0.clone(), cap_deaths(max, current.saturating_add(amount)));
+        });
+    }
+
+    /// An admin takes deaths off a player on an island: off the player's own first, and
+    /// what is left over off those that are nobody's. Java Level's `removeDeaths`.
+    pub fn remove_deaths<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island, player: &PlayerId, amount: u32) {
+        if amount == 0 {
+            return;
+        }
+        self.change_deaths(bentobox, island, |record, _| {
+            let current = record.member_deaths.get(&player.0).copied().unwrap_or(0);
+            let from_player = current.min(amount);
+            if current > from_player {
+                record.member_deaths.insert(player.0.clone(), current - from_player);
+            } else {
+                record.member_deaths.remove(&player.0);
+            }
+            record.anonymous_deaths = record.anonymous_deaths.saturating_sub(u64::from(amount - from_player));
+        });
+    }
+
+    /// The deaths that count against an island: every death on it by someone who was in
+    /// its team at the time. Java Level's `getDeathHandicap`.
+    pub fn death_handicap<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island) -> u64 {
+        self.migrate_deaths(bentobox, island);
+        self.levels.lock().unwrap().get(&island.unique_id).map_or(0, |record| record.total_deaths().min(i32::MAX as u64))
     }
 
     /// How many islands are waiting to be counted.
@@ -523,12 +648,14 @@ impl Level {
         let regular = self.values.points_of(&job.counts, |block, count| self.values.counted(block, job.underwater.get(block).copied().unwrap_or(0), count).1);
         let points = regular.saturating_add((under as f64 * self.config.underwater) as i64);
         let (cost, members) = (self.config.level_cost, job.island.team().count());
-        let deaths = self.deaths(&**bentobox, &job.island);
-        let handicap: i64 = deaths.iter().map(|(_, deaths)| i64::from(*deaths)).sum();
+        let handicap = i64::try_from(self.death_handicap(&**bentobox, &job.island)).unwrap_or(i64::MAX);
+        let (member_deaths, anonymous) =
+            self.levels.lock().unwrap().get(&job.island.unique_id).map(|record| (record.member_deaths.clone(), record.anonymous_deaths)).unwrap_or_default();
+        let deaths: Vec<(String, u32)> = member_deaths.into_iter().map(|(player, deaths)| (bentobox.name_of(&PlayerId(player)), deaths)).collect();
         let previous = self.levels.lock().unwrap().get(&job.island.unique_id).map_or(0, |record| record.level);
         let (record, points_from_current_level) = {
             let mut levels = self.levels.lock().unwrap();
-            let record = levels.entry(job.island.unique_id.clone()).or_default();
+            let record = levels.entry(job.island.unique_id.clone()).or_insert_with(|| IslandLevels::new(&job.island.unique_id));
             record.unique_id = job.island.unique_id.clone();
             record.md_count = job.counts;
             record.uw_count = job.underwater;
@@ -561,7 +688,7 @@ impl Level {
         if job.initial {
             return;
         }
-        let outcome = Outcome { previous, handicap, deaths, points_from_current_level };
+        let outcome = Outcome { previous, handicap, deaths, anonymous, points_from_current_level };
         // The one who asked gets the progress too; the rest of the team just the level.
         let level = self.format(record.level);
         if job.asker.is_none() && self.config.log_report_to_console {
@@ -639,6 +766,9 @@ impl Level {
         ];
         for (name, deaths) in &outcome.deaths {
             lines.push(format!("  Deaths by {name} = {deaths}"));
+        }
+        if outcome.anonymous > 0 {
+            lines.push(format!("  Deaths by former members or migrated from pre-island tracking = {}", outcome.anonymous));
         }
         if self.config.zero_new_island_levels {
             lines.push(format!("Initial island count = {}", -record.initial_count.unwrap_or(0)));
@@ -897,7 +1027,7 @@ impl Addon for Level {
                 let relative = change.starts_with(['+', '-']);
                 let (old, new) = {
                     let mut levels = self.levels.lock().unwrap();
-                    let record = levels.entry(island.unique_id.clone()).or_default();
+                    let record = levels.entry(island.unique_id.clone()).or_insert_with(|| IslandLevels::new(&island.unique_id));
                     record.unique_id = island.unique_id.clone();
                     let old = record.initial_level.unwrap_or(0);
                     let new = if relative { old + amount } else { amount };
@@ -1002,6 +1132,38 @@ impl Addon for Level {
         }
     }
 
+    /// A death counts against an island only if it happens in that island's space and
+    /// the player is in its team; deaths anywhere else are left out.
+    fn on_player_death<G: GameMode>(&self, bentobox: &BentoBox<G>, world: &str, pos: BlockPos, player: &PlayerId) {
+        if !self.enabled {
+            return;
+        }
+        if let Some(island) = bentobox.island_at(world, pos).filter(|island| island.is_team_member(player)) {
+            self.add_death(bentobox, &island, player);
+        }
+    }
+
+    fn on_team_left<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island, player: &PlayerId) {
+        if self.enabled {
+            self.roll_deaths_to_anonymous(bentobox, island, player);
+        }
+    }
+
+    /// The admin deaths commands change the deaths on the player's island too.
+    fn on_deaths_changed<G: GameMode>(&self, bentobox: &BentoBox<G>, player: &PlayerId, change: RangeChange, amount: u32) {
+        if !self.enabled {
+            return;
+        }
+        let island = bentobox.islands.lock().unwrap().island_of(bentobox.game_mode.name(), player).cloned();
+        let Some(island) = island else { return };
+        match change {
+            RangeChange::Set => self.set_deaths(bentobox, &island, player, amount),
+            RangeChange::Reset => self.set_deaths(bentobox, &island, player, 0),
+            RangeChange::Add => self.add_deaths(bentobox, &island, player, amount),
+            RangeChange::Remove => self.remove_deaths(bentobox, &island, player, amount),
+        }
+    }
+
     fn on_island_removed<G: GameMode>(&self, _bentobox: &BentoBox<G>, island: &Island) {
         self.queue.lock().unwrap().retain(|job| job.island.unique_id != island.unique_id);
         if self.levels.lock().unwrap().remove(&island.unique_id).is_some() {
@@ -1099,7 +1261,7 @@ mod tests {
         assert!(log.contains("Diamond Block: 7 blocks x 300 = 2100"), "{log}");
         assert!(log.contains("Blocks not counted because they exceeded limits: 0"), "{log}");
         assert!(log.contains("Formula to calculate island level: blocks / level_cost\nLevel cost = 100\nIsland members = 1"), "{log}");
-        assert!(log.contains("Deaths handicap = 0\n  Deaths by alice = 0\nInitial island count = "), "{log}");
+        assert!(log.contains("Deaths handicap = 0\nInitial island count = "), "{log}");
         assert!(!log.contains("Underwater block count"), "{log}");
         assert_eq!(grouped(-1234567), "-1,234,567");
     }
@@ -1113,7 +1275,7 @@ mod tests {
 
     /// Puts a player in an island's team.
     fn add_member(bentobox: &BentoBox<Mode>, island: &Island, player: PlayerId) {
-        let mut island = island.clone();
+        let mut island = bentobox.islands.lock().unwrap().get(&island.unique_id).cloned().unwrap();
         island.members.insert(player, bentobox_core::RanksManager::MEMBER_RANK);
         bentobox.islands.lock().unwrap().save(island).unwrap();
     }
@@ -1122,35 +1284,55 @@ mod tests {
         FakePlayer { console: true, ..platform.join_admin("console") }
     }
 
+    /// A death of `player` where `island` is.
+    fn die_on(bentobox: &BentoBox<Mode>, island: &Island, player: &FakePlayer) {
+        let center = island.center;
+        bentobox.count_death_at(&island.world, [f64::from(center.x) + 0.5, f64::from(center.y), f64::from(center.z) + 0.5], &player.id());
+    }
+
+    /// The deaths kept for an island: each member's, and those that are nobody's.
+    fn deaths_of(level: &Level, island: &Island) -> (Vec<(String, u32)>, u64) {
+        let record = level.record(&island.unique_id).unwrap();
+        (record.member_deaths.into_iter().collect(), record.anonymous_deaths)
+    }
+
     #[test]
-    fn deaths_take_points_off_the_level() {
+    fn deaths_on_the_island_take_points_off_the_level() {
         let (bentobox, platform, alice, island) = loaded("deaths");
         let level = bentobox.addon::<Level>().unwrap();
         bentobox.player_joined(&platform, &alice);
         let bob = platform.join("bob");
         bentobox.player_joined(&platform, &bob);
+        // Bob dies on the island before he is in its team: that is not the island's.
+        die_on(&bentobox, &island, &bob);
+        assert_eq!(deaths_of(level, &island), (vec![], 0));
         add_member(&bentobox, &island, bob.id());
         build(&platform, &island, "minecraft:diamond_block", 7);
         for _ in 0..3 {
-            bentobox.count_death(&island.world, &alice.id());
+            die_on(&bentobox, &island, &alice);
         }
         for _ in 0..2 {
-            bentobox.count_death(&island.world, &bob.id());
+            die_on(&bentobox, &island, &bob);
         }
+        // A death away from the island is not the island's either, though the game mode
+        // counts it for the player.
+        let far = [f64::from(island.center.x) + 5000.0, 80.0, f64::from(island.center.z)];
+        bentobox.count_death_at(&island.world, far, &alice.id());
+        assert_eq!(bentobox.deaths(&alice.id()), 4);
+        assert_eq!(deaths_of(level, &island), (vec![("alice".into(), 3), ("bob".into(), 2)], 0));
 
-        // Only the owner's deaths count: 2100 points less 3 deaths of 100 is level 18.
+        // Every death on the island counts: 2100 points less 5 deaths of 100 is level 16.
         let heard = run(&bentobox, &platform, &alice, Root::Player, &["level"]);
-        assert!(heard.contains("Island level is 18"), "{heard}");
-        assert!(heard.contains("(3 deaths)"), "{heard}");
+        assert!(heard.contains("Island level is 16"), "{heard}");
+        assert!(heard.contains("(5 deaths)"), "{heard}");
         assert!(heard.contains("Level progress: 0/100 points"), "{heard}");
 
-        // With `sumteamdeaths` the whole team's do, and the report says whose they are.
-        level.config.set(Config { sum_team_deaths: true, ..Config::default() });
+        // The report says whose they are.
         logged(&platform);
         run(&bentobox, &platform, &console(&platform), Root::Admin, &["level", "alice"]);
         let log = logged(&platform);
-        assert!(log.contains("Island members = 2\nDeaths handicap = 5\n  Deaths by alice = 3\n  Deaths by bob = 2\n"), "{log}");
-        assert!(log.contains("Previous level = 18\nNew level = 16"), "{log}");
+        assert!(log.contains("Island members = 2\nDeaths handicap = 5\n  Deaths by alice = 3\n  Deaths by bob = 2\nInitial island count"), "{log}");
+        assert!(log.contains("Previous level = 16\nNew level = 16"), "{log}");
         // The total is what the blocks are worth, before deaths.
         assert_eq!(level.record(&island.unique_id).unwrap().total_points - level.record(&island.unique_id).unwrap().initial_count.unwrap(), 2100);
 
@@ -1159,6 +1341,113 @@ mod tests {
         let heard = run(&bentobox, &platform, &alice, Root::Player, &["level"]);
         let heard = heard.rsplit("Calculating").next().unwrap();
         assert!(heard.contains("Island level is 21") && !heard.contains("deaths"), "{heard}");
+    }
+
+    #[test]
+    fn a_leavers_deaths_stay_with_the_island() {
+        let (bentobox, platform, alice, island) = loaded("leaver");
+        let level = bentobox.addon::<Level>().unwrap();
+        bentobox.player_joined(&platform, &alice);
+        let bob = platform.join("bob");
+        bentobox.player_joined(&platform, &bob);
+        let carol = platform.join("carol");
+        bentobox.player_joined(&platform, &carol);
+        add_member(&bentobox, &island, bob.id());
+        add_member(&bentobox, &island, carol.id());
+        die_on(&bentobox, &island, &alice);
+        die_on(&bentobox, &island, &bob);
+        die_on(&bentobox, &island, &bob);
+        die_on(&bentobox, &island, &carol);
+
+        // Bob leaves (the command is given twice to confirm) and Carol is kicked.
+        run(&bentobox, &platform, &bob, Root::Player, &["team", "leave"]);
+        run(&bentobox, &platform, &bob, Root::Player, &["team", "leave"]);
+        assert_eq!(deaths_of(level, &island), (vec![("alice".into(), 1), ("carol".into(), 1)], 2));
+        run(&bentobox, &platform, &alice, Root::Player, &["team", "kick", "carol"]);
+        run(&bentobox, &platform, &alice, Root::Player, &["team", "kick", "carol"]);
+        assert_eq!(deaths_of(level, &island), (vec![("alice".into(), 1)], 3));
+        assert_eq!(level.death_handicap(&*bentobox, &island), 4);
+        // Out of the team, Bob's deaths on the island are his own business.
+        die_on(&bentobox, &island, &bob);
+        assert_eq!(level.death_handicap(&*bentobox, &island), 4);
+
+        logged(&platform);
+        run(&bentobox, &platform, &console(&platform), Root::Admin, &["level", "alice"]);
+        let log = logged(&platform);
+        let lines = "Deaths handicap = 4\n  Deaths by alice = 1\n  Deaths by former members or migrated from pre-island tracking = 3\n";
+        assert!(log.contains(lines), "{log}");
+    }
+
+    #[test]
+    fn deaths_stop_at_the_most_the_game_mode_counts_and_admins_change_them() {
+        let (bentobox, platform, alice, island) = loaded("deathcap");
+        let level = bentobox.addon::<Level>().unwrap();
+        bentobox.player_joined(&platform, &alice);
+        let max = bentobox.game_mode.settings().deaths_max;
+        for _ in 0..max + 5 {
+            die_on(&bentobox, &island, &alice);
+        }
+        assert_eq!(deaths_of(level, &island), (vec![("alice".into(), max)], 0));
+
+        // Deaths that are nobody's, as a leaver would have left.
+        let bob = PlayerId("bob".into());
+        level.add_deaths(&*bentobox, &island, &bob, 4);
+        level.roll_deaths_to_anonymous(&*bentobox, &island, &bob);
+        assert_eq!(deaths_of(level, &island), (vec![("alice".into(), max)], 4));
+
+        let admin = platform.join_admin("admin");
+        // Taking away comes off the player first and then off those that are nobody's.
+        run(&bentobox, &platform, &admin, Root::Admin, &["deaths", "remove", "alice", &(max + 1).to_string()]);
+        assert_eq!(deaths_of(level, &island), (vec![], 3));
+        // Adding stops at the most counted.
+        run(&bentobox, &platform, &admin, Root::Admin, &["deaths", "add", "alice", &(max + 7).to_string()]);
+        assert_eq!(deaths_of(level, &island), (vec![("alice".into(), max)], 3));
+        // Setting clears those that are nobody's, and so does a reset.
+        run(&bentobox, &platform, &admin, Root::Admin, &["deaths", "set", "alice", "2"]);
+        assert_eq!(deaths_of(level, &island), (vec![("alice".into(), 2)], 0));
+        level.add_deaths(&*bentobox, &island, &bob, 4);
+        level.roll_deaths_to_anonymous(&*bentobox, &island, &bob);
+        run(&bentobox, &platform, &admin, Root::Admin, &["deaths", "reset", "alice"]);
+        assert_eq!(deaths_of(level, &island), (vec![], 0));
+        assert_eq!(level.death_handicap(&*bentobox, &island), 0);
+    }
+
+    #[test]
+    fn deaths_counted_for_players_are_carried_over_once() {
+        let (bentobox, platform, alice, island) = loaded("migrate");
+        let level = bentobox.addon::<Level>().unwrap();
+        bentobox.player_joined(&platform, &alice);
+        let bob = platform.join("bob");
+        bentobox.player_joined(&platform, &bob);
+        add_member(&bentobox, &island, bob.id());
+        // A new island's record has nothing to carry over.
+        assert!(level.record(&island.unique_id).unwrap().deaths_migrated);
+
+        // A record saved before deaths were kept for islands has none of the fields.
+        let old: IslandLevels = serde_json::from_str(&format!(r#"{{"uniqueId":"{}","level":3}}"#, island.unique_id)).unwrap();
+        assert!(!old.deaths_migrated && old.member_deaths.is_empty() && old.anonymous_deaths == 0);
+        let far = [f64::from(island.center.x) + 5000.0, 80.0, f64::from(island.center.z)];
+        for _ in 0..3 {
+            bentobox.count_death_at(&island.world, far, &alice.id());
+        }
+        bentobox.count_death_at(&island.world, far, &bob.id());
+
+        // The owner's deaths are carried over as nobody's...
+        level.levels.lock().unwrap().insert(island.unique_id.clone(), old.clone());
+        assert_eq!(level.death_handicap(&*bentobox, &island), 3);
+        assert_eq!(deaths_of(level, &island), (vec![], 3));
+        // ...once: more deaths away from the island change nothing.
+        bentobox.count_death_at(&island.world, far, &alice.id());
+        assert_eq!(level.death_handicap(&*bentobox, &island), 3);
+        // The saved record is in Java's layout.
+        let saved = serde_json::to_string(&level.record(&island.unique_id).unwrap()).unwrap();
+        assert!(saved.contains(r#""memberDeaths":{}"#) && saved.contains(r#""anonymousDeaths":3"#) && saved.contains(r#""deathsMigrated":true"#), "{saved}");
+
+        // With `sumteamdeaths` it is the team's deaths that are carried over.
+        level.config.set(Config { sum_team_deaths: true, ..Config::default() });
+        level.levels.lock().unwrap().insert(island.unique_id.clone(), old);
+        die_on(&bentobox, &island, &bob);
+        assert_eq!(deaths_of(level, &island), (vec![("bob".into(), 1)], 6));
     }
 
     #[test]
