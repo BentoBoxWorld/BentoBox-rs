@@ -23,6 +23,34 @@ impl std::fmt::Display for PlatformError {
 
 impl std::error::Error for PlatformError {}
 
+/// What is written on a sign: four lines a side as plain text, and whether each side glows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignText {
+    pub front: Vec<String>,
+    pub back: Vec<String>,
+    pub glowing: (bool, bool),
+}
+
+/// What a block holds besides its state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlockContents {
+    /// A sign's text.
+    pub sign: Option<SignText>,
+    /// A container's items, each in its slot. Empty for an empty container.
+    pub items: Option<Vec<crate::gamemode::ChestItem>>,
+    /// The mob a spawner makes, by entity id, e.g. `minecraft:zombie`.
+    pub spawner: Option<String>,
+}
+
+/// A mob or other entity in a world: where it is, its id, e.g. `minecraft:cow`, and its
+/// name if it was given one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EntityAt {
+    pub at: [f64; 3],
+    pub kind: String,
+    pub name: Option<String>,
+}
+
 /// Access to one world.
 #[allow(async_fn_in_trait)]
 pub trait WorldAccess {
@@ -72,6 +100,19 @@ pub trait WorldAccess {
     /// The state of the block at `pos` as its properties, e.g. `facing` and `north`.
     fn block_properties(&self, pos: BlockPos) -> Vec<(String, String)> {
         crate::BlockSpec::parse(&self.get_block(pos)).properties
+    }
+
+    /// What the block at `pos` holds: a sign's text, a container's items, a spawner's
+    /// mob. The opposite of [`set_sign`](Self::set_sign),
+    /// [`fill_container`](Self::fill_container) and [`set_spawner`](Self::set_spawner).
+    async fn block_contents(&self, _pos: BlockPos) -> BlockContents {
+        BlockContents::default()
+    }
+
+    /// The mobs in the box from `min` to `max`. Players, dropped items and other things
+    /// that are not alive are left out.
+    fn mobs_in(&self, _min: [f64; 3], _max: [f64; 3]) -> Vec<EntityAt> {
+        Vec::new()
     }
 
     /// How many of each block there are in the columns from `(min_x, min_z)` to

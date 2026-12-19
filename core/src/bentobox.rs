@@ -19,6 +19,8 @@ pub struct BentoBox<G: GameMode> {
     pub locales: crate::locale::LiveLocales,
     /// What the framework was loaded with, for reading files again.
     pub(crate) env: Env,
+    /// What each admin has marked and copied with the blueprint commands.
+    pub(crate) clipboards: Mutex<HashMap<PlayerId, crate::blueprint_admin::Clipboard>>,
     /// Players whose island command is still in progress.
     pub(crate) busy: Mutex<HashSet<PlayerId>>,
     /// The islands the game mode builds, if it builds them from blueprints.
@@ -100,6 +102,7 @@ impl<G: GameMode> BentoBox<G> {
             deletions: Mutex::new(deletions.into_iter().map(Into::into).collect()),
             deleting: Default::default(),
             holograms: Default::default(),
+            clipboards: Default::default(),
             bosses: Default::default(),
             panels: Default::default(),
             templates: crate::Reloadable::new(templates),

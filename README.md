@@ -118,13 +118,26 @@ islands and go to its nether and end. See the roadmap for what is still to come.
   for the island, or for each player with `store-island-data: false`. Admin
   `challenges complete|reset|show|reload`.
 - Players who log out in the game world come back to it.
-- **Blueprints and bundles**: Java BentoBox's `.blu` blueprint files and bundle `.json`
-  files are read as they are. A game mode that ships any builds its islands from them:
+- **Blueprints and bundles**: Java BentoBox's blueprint files (`.blueprint`, and the
+  zipped `.blu` of before 3.14) and bundle `.json` files are read as they are. A game mode that ships any builds its islands from them:
   blocks in their states, chest and other container contents, sign text, mob spawners
   and mobs with their names. The `[spawn_here]` sign marks where players arrive and the
   `[start]` sign gets the game mode's welcome text. The files are written to
   `<game mode>/blueprints/` in the data folder on first run and are read from there, so
   blueprints made on a Java server can be dropped in.
+- **Making blueprints**: the admin `blueprint` commands (alias `bp`), as in Java
+  BentoBox, with its permissions (`admin.blueprint.*`). `pos1` and `pos2` mark the
+  corners of a box where the admin stands; `copy [air] [nowater]` reads it into the
+  admin's clipboard, a part each tick: blocks with their states, sign text on both
+  sides, container contents, spawner mobs and mobs with their names. `origin` sets the
+  place the copy is measured from, `paste` builds the clipboard where the admin stands
+  with its `[spawn_here]` and `[start]` signs as they were copied, `save <name>` writes
+  it to `<game mode>/blueprints/<name>.blueprint`, the plain JSON file Java BentoBox
+  3.14 and later writes and reads, and `load <name>`, `list`, `rename <name> <new name>`
+  and `delete <name>` work on the files there. A blueprint needs a bedrock block, which
+  goes at the island's centre. Saving over, renaming and deleting are confirmed by
+  repeating the command. A saved blueprint is offered to players once a bundle names it:
+  bundles are edited in their `.json` files for now.
 - `create [bundle]` and `reset [bundle]`; with more than one bundle and none named, the
   player picks from a panel laid out by Java's `island_creation_panel.yml`. A bundle
   with `requirePermission` needs `<gamemode>.island.create.<bundle>`.
@@ -153,8 +166,10 @@ item or mob, and the history log; Warps' `PLACE_WARP` flag (team members may pla
 maps, and turning an old sign red when a new one replaces it; Level's top ten by day, week and month, its detail, donation and value panels, donated
 blocks, chest contents, nether and end, and deaths counted by island; the
 most of the 150 flags (see the roadmap), command ranks;
-the admin `purge` commands; the admin blueprint commands (copy, paste,
-save and the bundle editor: blueprints are made on a Java server for now); blueprint
+the admin `purge` commands; the blueprint bundle editor panel (bundles are edited in
+their `.json` files), showing the marked box with particles, setting a blueprint's
+origin by looking at a block, `blueprint sink`, copying biomes, sign text colours,
+item details other than enchantments, potions and names; blueprint
 costs and use limits; banners, item frames, villager trades and other details of
 blueprint mobs; the level of an island's nether and end parts; homes and PVP settings
 of their own for the nether and end; a vanilla nether or end for a game mode without

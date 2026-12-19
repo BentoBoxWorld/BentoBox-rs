@@ -50,6 +50,49 @@ pub fn bukkit_item_text(text: &str) -> Option<(ChestItem, bool)> {
     bukkit_item(root.get("is").unwrap_or(&root))
 }
 
+/// The data version written with an item: Minecraft 1.21.4's. Bukkit reads an item's
+/// name as that version knew it and refuses one from a version newer than its own.
+const ITEM_DATA_VERSION: u32 = 4189;
+
+/// Writes an item as Java BentoBox saves one, so that [`bukkit_item_text`] and Bukkit
+/// both read it back: the opposite of [`bukkit_item_text`].
+pub fn item_as_bukkit_text(item: &ChestItem) -> String {
+    use std::fmt::Write;
+    let upper = |id: &str| id.rsplit(':').next().unwrap_or(id).to_ascii_uppercase();
+    let mut out = format!("is:\n  ==: org.bukkit.inventory.ItemStack\n  v: {ITEM_DATA_VERSION}\n  type: {}\n", upper(&item.item));
+    if item.count > 1 {
+        let _ = writeln!(out, "  amount: {}", item.count);
+    }
+    if item.enchantments.is_empty() && item.stored_enchantments.is_empty() && item.potion.is_none() && item.name.is_none() {
+        return out;
+    }
+    let kind = if !item.stored_enchantments.is_empty() {
+        "ENCHANTED"
+    } else if item.potion.is_some() {
+        "POTION"
+    } else {
+        "UNSPECIFIC"
+    };
+    let _ = writeln!(out, "  meta:\n    ==: ItemMeta\n    meta-type: {kind}");
+    if let Some(name) = &item.name {
+        // Bukkit keeps a name as chat JSON. In YAML a single quote is doubled.
+        let json = serde_json::json!({ "text": name }).to_string();
+        let _ = writeln!(out, "    display-name: '{}'", json.replace('\'', "''"));
+    }
+    for (key, levels) in [("enchants", &item.enchantments), ("stored-enchants", &item.stored_enchantments)] {
+        if !levels.is_empty() {
+            let _ = writeln!(out, "    {key}:");
+            for (id, level) in levels {
+                let _ = writeln!(out, "      {}: {level}", upper(id));
+            }
+        }
+    }
+    if let Some(potion) = &item.potion {
+        let _ = writeln!(out, "    potion-type: {}", material_id(potion));
+    }
+    out
+}
+
 /// Reads a Bukkit `ItemMeta` into `item`. Returns false if it holds something that is
 /// not understood, which is then left out.
 fn item_meta(meta: &Value, item: &mut ChestItem) -> bool {
@@ -183,6 +226,22 @@ mod tests {
         assert!(understood);
         assert_eq!(item.count, 1);
         assert_eq!(item.enchantments, vec![("minecraft:unbreaking".to_string(), 3), ("minecraft:efficiency".to_string(), 5)]);
+        // Items are written the way they are read.
+        let plain = ChestItem { item: "minecraft:ice".into(), count: 2, ..Default::default() };
+        assert_eq!(item_as_bukkit_text(&plain), "is:\n  ==: org.bukkit.inventory.ItemStack\n  v: 4189\n  type: ICE\n  amount: 2\n");
+        let fancy = ChestItem {
+            item: "minecraft:diamond_hoe".into(),
+            count: 1,
+            enchantments: vec![("minecraft:unbreaking".into(), 3)],
+            name: Some("Bob's \"hoe\": #1".into()),
+            ..Default::default()
+        };
+        let book =
+            ChestItem { item: "minecraft:enchanted_book".into(), count: 1, stored_enchantments: vec![("minecraft:mending".into(), 1)], ..Default::default() };
+        let potion = ChestItem { item: "minecraft:potion".into(), count: 3, potion: Some("minecraft:long_weakness".into()), ..Default::default() };
+        for item in [plain, fancy, book, potion] {
+            assert_eq!(bukkit_item_text(&item_as_bukkit_text(&item)), Some((item, true)));
+        }
         assert_eq!(entity_id("PIG_ZOMBIE"), "minecraft:zombified_piglin");
         assert_eq!(entity_id("IRON_GOLEM"), "minecraft:iron_golem");
         assert_eq!(pretty("minecraft:iron_golem"), "Iron Golem");
