@@ -134,6 +134,19 @@ pub trait Addon: Send + Sync + Sized + 'static {
     fn request<G: GameMode>(&self, _bentobox: &BentoBox<G>, _key: &str, _island: &Island) -> Option<String> {
         None
     }
+
+    /// The placeholders the addon answers, as `(name, description)`, for the list admins
+    /// see. The name is without the game mode in front: `island_level`. See
+    /// [`crate::placeholders`].
+    fn placeholders(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    /// The value of the placeholder `name` (without the game mode in front) for a
+    /// viewer, or `None` if it is not one of the addon's.
+    fn placeholder<G: GameMode>(&self, _bentobox: &BentoBox<G>, _name: &str, _viewer: &crate::placeholders::Viewer) -> Option<String> {
+        None
+    }
 }
 
 /// An addon that does nothing. It stands in a tuple of addons for one that a build
@@ -195,6 +208,10 @@ pub trait AddonSet: Send + Sync + Sized + 'static {
     fn on_island_created<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island);
     fn on_island_removed<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island);
     fn request<G: GameMode>(&self, bentobox: &BentoBox<G>, key: &str, island: &Island) -> Option<String>;
+    /// Every addon's placeholders: see [`Addon::placeholders`].
+    fn placeholders(&self) -> Vec<(String, String)>;
+    /// The first addon's answer: see [`Addon::placeholder`].
+    fn placeholder<G: GameMode>(&self, bentobox: &BentoBox<G>, name: &str, viewer: &crate::placeholders::Viewer) -> Option<String>;
 }
 
 /// The part of `Addon:name` after the colon, if the name is that addon's.
@@ -328,6 +345,19 @@ macro_rules! addon_set {
             fn request<G: GameMode>(&self, bentobox: &BentoBox<G>, key: &str, island: &Island) -> Option<String> {
                 $(if let Some(answer) = self.$index.request(bentobox, key, island) {
                     return Some(answer);
+                })*
+                None
+            }
+
+            fn placeholders(&self) -> Vec<(String, String)> {
+                let mut all: Vec<(String, String)> = Vec::new();
+                $(all.extend(self.$index.placeholders());)*
+                all
+            }
+
+            fn placeholder<G: GameMode>(&self, bentobox: &BentoBox<G>, name: &str, viewer: &crate::placeholders::Viewer) -> Option<String> {
+                $(if let Some(value) = self.$index.placeholder(bentobox, name, viewer) {
+                    return Some(value);
                 })*
                 None
             }

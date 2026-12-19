@@ -213,7 +213,8 @@ impl<G: GameMode> BentoBox<G> {
     /// Sends the message for `key` to a user in their own language, as Java BentoBox's
     /// `User.sendMessage` does.
     pub fn tell<U: PlayerHandle>(&self, user: &U, key: &str, vars: &[(&str, &str)]) {
-        user.send_message(&self.tr(&user.locale(), key, vars));
+        // What an admin wrote into the message may hold placeholders.
+        user.send_message(&self.replace_placeholders(user, &self.tr(&user.locale(), key, vars)));
     }
 
     /// Checks whether `player` may do what `flag` guards at `pos`. On refusal the error is

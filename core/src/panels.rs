@@ -121,6 +121,8 @@ fn on_tab(tab: &str, flag: Flag) -> bool {
 impl<G: GameMode> BentoBox<G> {
     /// Shows a panel to a player.
     pub async fn open_panel<P: Platform>(&self, platform: &P, player: &P::Player, panel: Panel) {
+        let mut panel = panel;
+        self.fill_panel(player, &mut panel);
         // Showing it can close the panel the player had open, which forgets that one;
         // remember the new one afterwards.
         platform.show_panel(player, &panel).await;
