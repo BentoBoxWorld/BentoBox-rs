@@ -212,6 +212,8 @@ impl OneBlock {
             Entry::Mob { entity, underlying } => {
                 out.block = underlying;
                 out.spawn = Some(entity);
+                // The sound Java AOneBlock plays when a mob appears.
+                out.effects.push(Effect::Sound { at: block, sound: "minecraft:entity.enderman.teleport".into(), volume: 1.0, pitch: 2.0 });
             }
         }
         out.effects.extend(selection.phase.holograms.get(&selection.position).and_then(|text| self.hologram(center, text)));

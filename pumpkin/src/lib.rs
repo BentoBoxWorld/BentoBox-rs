@@ -116,6 +116,21 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
     };
     let bentobox = Arc::new(BentoBox::<G>::load(&env)?);
     bentobox.resume_deletions(&PumpkinPlatform { server: context.get_server() });
+    // Pumpkin shows players in a plugin world the main world's time of day while the
+    // plugin world keeps its own, which starts again at every restart. Mobs then burn in
+    // what players see as night. Until that is fixed, the game world follows the main
+    // world's clock.
+    let game_world = bentobox.game_mode.settings().world_name.clone();
+    scheduler::schedule_repeating_task(TIME_SYNC_TICKS, TIME_SYNC_TICKS, move |server| {
+        let game_world = game_world.clone();
+        async move {
+            let (Some(world), Some(main)) = (server.get_world_by_name(&game_world), main_world(&server, &game_world)) else { return };
+            let time = main.get_time_of_day();
+            if world.get_time_of_day().abs_diff(time) > TIME_SYNC_TICKS / 2 {
+                world.set_time_of_day(time);
+            }
+        }
+    });
     let gm = bentobox.game_mode.name().to_string();
     let settings = bentobox.game_mode.settings().clone();
 
@@ -192,7 +207,7 @@ impl Platform for PumpkinPlatform {
     type Player = PumpkinPlayer;
 
     fn world(&self, name: &str) -> Option<PumpkinWorld> {
-        self.server.get_world_by_name(name).map(|world| PumpkinWorld { world })
+        self.server.get_world_by_name(name).map(|world| PumpkinWorld { main: main_world(&self.server, name), world })
     }
 
     fn player(&self, id: &PlayerId) -> Option<PumpkinPlayer> {
@@ -233,6 +248,16 @@ const HOLOGRAM_TAG: &str = "bentobox_hologram";
 
 struct PumpkinWorld {
     world: World,
+    /// The server's main world, whose clock the game world follows.
+    main: Option<World>,
+}
+
+/// How often the game world's clock is checked against the main world's.
+const TIME_SYNC_TICKS: u64 = 100;
+
+/// The server's main overworld: the first overworld that is not the game world.
+fn main_world(server: &Server, game_world: &str) -> Option<World> {
+    server.get_all_worlds().into_iter().find(|w| w.get_dimension() == "minecraft:overworld" && w.get_name() != game_world)
 }
 
 fn chunk_range(min: (i32, i32), max: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
@@ -310,6 +335,10 @@ impl WorldAccess for PumpkinWorld {
     }
 
     fn set_time_of_day(&self, ticks: u64) {
+        // The game world follows the main world's clock (see `on_load`), so set that too.
+        if let Some(main) = &self.main {
+            main.set_time_of_day(ticks);
+        }
         self.world.set_time_of_day(ticks);
     }
 }
