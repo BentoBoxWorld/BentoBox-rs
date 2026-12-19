@@ -1,12 +1,19 @@
 //! A scripted player: joins the server and says what it saw.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use azalea::container::ContainerHandleRef;
+use azalea::core::direction::Direction;
+use azalea::entity::EntityKindComponent;
+use azalea::interact::BlockStatePredictionHandler;
 use azalea::protocol::common::optional_nbt_tag::OptionalNbtTag;
-use azalea::protocol::packets::game::{ClientboundGamePacket, ServerboundCustomClickAction};
+use azalea::protocol::common::sign_text_slot::SignTextSlot;
+use azalea::protocol::packets::game::s_interact::InteractionHand;
+use azalea::protocol::packets::game::s_use_item_on::BlockHit;
+use azalea::protocol::packets::game::{ClientboundGamePacket, ServerboundCustomClickAction, ServerboundSignUpdate, ServerboundUseItemOn};
 use azalea::protocol::simdnbt::owned::{Nbt, NbtCompound};
 use azalea::registry::data::Dialog;
 use azalea::registry::Holder;
@@ -24,6 +31,10 @@ struct Seen {
     dialogs: Vec<Vec<String>>,
     spawned: bool,
     deaths: u32,
+    /// Where the server last opened a sign editor for the bot.
+    sign_editor: Option<BlockPos>,
+    /// The data of the block entities the server has sent, such as a sign's text, as text.
+    block_entities: HashMap<BlockPos, String>,
 }
 
 pub struct Bot {
@@ -107,6 +118,20 @@ impl Bot {
                             if !text.is_empty() && seen.action_bar.last() != Some(&text) {
                                 println!("  [{who}] action bar: {text}");
                                 seen.action_bar.push(text);
+                            }
+                        }
+                        ClientboundGamePacket::OpenSignEditor(editor) => {
+                            println!("  [{who}] sees a sign editor at {:?}", editor.pos);
+                            seen.sign_editor = Some(editor.pos);
+                        }
+                        ClientboundGamePacket::BlockEntityData(data) => {
+                            seen.block_entities.insert(data.pos, format!("{:?}", data.tag));
+                        }
+                        ClientboundGamePacket::LevelChunkWithLight(chunk) => {
+                            for entity in &chunk.chunk_data.block_entities {
+                                let (x, z) = (i32::from(entity.packed_xz >> 4), i32::from(entity.packed_xz & 15));
+                                let pos = BlockPos::new(chunk.x * 16 + x, i32::from(entity.y as i16), chunk.z * 16 + z);
+                                seen.block_entities.insert(pos, format!("{:?}", entity.tag));
                             }
                         }
                         _ => {}
@@ -267,6 +292,108 @@ impl Bot {
         self.client.look_at(pos.center());
         tokio::time::timeout(Duration::from_secs(20), self.client.mine(pos)).await.unwrap_or_else(|_| panic!("{} could not mine {pos:?}", self.name));
         pause(500).await;
+    }
+
+    /// Puts items in the bot's inventory, as the console's `give` does. Into an empty
+    /// inventory they land in the hand.
+    pub async fn give(&self, item: &str, count: u32) {
+        console(&format!("give {} {item} {count}", self.name));
+        pause(1000).await;
+    }
+
+    /// How many of an item, such as `Apple`, the bot carries. Close any panel first: an
+    /// open panel's items are counted too.
+    pub fn count_of(&self, kind: &str) -> i32 {
+        let menu = self.client.menu().expect("the bot's inventory");
+        menu.slots().iter().filter(|stack| format!("{:?}", stack.kind()) == kind).map(|stack| stack.count()).sum()
+    }
+
+    /// Holds what is in this slot of the hotbar, from 0.
+    pub async fn hold(&self, slot: u8) {
+        self.client.set_selected_hotbar_slot(slot);
+        pause(300).await;
+    }
+
+    /// Uses what the bot holds on a face of a block, as a right click does: with a block
+    /// in the hand, that places it against the face.
+    pub async fn place_against(&self, against: BlockPos, face: Direction) {
+        println!("  [{}] right-clicks the {face:?} face of {against:?}", self.name);
+        let normal = face.normal();
+        let centre = against.center();
+        let location = Vec3::new(centre.x + f64::from(normal.x) * 0.5, centre.y + f64::from(normal.y) * 0.5, centre.z + f64::from(normal.z) * 0.5);
+        self.client.look_at(location);
+        pause(200).await;
+        let seq = self.client.ecs.write().get_mut::<BlockStatePredictionHandler>(self.client.entity).expect("the bot's block predictions").start_predicting();
+        let block_hit = BlockHit { block_pos: against, direction: face, location, inside: false, world_border: false };
+        self.client.write_packet(ServerboundUseItemOn { hand: InteractionHand::MainHand, block_hit, seq });
+        pause(500).await;
+    }
+
+    /// Places the sign the bot holds on top of a block and writes its front. The sign
+    /// stands on `on` and faces the bot. Returns where the sign is.
+    pub async fn place_sign(&self, on: BlockPos, lines: [&str; 4]) -> BlockPos {
+        self.write_sign(on, Direction::Up, lines).await
+    }
+
+    /// Writes the front of a sign that is already there, as a right click on it lets a
+    /// player do.
+    pub async fn edit_sign(&self, sign: BlockPos, lines: [&str; 4]) {
+        let edited = self.write_sign(sign, Direction::West, lines).await;
+        assert_eq!(edited, sign, "the editor is for the sign clicked");
+    }
+
+    /// Right-clicks a block and fills in the sign editor that opens.
+    async fn write_sign(&self, click: BlockPos, face: Direction, lines: [&str; 4]) -> BlockPos {
+        self.seen.lock().unwrap().sign_editor = None;
+        self.place_against(click, face).await;
+        let pos = self.wait("a sign editor", |seen| seen.sign_editor.take()).await;
+        println!("  [{}] writes {lines:?} on the sign at {pos:?}", self.name);
+        self.client.write_packet(ServerboundSignUpdate { pos, lines: lines.map(str::to_string), slot: SignTextSlot::Front });
+        pause(1000).await;
+        pos
+    }
+
+    /// What the server has said of the block entity there, such as the text and colours
+    /// of a sign, in NBT's debug form. Empty if it has said nothing.
+    pub fn block_entity(&self, pos: BlockPos) -> String {
+        self.seen.lock().unwrap().block_entities.get(&pos).cloned().unwrap_or_default()
+    }
+
+    /// Which way the bot looks: yaw from 0 to 360 (0 is south, 90 west), and pitch
+    /// (positive is down).
+    pub fn facing(&self) -> (f32, f32) {
+        let direction = self.client.direction().expect("the bot's direction");
+        (direction.y_rot().rem_euclid(360.0), direction.x_rot())
+    }
+
+    /// Hits the nearest entity of this kind, such as `Cow`. Panics if none is in sight.
+    pub fn attack_nearest(&self, kind: &str) {
+        let found = self.client.nearest_entity_by::<&EntityKindComponent, ()>(|found: &EntityKindComponent| format!("{:?}", found.0) == kind);
+        let entity = found.expect("the bot's world").unwrap_or_else(|| panic!("{} sees no {kind}", self.name));
+        println!("  [{}] hits a {kind}", self.name);
+        let _ = entity.look_at();
+        entity.attack();
+    }
+
+    /// The lines of the server's log.
+    pub fn server_log() -> String {
+        let path = std::env::var("BOT_LOG").expect("BOT_LOG is not set: use run.sh");
+        String::from_utf8_lossy(&std::fs::read(path).expect("the server's log")).into_owned()
+    }
+
+    /// Mines a block until it is gone, for blocks that do not come back.
+    pub async fn break_block(&self, pos: BlockPos) {
+        for attempt in 1..=3 {
+            self.mine(pos).await;
+            for _ in 0..20 {
+                if self.block_at(pos) == "Air" {
+                    println!("  [{}] broke {pos:?} at attempt {attempt}", self.name);
+                    return;
+                }
+                pause(100).await;
+            }
+        }
+        panic!("{} could not break the {} at {pos:?}", self.name, self.block_at(pos));
     }
 
     /// Waits a moment for the server to catch up.

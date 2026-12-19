@@ -292,6 +292,16 @@ cd bot-tests
   `bot-tests/target/server` on ports 25590 and 19190 in offline mode, so a server on the
   usual ports is left alone.
 - Scenarios are in `bot-tests/src/scenarios.rs`; what a bot can do is in `bot-tests/src/bot.rs`.
+- Besides commands, chat, panels and dialogs, a bot can be given items, place a block
+  against a face, place a sign and write or rewrite it, read what the server sent for a
+  sign (text and colours), break blocks, hit a mob or a player, and say where it stands
+  and which way it looks. Scenarios can type into the server's console and read its log.
+- What the scenarios cover: a new island and its magic block; the settings panel, its
+  tabs, hiding a flag as an admin and the world's settings; teams by dialog; visitors
+  kept from breaking blocks and from hurting mobs; PVP and locked islands; level, top ten
+  and the level report in the console; the challenges panel and completing a challenge
+  with items; warp signs (written, refused, warped to and broken); homes; reset; admin
+  commands; player counts and the spawn island; a BSkyBlock island and its End.
 - The bots use [Azalea](https://github.com/azalea-rs/azalea), which needs nightly Rust
   (pinned in `bot-tests/rust-toolchain.toml`) and speaks one Minecraft version at a time.
   When Pumpkin moves to a new Minecraft version, move the Azalea commit in
