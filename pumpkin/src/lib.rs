@@ -1043,6 +1043,15 @@ impl PlayerHandle for PumpkinUser {
         self.player.is_some()
     }
 
+    fn supports_dialogs(&self) -> bool {
+        self.player.as_ref().is_some_and(|player| player.as_java().is_some())
+    }
+
+    async fn held_item(&self) -> Option<String> {
+        let stack = self.player.as_ref()?.get_item_in_hand(Hand::Right)?;
+        Some(stack.get_registry_key().await).filter(|key| !key.is_empty() && !key.ends_with(":air"))
+    }
+
     fn locale(&self) -> String {
         self.player.as_ref().map_or_else(|| DEFAULT_LANGUAGE.to_string(), |p| p.get_locale())
     }
