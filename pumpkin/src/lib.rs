@@ -880,9 +880,9 @@ struct Presence<G: GameMode> {
 }
 
 impl<G: GameMode> EventHandler<PlayerLeaveEvent> for Presence<G> {
-    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerLeaveEvent>) {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerLeaveEvent>) {
         if let Ok(data) = event.get() {
-            self.bentobox.player_left(&PumpkinPlayer { player: data.player });
+            self.bentobox.player_left(&PumpkinPlatform { server }, &PumpkinPlayer { player: data.player });
         }
     }
 }

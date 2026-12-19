@@ -42,6 +42,8 @@ pub enum Action {
     SetHome,
     Reset,
     Team,
+    /// A command that changes one player's rank on the sender's island.
+    TeamRank(RankChange),
     TeamInvite,
     TeamAccept,
     TeamReject,
@@ -74,6 +76,18 @@ pub struct CommandSpec {
     /// the list get nothing.
     pub completes: Vec<Completes>,
     pub children: Vec<CommandSpec>,
+}
+
+/// The ways a team command changes a player's rank.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RankChange {
+    Trust,
+    Untrust,
+    Coop,
+    Uncoop,
+    Promote,
+    Demote,
+    SetOwner,
 }
 
 /// What tab completion offers for one argument of a command.
@@ -142,6 +156,13 @@ impl CommandSpec {
                 c("reject", "island.team.reject", true, Action::TeamReject).key("commands.island.team.invite.reject"),
                 c("leave", "island.team.leave", true, Action::TeamLeave),
                 c("kick", "island.team.kick", true, Action::TeamKick).completing(&[Completes::TeamMembers]),
+                c("trust", "island.team.trust", true, Action::TeamRank(RankChange::Trust)).completing(&[Completes::Players]),
+                c("untrust", "island.team.untrust", true, Action::TeamRank(RankChange::Untrust)).completing(&[Completes::Players]),
+                c("coop", "island.team.coop", true, Action::TeamRank(RankChange::Coop)).completing(&[Completes::Players]),
+                c("uncoop", "island.team.uncoop", true, Action::TeamRank(RankChange::Uncoop)).completing(&[Completes::Players]),
+                c("promote", "island.team.promote", true, Action::TeamRank(RankChange::Promote)).completing(&[Completes::TeamMembers]),
+                c("demote", "island.team.demote", true, Action::TeamRank(RankChange::Demote)).completing(&[Completes::TeamMembers]),
+                c("setowner", "island.team.setowner", true, Action::TeamRank(RankChange::SetOwner)).completing(&[Completes::TeamMembers]),
             ]),
             c("info", "island.info", false, Action::Info).completing(&[Completes::Players]),
             c("help", "island.help", false, Action::Help).key("commands.help"),
@@ -295,7 +316,7 @@ impl<G: GameMode> BentoBox<G> {
             Some(Completes::TeamMembers) => {
                 let me = user.id();
                 let island = self.island_of(&me);
-                island.map(|i| i.members.keys().filter(|m| **m != me).map(|m| self.name_of(m)).collect()).unwrap_or_default()
+                island.map(|i| i.team().filter(|m| **m != me).map(|m| self.name_of(m)).collect()).unwrap_or_default()
             }
             Some(Completes::GameMode) => match spec.action {
                 Action::GameMode(name) => self.game_mode.complete(name, index),
@@ -361,6 +382,7 @@ impl<G: GameMode> BentoBox<G> {
             Action::TeamLeave => self.team_leave(call),
             Action::TeamKick => self.team_kick(call),
             Action::Help => self.help(root, call).await,
+            Action::TeamRank(change) => self.team_rank(call, change),
             Action::Info => self.info(call, false),
             Action::AdminInfo => self.info(call, true),
             Action::AdminDelete => self.admin_delete(call).await,
@@ -439,13 +461,32 @@ impl<G: GameMode> BentoBox<G> {
 
     /// Call when a player leaves the server. If they are in the game world, where they
     /// stand is saved so that [`player_joined`](Self::player_joined) can put them back.
-    pub fn player_left<U: PlayerHandle>(&self, player: &U) {
+    pub fn player_left<P: Platform>(&self, platform: &P, player: &P::Player) {
         self.remember(player);
+        self.drop_coops_if_team_gone(platform, &player.id());
         let here = (player.world() == self.game_mode.settings().world_name).then(|| player.position());
         let mut players = self.players.lock().unwrap();
         if let Some(record) = players.get_mut(&player.id()).filter(|r| r.logout_location != here) {
             record.logout_location = here;
             let _ = storage::save(&*self.storage, PLAYERS, &record.unique_id.0, record);
+        }
+    }
+
+    /// As in Java BentoBox, coop players lose their rank when the last member of the
+    /// island's team logs off. `leaving` is the player on their way out.
+    fn drop_coops_if_team_gone<P: Platform>(&self, platform: &P, leaving: &PlayerId) {
+        let Some(mut island) = self.island_of(leaving) else { return };
+        let coops: Vec<PlayerId> =
+            island.members.iter().filter(|(_, rank)| **rank == RanksManager::COOP_RANK).map(|(p, _)| p.clone()).collect();
+        if coops.is_empty() || island.team().any(|m| m != leaving && platform.player(m).is_some()) {
+            return;
+        }
+        let owner = island.owner.as_ref().map(|o| self.name_of(o)).unwrap_or_default();
+        island.members.retain(|_, rank| *rank != RanksManager::COOP_RANK);
+        if self.save_island(island).is_ok() {
+            for coop in coops.iter().filter_map(|c| platform.player(c)) {
+                self.tell(&coop, "commands.island.team.uncoop.all-members-logged-off", &[("name", &owner)]);
+            }
         }
     }
 
@@ -570,12 +611,12 @@ impl<G: GameMode> BentoBox<G> {
             return Err(Fail::Usage);
         }
         let island = self.own_island(&call.user.id())?;
-        let online = island.members.keys().filter(|m| call.platform.player(m).is_some()).count();
+        let online = island.team().filter(|m| call.platform.player(m).is_some()).count();
         self.tell(
             call.user,
             "commands.island.team.info.header",
             &[
-                ("total", &island.members.len().to_string()),
+                ("total", &island.team().count().to_string()),
                 ("max", &self.game_mode.settings().max_team_size.to_string()),
                 ("online", &online.to_string()),
             ],
@@ -611,7 +652,7 @@ impl<G: GameMode> BentoBox<G> {
         let [name] = call.args else { return Err(Fail::Usage) };
         let id = call.user.id();
         let island = self.owned_island(&id)?;
-        if island.members.len() >= self.game_mode.settings().max_team_size {
+        if island.team().count() >= self.game_mode.settings().max_team_size {
             return Err(Fail::key("commands.island.team.invite.errors.island-is-full", &[]));
         }
         let Some(target) = call.platform.player_by_name(name) else {
@@ -622,7 +663,7 @@ impl<G: GameMode> BentoBox<G> {
         if target_id == id {
             return Err(Fail::key("commands.island.team.invite.errors.cannot-invite-self", &[]));
         }
-        if island.members.contains_key(&target_id) {
+        if island.is_team_member(&target_id) {
             return Err(Fail::key("commands.island.team.invite.errors.already-on-team", &[]));
         }
         self.invites.lock().unwrap().insert(target_id, Invite { island_id: island.unique_id, inviter: id });
@@ -644,12 +685,12 @@ impl<G: GameMode> BentoBox<G> {
         let no_invite = || Fail::key("commands.island.team.invite.errors.none-invited-you", &[]);
         let invite = self.invites.lock().unwrap().get(&id).cloned().ok_or_else(no_invite)?;
         let mut island = self.islands.lock().unwrap().get(&invite.island_id).cloned().ok_or_else(no_invite)?;
-        if island.members.len() >= self.game_mode.settings().max_team_size {
+        if island.team().count() >= self.game_mode.settings().max_team_size {
             return Err(Fail::key("commands.island.team.invite.errors.island-is-full", &[]));
         }
         // Joining a team means giving up your own island.
         if let Some(old) = self.island_of(&id) {
-            if old.owner.as_ref() != Some(&id) || old.members.len() > 1 {
+            if old.owner.as_ref() != Some(&id) || old.team().count() > 1 {
                 return Err(Fail::key("commands.island.team.invite.errors.you-already-are-in-team", &[]));
             }
             self.ask_confirmation(&call, Some("commands.island.team.invite.accept.confirmation"))?;
@@ -707,7 +748,7 @@ impl<G: GameMode> BentoBox<G> {
         let [name] = call.args else { return Err(Fail::Usage) };
         let id = call.user.id();
         let mut island = self.owned_island(&id)?;
-        let found = island.members.keys().find(|m| self.name_of(m).eq_ignore_ascii_case(name)).cloned();
+        let found = island.team().find(|m| self.name_of(m).eq_ignore_ascii_case(name)).cloned();
         let Some(target) = found else {
             return Err(Fail::key("general.errors.not-in-team", &[]));
         };
@@ -722,6 +763,81 @@ impl<G: GameMode> BentoBox<G> {
             let vars = [("name", call.user.name()), ("gamemode", self.game_mode.settings().friendly_name.clone())];
             let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
             self.tell(&kicked, "commands.island.team.kick.player-kicked", &vars);
+        }
+        Ok(())
+    }
+
+    /// Trust, coop, promote and their opposites, and handing the island over: each changes
+    /// one named player's rank on the sender's island, with Java BentoBox's checks.
+    fn team_rank<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>, change: RankChange) -> Result<(), Fail> {
+        use RankChange::*;
+        use RanksManager as R;
+        let [name] = call.args else { return Err(Fail::Usage) };
+        let id = call.user.id();
+        let mut island = self.own_island(&id)?;
+        let team = |key: &str| format!("commands.island.team.{key}");
+        let fail = |key: &str| Err(Fail::key(&team(key), &[]));
+        if matches!(change, Promote | Demote | SetOwner) && island.team().count() < 2 {
+            return Err(Fail::key("general.errors.no-team", &[]));
+        }
+        // These commands are for the owner unless the island's settings say otherwise,
+        // and those settings do not exist yet.
+        let my_rank = island.rank_of(&id);
+        if change == SetOwner && my_rank < R::OWNER_RANK {
+            return Err(Fail::key("general.errors.not-owner", &[]));
+        }
+        if my_rank < R::OWNER_RANK {
+            return Err(Fail::key("general.errors.insufficient-rank", &[("rank", &self.rank_name(&call.user.locale(), my_rank))]));
+        }
+        let target = self.id_of(name)?;
+        let rank = island.rank_of(&target);
+        let member = island.is_team_member(&target);
+        let itself = target == id;
+        // The new rank (None takes the player's rank away), and what to tell the two of them.
+        let (new_rank, told_sender, told_target) = match change {
+            Trust if itself => return fail("trust.trust-in-yourself"),
+            Trust if rank >= R::TRUSTED_RANK => return fail("trust.player-already-trusted"),
+            Trust => (Some(R::TRUSTED_RANK), "trust.success", Some("trust.you-are-trusted")),
+            Coop if itself => return fail("coop.cannot-coop-yourself"),
+            Coop if rank > R::VISITOR_RANK => return fail("coop.already-has-rank"),
+            Coop => (Some(R::COOP_RANK), "coop.success", Some("coop.you-are-a-coop-member")),
+            Untrust if itself => return fail("untrust.cannot-untrust-yourself"),
+            Untrust if member => return fail("untrust.cannot-untrust-member"),
+            Untrust if rank != R::TRUSTED_RANK => return fail("untrust.player-not-trusted"),
+            Untrust => (None, "untrust.success", Some("untrust.you-are-no-longer-trusted")),
+            Uncoop if itself => return fail("uncoop.cannot-uncoop-yourself"),
+            Uncoop if member => return fail("uncoop.cannot-uncoop-member"),
+            Uncoop if rank != R::COOP_RANK => return fail("uncoop.player-not-cooped"),
+            Uncoop => (None, "uncoop.success", Some("uncoop.you-are-no-longer-a-coop-member")),
+            Promote if !member => return fail("promote.errors.must-be-member"),
+            Promote if itself => return fail("promote.errors.cant-promote-yourself"),
+            Promote if rank >= my_rank => return fail("promote.errors.cant-promote"),
+            // The ranks of a team are member and sub-owner; promotion stops short of owner.
+            Promote if rank >= R::SUB_OWNER_RANK => return fail("promote.failure"),
+            Promote => (Some(R::SUB_OWNER_RANK), "promote.success", None),
+            Demote if !member => return fail("demote.errors.must-be-member"),
+            Demote if itself => return fail("demote.errors.cant-demote-yourself"),
+            Demote if rank >= my_rank => return fail("demote.errors.cant-demote"),
+            Demote if rank <= R::MEMBER_RANK => return fail("demote.failure"),
+            Demote => (Some(R::MEMBER_RANK), "demote.success", None),
+            SetOwner if itself => return fail("setowner.errors.cant-transfer-to-yourself"),
+            SetOwner if !member => return fail("setowner.errors.target-is-not-member"),
+            SetOwner => (Some(R::OWNER_RANK), "setowner.name-is-the-owner", Some("setowner.you-are-the-owner")),
+        };
+        match new_rank {
+            Some(rank) => island.members.insert(target.clone(), rank),
+            None => island.members.remove(&target),
+        };
+        if change == SetOwner {
+            // As in Java BentoBox, the old owner stays on as sub-owner.
+            island.members.insert(id.clone(), R::SUB_OWNER_RANK);
+            island.owner = Some(target.clone());
+        }
+        self.save_island(island)?;
+        let rank_name = self.rank_name(&call.user.locale(), new_rank.unwrap_or(R::VISITOR_RANK));
+        self.tell(call.user, &team(told_sender), &[("name", &self.name_of(&target)), ("rank", &rank_name)]);
+        if let (Some(key), Some(target)) = (told_target, call.platform.player(&target)) {
+            self.tell(&target, &team(key), &[("name", &call.user.name())]);
         }
         Ok(())
     }

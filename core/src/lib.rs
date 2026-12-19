@@ -23,7 +23,7 @@ pub mod types;
 mod tests;
 
 pub use bentobox::BentoBox;
-pub use commands::{Action, CommandCall, CommandSpec, Completes, Fail, Root};
+pub use commands::{Action, CommandCall, CommandSpec, Completes, Fail, RankChange, Root};
 pub use effects::{Effect, set_biome_around};
 pub use flags::Flag;
 pub use gamemode::{BreakOutcome, ChestItem, Env, GameMode, Replacement, WorldSettings};

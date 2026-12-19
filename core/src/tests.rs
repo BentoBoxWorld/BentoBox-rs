@@ -700,8 +700,8 @@ fn players_who_log_out_in_the_game_world_are_put_back_when_they_join() {
     // Alice leaves from her island; Bob leaves from another world.
     *alice.at.borrow_mut() = Some(("test_world".into(), [3.5, 125.0, -2.5]));
     *bob.at.borrow_mut() = Some(("world".into(), [100.0, 64.0, 100.0]));
-    bb.player_left(&alice);
-    bb.player_left(&bob);
+    bb.player_left(&platform, &alice);
+    bb.player_left(&platform, &bob);
 
     // After a restart both join in the default world, where the server puts them.
     let bb = bentobox(storage);
@@ -714,7 +714,7 @@ fn players_who_log_out_in_the_game_world_are_put_back_when_they_join() {
     assert_eq!(bob.at.borrow().as_ref().unwrap().0, "world", "bob is left where the server put him");
 
     // If the island is gone by then, the player is not sent into the void.
-    bb.player_left(&alice);
+    bb.player_left(&platform, &alice);
     let island = bb.islands.lock().unwrap().island_of("Test", &PlayerId("alice".into())).unwrap().clone();
     bb.islands.lock().unwrap().delete_island(&island.unique_id).unwrap();
     *alice.at.borrow_mut() = Some(("world".into(), [0.0, 64.0, 0.0]));
@@ -906,6 +906,59 @@ fn commands_run_as_console_or_player_with_names_filled_in() {
     assert_eq!(*platform.commands.borrow(), ["LOG Island range updated to 10."]);
     assert_eq!(bb.islands.lock().unwrap().island_of("Test", &bob.id()).unwrap().protection_range, 10);
     assert!(bob.heard().contains("home"), "{}", bob.heard());
+}
+
+#[test]
+fn ranks_are_given_and_taken_with_the_team_commands() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let carol = platform.join("carol");
+    run(&bb, &platform, &carol, &["team"]); // so that her name is known
+    let rank = |name: &str| bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().rank_of(&PlayerId(name.into()));
+    let team = |user: &FakePlayer, command: &str, name: &str| run(&bb, &platform, user, &["team", command, name]);
+
+    // Trust and coop give a rank without making someone part of the team.
+    assert_eq!(team(&alice, "trust", "alice"), "Trust in yourself!");
+    assert_eq!(team(&alice, "trust", "carol"), "You trusted carol.");
+    assert_eq!(carol.last_message(), "You are trusted by alice!");
+    assert_eq!(rank("carol"), RanksManager::TRUSTED_RANK);
+    assert_eq!(team(&alice, "trust", "carol"), "Player is already trusted!");
+    assert_eq!(team(&alice, "coop", "carol"), "Player already has a rank!");
+    assert!(run(&bb, &platform, &alice, &["team"]).len() > 0);
+    assert!(alice.heard().contains("Members: 1/4"), "a trusted player is not a team member: {}", alice.heard());
+    assert_eq!(team(&alice, "uncoop", "carol"), "Player is not cooped!");
+    assert_eq!(team(&alice, "untrust", "carol"), "carol is no longer trusted on your island.");
+    assert_eq!(rank("carol"), RanksManager::VISITOR_RANK);
+    assert_eq!(team(&alice, "coop", "carol"), "You cooped carol.");
+    assert_eq!(rank("carol"), RanksManager::COOP_RANK);
+
+    // Promotion needs a team, and stops short of owner.
+    assert_eq!(team(&alice, "promote", "carol"), "You do not have a team!");
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    assert_eq!(team(&alice, "promote", "carol"), "Player must be an island member!");
+    assert_eq!(team(&alice, "demote", "bob"), "Player cannot be demoted any further!");
+    assert_eq!(team(&alice, "promote", "bob"), "Promoted bob to Sub-Owner");
+    assert_eq!(team(&alice, "promote", "bob"), "Player cannot be promoted any further!");
+    assert_eq!(team(&bob, "demote", "alice"), "Your rank is not high enough to do that! (Sub-Owner)");
+    assert_eq!(team(&alice, "demote", "bob"), "Demoted bob to Member");
+
+    // Handing the island over leaves the old owner as sub-owner.
+    assert_eq!(team(&bob, "setowner", "alice"), "You are not the owner of the island!");
+    assert_eq!(team(&alice, "setowner", "carol"), "That player is not part of your island team!");
+    assert_eq!(team(&alice, "setowner", "bob"), "bob is now the island owner!");
+    assert_eq!(bob.last_message(), "You are now the island owner!");
+    let island = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();
+    assert_eq!((island.owner, rank("alice"), rank("bob")), (Some(bob.id()), RanksManager::SUB_OWNER_RANK, RanksManager::OWNER_RANK));
+
+    // Coop lasts only while someone of the team is online.
+    platform.online.borrow_mut().retain(|p| p.id != "alice");
+    bb.player_left(&platform, &alice);
+    assert_eq!(rank("carol"), RanksManager::COOP_RANK, "bob is still online");
+    platform.online.borrow_mut().retain(|p| p.id != "bob");
+    bb.player_left(&platform, &bob);
+    assert_eq!(rank("carol"), RanksManager::VISITOR_RANK);
+    assert!(carol.last_message().contains("logged off"), "{}", carol.last_message());
 }
 
 #[test]

@@ -58,6 +58,12 @@ impl Island {
         self.rank_of(player) >= needed
     }
 
+    /// The team: the owner and everyone of member rank and above. Trusted and coop
+    /// players have a rank here but are not in the team.
+    pub fn team(&self) -> impl Iterator<Item = &PlayerId> {
+        self.members.iter().filter(|(_, rank)| **rank >= RanksManager::MEMBER_RANK).map(|(player, _)| player)
+    }
+
     /// True for the owner and team members (member rank and above).
     pub fn is_team_member(&self, player: &PlayerId) -> bool {
         self.rank_of(player) >= RanksManager::MEMBER_RANK
