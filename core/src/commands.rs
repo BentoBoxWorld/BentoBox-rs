@@ -198,6 +198,9 @@ pub(crate) const PLAYERS: &str = "Players";
 pub(crate) struct PlayerRecord {
     pub unique_id: PlayerId,
     pub player_name: String,
+    /// Where the player was when they left the server, if that was in the game world.
+    #[serde(default)]
+    pub logout_location: Option<[f64; 3]>,
 }
 
 /// An invitation to join a team, waiting for an answer. Invitations are not saved.
@@ -350,24 +353,69 @@ impl<G: GameMode> BentoBox<G> {
     /// Records the player's name for later.
     fn remember<U: PlayerHandle>(&self, player: &U) {
         let (id, name) = (player.id(), player.name());
-        let mut names = self.names.lock().unwrap();
-        if names.get(&id) != Some(&name) {
-            let record = PlayerRecord { unique_id: id.clone(), player_name: name.clone() };
+        let mut players = self.players.lock().unwrap();
+        if players.get(&id).map(|p| &p.player_name) != Some(&name) {
+            let record = players.entry(id.clone()).or_insert_with(|| PlayerRecord {
+                unique_id: id.clone(),
+                player_name: String::new(),
+                logout_location: None,
+            });
+            record.player_name = name;
             // Losing a name only costs a nicer message later.
-            let _ = storage::save(&*self.storage, PLAYERS, &id.0, &record);
-            names.insert(id, name);
+            let _ = storage::save(&*self.storage, PLAYERS, &id.0, record);
         }
+    }
+
+    /// Call when a player leaves the server. If they are in the game world, where they
+    /// stand is saved so that [`player_joined`](Self::player_joined) can put them back.
+    pub fn player_left<U: PlayerHandle>(&self, player: &U) {
+        self.remember(player);
+        let here = (player.world() == self.game_mode.settings().world_name).then(|| player.position());
+        let mut players = self.players.lock().unwrap();
+        if let Some(record) = players.get_mut(&player.id()).filter(|r| r.logout_location != here) {
+            record.logout_location = here;
+            let _ = storage::save(&*self.storage, PLAYERS, &record.unique_id.0, record);
+        }
+    }
+
+    /// Call when a player joins the server. A player who left from the game world is put
+    /// back where they were, as long as an island is still there. Servers do not always
+    /// remember which world a player was in.
+    pub fn player_joined<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player) {
+        self.remember(player);
+        let id = player.id();
+        let Some(at) = self.players.lock().unwrap().get(&id).and_then(|r| r.logout_location) else { return };
+        let world = self.game_mode.settings().world_name.clone();
+        let block = crate::types::BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
+        let on_an_island = {
+            let islands = self.islands.lock().unwrap();
+            islands.island_at(&world, block.x, block.z, self.game_mode.settings()).is_some()
+        };
+        if !on_an_island {
+            return;
+        }
+        // On a later tick: the join is not finished while this callback runs.
+        platform.run_later(
+            1,
+            Box::new(move |platform: P| {
+                Box::pin(async move {
+                    if let Some(player) = platform.player(&id) {
+                        let _ = platform.teleport(&player, &world, at).await;
+                    }
+                })
+            }),
+        );
     }
 
     /// The player's last known name, or their id if they have never been seen.
     pub fn name_of(&self, id: &PlayerId) -> String {
-        self.names.lock().unwrap().get(id).cloned().unwrap_or_else(|| id.0.clone())
+        self.players.lock().unwrap().get(id).map_or_else(|| id.0.clone(), |p| p.player_name.clone())
     }
 
     /// The id of a player seen before, by name, ignoring case.
     fn id_of(&self, name: &str) -> Result<PlayerId, Fail> {
-        let names = self.names.lock().unwrap();
-        let found = names.iter().find(|(_, n)| n.eq_ignore_ascii_case(name)).map(|(id, _)| id.clone());
+        let players = self.players.lock().unwrap();
+        let found = players.values().find(|p| p.player_name.eq_ignore_ascii_case(name)).map(|p| p.unique_id.clone());
         found.ok_or_else(|| Fail::key("general.errors.unknown-player", &[("name", name)]))
     }
 

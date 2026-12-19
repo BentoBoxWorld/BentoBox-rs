@@ -642,6 +642,35 @@ fn admins_can_inspect_resize_and_delete_islands_from_the_console() {
 }
 
 #[test]
+fn players_who_log_out_in_the_game_world_are_put_back_when_they_join() {
+    let (bb, platform, alice, bob, storage) = two_islands();
+    // Alice leaves from her island; Bob leaves from another world.
+    *alice.at.borrow_mut() = Some(("test_world".into(), [3.5, 125.0, -2.5]));
+    *bob.at.borrow_mut() = Some(("world".into(), [100.0, 64.0, 100.0]));
+    bb.player_left(&alice);
+    bb.player_left(&bob);
+
+    // After a restart both join in the default world, where the server puts them.
+    let bb = bentobox(storage);
+    for p in [&alice, &bob] {
+        *p.at.borrow_mut() = Some(("world".into(), [0.0, 64.0, 0.0]));
+        bb.player_joined(&platform, p);
+    }
+    platform.run_ticks();
+    assert_eq!(*alice.at.borrow(), Some(("test_world".to_string(), [3.5, 125.0, -2.5])));
+    assert_eq!(bob.at.borrow().as_ref().unwrap().0, "world", "bob is left where the server put him");
+
+    // If the island is gone by then, the player is not sent into the void.
+    bb.player_left(&alice);
+    let island = bb.islands.lock().unwrap().island_of("Test", &PlayerId("alice".into())).unwrap().clone();
+    bb.islands.lock().unwrap().delete_island(&island.unique_id).unwrap();
+    *alice.at.borrow_mut() = Some(("world".into(), [0.0, 64.0, 0.0]));
+    bb.player_joined(&platform, &alice);
+    platform.run_ticks();
+    assert_eq!(alice.at.borrow().as_ref().unwrap().0, "world");
+}
+
+#[test]
 fn json_file_storage_round_trips_and_rejects_bad_keys() {
     let dir = std::env::temp_dir().join(format!("bentobox-core-test-{}", std::process::id()));
     let s = JsonFileStorage::new(&dir);

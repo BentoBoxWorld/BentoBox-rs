@@ -17,7 +17,8 @@ use pumpkin_plugin_api::commands::CommandHandler;
 use pumpkin_plugin_api::events::{
     BlockBreakEvent, BlockExplodeEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent,
     BlockPlaceEvent, EntityChangeBlockEvent, EntityExplodeEvent, EventHandler, EventPriority, EventRef,
-    PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, PlayerSpawnLocationEvent,
+    PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
+    PlayerSpawnLocationEvent,
 };
 use pumpkin_plugin_api::host::event::InteractAction;
 use pumpkin_plugin_api::host::permission::PermissionLevel;
@@ -147,6 +148,8 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
     context.register_event_handler(PhysicsHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(ChangeBlockHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(RespawnHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler::<PlayerJoinEvent, _>(Presence { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler::<PlayerLeaveEvent, _>(Presence { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     // Protection runs first, so nothing else acts on an event that is going to be refused.
     macro_rules! protect {
         ($($event:ty),*) => {$(
@@ -610,6 +613,28 @@ impl<G: GameMode> EventHandler<EntityChangeBlockEvent> for ChangeBlockHandler<G>
         let pos = BlockPos::new(data.block_pos.x, data.block_pos.y, data.block_pos.z);
         if !data.cancelled && self.bentobox.is_fixed_block(&world, pos) {
             let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+/// Puts players back in the game world when they rejoin. Pumpkin saves only a player's
+/// dimension, so everyone joins in the default world, whichever world they left from.
+struct Presence<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+}
+
+impl<G: GameMode> EventHandler<PlayerLeaveEvent> for Presence<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerLeaveEvent>) {
+        if let Ok(data) = event.get() {
+            self.bentobox.player_left(&PumpkinPlayer { player: data.player });
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<PlayerJoinEvent> for Presence<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerJoinEvent>) {
+        if let Ok(data) = event.get() {
+            self.bentobox.player_joined(&PumpkinPlatform { server }, &PumpkinPlayer { player: data.player });
         }
     }
 }

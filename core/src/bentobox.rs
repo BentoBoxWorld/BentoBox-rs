@@ -19,8 +19,8 @@ pub struct BentoBox<G: GameMode> {
     /// Players whose island command is still in progress.
     busy: Mutex<HashSet<PlayerId>>,
     pub(crate) storage: Arc<dyn Storage>,
-    /// Last known names of players.
-    pub(crate) names: Mutex<HashMap<PlayerId, String>>,
+    /// What is remembered about players: their last known name and where they logged out.
+    pub(crate) players: Mutex<HashMap<PlayerId, PlayerRecord>>,
     /// Team invitations waiting for an answer, by invited player.
     pub(crate) invites: Mutex<HashMap<PlayerId, Invite>>,
     /// Commands waiting to be confirmed, by sender.
@@ -51,10 +51,10 @@ impl<G: GameMode> BentoBox<G> {
     /// Loads saved islands and the game mode.
     pub fn load(env: &Env) -> Result<Self, String> {
         let storage: Arc<dyn Storage> = env.storage.clone();
-        let names = crate::storage::load_all::<PlayerRecord>(&*storage, PLAYERS)
+        let players = crate::storage::load_all::<PlayerRecord>(&*storage, PLAYERS)
             .map_err(|e| format!("loading player names: {e}"))?
             .into_iter()
-            .map(|p| (p.unique_id, p.player_name))
+            .map(|p| (p.unique_id.clone(), p))
             .collect();
         let game_mode = G::load(env)?;
         // Shipped locale files first, then the copies an admin may have edited on disk.
@@ -89,7 +89,7 @@ impl<G: GameMode> BentoBox<G> {
         }
         Ok(Self {
             storage: storage.clone(),
-            names: Mutex::new(names),
+            players: Mutex::new(players),
             invites: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
             player_commands: CommandSpec::player_root().extended(game_mode.commands(Root::Player)),
