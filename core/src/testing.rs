@@ -108,6 +108,25 @@ impl WorldAccess for FakeWorld {
         }
         counts
     }
+    fn count_blocks_in(&self, min: BlockPos, max: BlockPos) -> HashMap<String, u64> {
+        let mut counts = HashMap::new();
+        for (pos, block) in self.blocks.borrow().iter() {
+            let inside = (min.x..=max.x).contains(&pos.x) && (min.y..=max.y).contains(&pos.y) && (min.z..=max.z).contains(&pos.z);
+            if inside && block != "minecraft:air" {
+                *counts.entry(block.clone()).or_default() += 1;
+            }
+        }
+        counts
+    }
+    fn count_entities(&self, min: [f64; 3], max: [f64; 3]) -> HashMap<String, u32> {
+        let mut counts = HashMap::new();
+        for mob in self.mobs.borrow().iter().filter(|mob| mob.alive) {
+            if (0..3).all(|i| mob.pos[i] >= min[i] && mob.pos[i] <= max[i]) {
+                *counts.entry(mob.spec.kind.clone()).or_default() += 1;
+            }
+        }
+        counts
+    }
     fn is_peaceful(&self) -> bool {
         self.peaceful
     }
@@ -168,6 +187,16 @@ pub struct FakePlayer {
     pub action_bars: Rc<RefCell<Vec<String>>>,
     /// What the player holds.
     pub held: Rc<RefCell<Option<String>>>,
+    /// What the player carries: how many of each item.
+    pub items: Rc<RefCell<HashMap<String, u32>>>,
+    /// Items given with enchantments, a potion or a name.
+    pub special_items: Rc<RefCell<Vec<crate::gamemode::ChestItem>>>,
+    /// Experience points.
+    pub xp: Rc<RefCell<i32>>,
+    /// Statistics by Bukkit name.
+    pub stats: Rc<RefCell<HashMap<String, i64>>>,
+    /// Titles shown, as `title|subtitle`.
+    pub titles: Rc<RefCell<Vec<String>>>,
 }
 
 impl FakePlayer {
@@ -219,6 +248,34 @@ impl PlayerHandle for FakePlayer {
     }
     async fn held_item(&self) -> Option<String> {
         self.held.borrow().clone()
+    }
+    async fn count_item(&self, item: &str) -> u32 {
+        self.items.borrow().get(item).copied().unwrap_or(0)
+    }
+    async fn take_item(&self, item: &str, count: u32) -> u32 {
+        let mut items = self.items.borrow_mut();
+        let have = items.entry(item.to_string()).or_default();
+        let taken = count.min(*have);
+        *have -= taken;
+        taken
+    }
+    async fn give_item(&self, item: &crate::gamemode::ChestItem) {
+        *self.items.borrow_mut().entry(item.item.clone()).or_default() += u32::from(item.count);
+        if !item.enchantments.is_empty() || !item.stored_enchantments.is_empty() || item.potion.is_some() || item.name.is_some() {
+            self.special_items.borrow_mut().push(item.clone());
+        }
+    }
+    fn experience(&self) -> i32 {
+        *self.xp.borrow()
+    }
+    async fn add_experience(&self, points: i32) {
+        *self.xp.borrow_mut() += points;
+    }
+    fn statistic(&self, name: &str) -> Option<i64> {
+        self.stats.borrow().get(name).copied()
+    }
+    fn show_title(&self, title: &str, subtitle: &str, _stay: u32) {
+        self.titles.borrow_mut().push(format!("{title}|{subtitle}"));
     }
     fn position(&self) -> [f64; 3] {
         self.at.borrow().as_ref().map_or([0.0; 3], |at| at.1)

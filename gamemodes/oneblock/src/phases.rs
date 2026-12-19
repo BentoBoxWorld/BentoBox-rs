@@ -136,11 +136,7 @@ pub enum Requirement {
     Level(i64),
 }
 
-/// `GRASS_BLOCK` or `minecraft:grass_block` to `minecraft:grass_block`.
-pub fn material_id(name: &str) -> String {
-    let lower = name.trim().to_ascii_lowercase();
-    if lower.contains(':') { lower } else { format!("minecraft:{lower}") }
-}
+pub use bentobox_core::items::{enchantment_id, material_id};
 
 fn as_u64(v: &Value) -> Option<u64> {
     match v {
@@ -356,22 +352,9 @@ impl Loader<'_> {
             let mut items = Vec::new();
             if let Some(Value::Mapping(contents)) = chest.get("contents") {
                 for (slot, stack) in contents {
-                    // Bukkit has written item stacks two ways: `type`/`amount` and `id`/`count`.
-                    let item = stack.get("type").or_else(|| stack.get("id")).and_then(as_str);
-                    let count = stack.get("amount").or_else(|| stack.get("count")).and_then(as_u64).unwrap_or(1);
-                    let (Some(slot), Some(item)) = (as_u64(slot), item) else { continue };
-                    let mut out = ChestItem {
-                        slot: slot as u32,
-                        item: material_id(&item),
-                        count: count.clamp(1, 99) as u8,
-                        ..Default::default()
-                    };
-                    if stack.get("components").is_some() {
-                        unsupported += 1;
-                    }
-                    if let Some(meta) = stack.get("meta") {
-                        unsupported += usize::from(!Self::item_meta(meta, &mut out));
-                    }
+                    let (Some(slot), Some((mut out, understood))) = (as_u64(slot), bentobox_core::items::bukkit_item(stack)) else { continue };
+                    out.slot = slot as u32;
+                    unsupported += usize::from(!understood);
                     items.push(out);
                 }
             }
@@ -380,87 +363,6 @@ impl Loader<'_> {
         if unsupported > 0 {
             self.warn(file, format!("{unsupported} chest items have extra data that is not applied yet"));
         }
-    }
-
-    /// Reads a Bukkit `ItemMeta` into `item`. Returns false if it holds something that is
-    /// not understood, which is then left out.
-    fn item_meta(meta: &Value, item: &mut ChestItem) -> bool {
-        let Value::Mapping(map) = meta else { return false };
-        let enchants = |v: &Value| match v {
-            Value::Mapping(m) => {
-                m.iter().filter_map(|(k, level)| Some((enchantment_id(&as_str(k)?), as_u64(level)? as u32))).collect()
-            }
-            _ => Vec::new(),
-        };
-        let mut understood = true;
-        for (key, value) in map {
-            match as_str(key).as_deref() {
-                Some("==" | "meta-type" | "repair-cost") => {}
-                Some("enchants") => item.enchantments = enchants(value),
-                Some("stored-enchants") => item.stored_enchantments = enchants(value),
-                Some("potion-type") => item.potion = as_str(value).map(|p| material_id(&p)),
-                Some("display-name") => item.name = as_str(value).map(|n| plain_text(&n)),
-                _ => understood = false,
-            }
-        }
-        understood
-    }
-}
-
-/// Bukkit's enchantment names where they differ from Minecraft's ids.
-pub fn enchantment_id(bukkit: &str) -> String {
-    let lower = bukkit.trim().to_ascii_lowercase();
-    let lower = lower.strip_prefix("minecraft:").unwrap_or(&lower);
-    let id = match lower {
-        "protection_environmental" => "protection",
-        "protection_fire" => "fire_protection",
-        "protection_fall" => "feather_falling",
-        "protection_explosions" => "blast_protection",
-        "protection_projectile" => "projectile_protection",
-        "oxygen" => "respiration",
-        "water_worker" => "aqua_affinity",
-        "damage_all" => "sharpness",
-        "damage_undead" => "smite",
-        "damage_arthropods" => "bane_of_arthropods",
-        "loot_bonus_mobs" => "looting",
-        "sweeping" => "sweeping_edge",
-        "dig_speed" => "efficiency",
-        "durability" => "unbreaking",
-        "loot_bonus_blocks" => "fortune",
-        "arrow_damage" => "power",
-        "arrow_knockback" => "punch",
-        "arrow_fire" => "flame",
-        "arrow_infinite" => "infinity",
-        "luck" => "luck_of_the_sea",
-        other => other,
-    };
-    format!("minecraft:{id}")
-}
-
-/// The text of a display name, which Bukkit saves as chat JSON such as `{"text":"Hoe"}`.
-fn plain_text(name: &str) -> String {
-    fn collect(v: &serde_json::Value, out: &mut String) {
-        match v {
-            serde_json::Value::String(s) => out.push_str(s),
-            serde_json::Value::Array(parts) => parts.iter().for_each(|p| collect(p, out)),
-            serde_json::Value::Object(o) => {
-                if let Some(text) = o.get("text") {
-                    collect(text, out);
-                }
-                if let Some(extra) = o.get("extra") {
-                    collect(extra, out);
-                }
-            }
-            _ => {}
-        }
-    }
-    match serde_json::from_str::<serde_json::Value>(name) {
-        Ok(json @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) => {
-            let mut out = String::new();
-            collect(&json, &mut out);
-            out
-        }
-        _ => name.to_string(),
     }
 }
 

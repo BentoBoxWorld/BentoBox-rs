@@ -657,6 +657,38 @@ impl WorldAccess for PumpkinWorld {
         counts
     }
 
+    fn count_blocks_in(&self, min: BlockPos, max: BlockPos) -> HashMap<String, u64> {
+        let mut by_id: HashMap<u16, (u64, HostPos)> = HashMap::new();
+        for x in min.x..=max.x {
+            for z in min.z..=max.z {
+                for y in min.y..=max.y {
+                    let pos = HostPos { x, y, z };
+                    by_id.entry(self.world.get_block_id(pos)).or_insert((0, pos)).0 += 1;
+                }
+            }
+        }
+        let mut counts = HashMap::new();
+        for (count, pos) in by_id.into_values() {
+            let name = self.world.get_block(pos).name;
+            let bare = name.rsplit(':').next().unwrap_or(&name);
+            if bare != "air" && !bare.ends_with("_air") {
+                *counts.entry(name).or_default() += count;
+            }
+        }
+        counts
+    }
+
+    fn count_entities(&self, min: [f64; 3], max: [f64; 3]) -> HashMap<String, u32> {
+        let mut counts = HashMap::new();
+        for entity in self.world.get_entities_in_box((min[0], min[1], min[2]), (max[0], max[1], max[2])) {
+            let kind = snake_case(&format!("{:?}", entity.get_type()));
+            if kind != "player" {
+                *counts.entry(format!("minecraft:{kind}")).or_default() += 1;
+            }
+        }
+        counts
+    }
+
     fn is_peaceful(&self) -> bool {
         matches!(self.world.get_difficulty(), WorldDifficulty::Peaceful)
     }
@@ -808,6 +840,41 @@ impl PlayerHandle for PumpkinPlayer {
 
     fn send_action_bar(&self, message: &str) {
         self.player.show_actionbar(text(message));
+    }
+
+    async fn count_item(&self, item: &str) -> u32 {
+        self.player.get_inventory().as_inventory().count_item(bare_id(item))
+    }
+
+    async fn take_item(&self, item: &str, count: u32) -> u32 {
+        self.player.get_inventory().as_inventory().remove_by_id(bare_id(item).to_string(), count).await
+    }
+
+    async fn give_item(&self, item: &ChestItem) {
+        // Left-over items are dropped at the player's feet.
+        let _ = self.player.get_inventory().give_item(item_stack(item), true).await;
+    }
+
+    fn experience(&self) -> i32 {
+        self.player.get_experience_points()
+    }
+
+    async fn add_experience(&self, points: i32) {
+        if points >= 0 {
+            self.player.add_experience_points(points).await;
+        } else {
+            self.player.set_experience_points((self.player.get_experience_points() + points).max(0)).await;
+        }
+    }
+
+    fn statistic(&self, name: &str) -> Option<i64> {
+        custom_statistic(name).map(|stat| i64::from(self.player.get_custom_statistic(stat)))
+    }
+
+    fn show_title(&self, title: &str, subtitle: &str, stay: u32) {
+        self.player.send_title_animation(10, i32::try_from(stay).unwrap_or(70), 20);
+        self.player.show_subtitle(text(subtitle));
+        self.player.show_title(text(title));
     }
 
     async fn held_item(&self) -> Option<String> {
@@ -1451,6 +1518,60 @@ fn item_stack(item: &ChestItem) -> pumpkin_plugin_api::ItemStack {
     pumpkin_plugin_api::ItemStack::from_nbt(&NbtTree { root, tags: nbt.0 }).unwrap_or_else(|| {
         warn!("the server did not accept the extra data on {}; giving a plain one", item.item);
         plain()
+    })
+}
+
+/// An item id as Pumpkin's inventories match it: without `minecraft:`.
+fn bare_id(item: &str) -> &str {
+    item.strip_prefix("minecraft:").unwrap_or(item)
+}
+
+/// `IronGolem` to `iron_golem`: the name of an API enum's variant as an id.
+fn snake_case(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_uppercase() && !out.is_empty() {
+            out.push('_');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
+/// The statistic for a Bukkit name such as `MOB_KILLS`: the ones kept by number alone.
+fn custom_statistic(name: &str) -> Option<pumpkin_plugin_api::CustomStatistic> {
+    use pumpkin_plugin_api::CustomStatistic as S;
+    Some(match name.trim().to_ascii_uppercase().as_str() {
+        "MOB_KILLS" => S::MobKills,
+        "PLAYER_KILLS" => S::PlayerKills,
+        "DEATHS" => S::Deaths,
+        "ANIMALS_BRED" => S::AnimalsBred,
+        "FISH_CAUGHT" => S::FishCaught,
+        "JUMP" => S::Jump,
+        "DROP_COUNT" | "DROP" => S::Drop,
+        "DAMAGE_DEALT" => S::DamageDealt,
+        "DAMAGE_TAKEN" => S::DamageTaken,
+        "LEAVE_GAME" => S::LeaveGame,
+        "PLAY_ONE_MINUTE" | "PLAY_TIME" => S::PlayTime,
+        "TOTAL_WORLD_TIME" => S::TotalWorldTime,
+        "TIME_SINCE_DEATH" => S::TimeSinceDeath,
+        "TIME_SINCE_REST" => S::TimeSinceRest,
+        "SNEAK_TIME" => S::SneakTime,
+        "WALK_ONE_CM" => S::WalkOneCm,
+        "SPRINT_ONE_CM" => S::SprintOneCm,
+        "SWIM_ONE_CM" => S::SwimOneCm,
+        "FALL_ONE_CM" => S::FallOneCm,
+        "CLIMB_ONE_CM" => S::ClimbOneCm,
+        "FLY_ONE_CM" => S::FlyOneCm,
+        "BOAT_ONE_CM" => S::BoatOneCm,
+        "HORSE_ONE_CM" => S::HorseOneCm,
+        "AVIATE_ONE_CM" => S::AviateOneCm,
+        "TALKED_TO_VILLAGER" => S::TalkedToVillager,
+        "TRADED_WITH_VILLAGER" => S::TradedWithVillager,
+        "ITEM_ENCHANTED" | "ENCHANT_ITEM" => S::EnchantItem,
+        "CAKE_SLICES_EATEN" | "EAT_CAKE_SLICE" => S::EatCakeSlice,
+        "CHEST_OPENED" | "OPEN_CHEST" => S::OpenChest,
+        _ => return None,
     })
 }
 

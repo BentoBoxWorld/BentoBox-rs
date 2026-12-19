@@ -55,6 +55,18 @@ pub trait WorldAccess {
         std::collections::HashMap::new()
     }
 
+    /// How many of each block there are in the box from `min` to `max`, air left out, by
+    /// block name. For small boxes: every block in it is read.
+    fn count_blocks_in(&self, _min: BlockPos, _max: BlockPos) -> std::collections::HashMap<String, u64> {
+        std::collections::HashMap::new()
+    }
+
+    /// How many of each kind of entity there are in the box from `min` to `max`, by id,
+    /// e.g. `minecraft:cow`. Players are left out.
+    fn count_entities(&self, _min: [f64; 3], _max: [f64; 3]) -> std::collections::HashMap<String, u32> {
+        std::collections::HashMap::new()
+    }
+
     /// Deletes a chunk's saved contents so that it is generated afresh when next needed.
     /// Returns false if that cannot be done now because the chunk is in use; a chunk that
     /// was never generated counts as deleted. Platforms without it do nothing.
@@ -151,6 +163,30 @@ pub trait PlayerHandle {
     fn send_message(&self, message: &str);
     /// Shows a line above the hotbar for a moment.
     fn send_action_bar(&self, _message: &str) {}
+    /// How many of an item, e.g. `minecraft:stone`, the player carries.
+    async fn count_item(&self, _item: &str) -> u32 {
+        0
+    }
+    /// Takes up to `count` of an item from the player. Returns how many were taken.
+    async fn take_item(&self, _item: &str, _count: u32) -> u32 {
+        0
+    }
+    /// Gives the player an item. What does not fit is dropped at their feet. The slot is
+    /// not used.
+    async fn give_item(&self, _item: &crate::gamemode::ChestItem) {}
+    /// The player's experience, in points.
+    fn experience(&self) -> i32 {
+        0
+    }
+    /// Adds experience points; takes them if `points` is negative.
+    async fn add_experience(&self, _points: i32) {}
+    /// One of the player's statistics by its Bukkit name, e.g. `MOB_KILLS`. `None` if
+    /// the server does not keep it.
+    fn statistic(&self, _name: &str) -> Option<i64> {
+        None
+    }
+    /// Shows a title and subtitle in the middle of the player's screen for `stay` ticks.
+    fn show_title(&self, _title: &str, _subtitle: &str, _stay: u32) {}
     /// The id of the item in the player's main hand, e.g. `minecraft:stone`.
     async fn held_item(&self) -> Option<String> {
         None

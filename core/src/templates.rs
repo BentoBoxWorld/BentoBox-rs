@@ -117,6 +117,19 @@ impl ButtonTemplate {
         self.data("type").unwrap_or_default().to_ascii_uppercase()
     }
 
+    /// What the template says a click does: the action's `type`, or its name, in upper
+    /// case. `None` if the button takes no such click.
+    pub fn action_for(&self, click: Click) -> Option<&str> {
+        let wanted = match click {
+            Click::Left => "LEFT",
+            Click::Right => "RIGHT",
+            Click::ShiftLeft => "SHIFT_LEFT",
+            Click::ShiftRight => "SHIFT_RIGHT",
+            Click::Other => return None,
+        };
+        self.actions.iter().find(|a| a.click_type == wanted || a.click_type.is_empty()).map(|a| a.name.as_str())
+    }
+
     /// A value from `data:`.
     pub fn data(&self, key: &str) -> Option<&str> {
         self.data.get(key).map(String::as_str)
@@ -150,11 +163,17 @@ impl ButtonTemplate {
                 }
             }
         }
-        if let Some(Value::Mapping(actions)) = value.get("actions") {
-            for (name, action) in actions {
+        // Java's templates write actions two ways: named, with a `click-type`, or keyed
+        // by the click (`left`, `shift_left`) with a `type` that names what it does. Some
+        // say `action` for `actions`.
+        if let Some(Value::Mapping(actions)) = value.get("actions").or_else(|| value.get("action")) {
+            for (key, action) in actions {
+                let key = text(key).unwrap_or_default();
+                let click = action.get("click-type").and_then(text).unwrap_or_else(|| key.clone()).to_ascii_uppercase();
+                let known = matches!(click.as_str(), "LEFT" | "RIGHT" | "SHIFT_LEFT" | "SHIFT_RIGHT");
                 button.actions.push(ActionTemplate {
-                    name: text(name).unwrap_or_default(),
-                    click_type: action.get("click-type").and_then(text).unwrap_or_default().to_ascii_uppercase(),
+                    name: action.get("type").and_then(text).unwrap_or(key).to_ascii_uppercase(),
+                    click_type: if known { click } else { String::new() },
                     tooltip: action.get("tooltip").and_then(text),
                 });
             }
