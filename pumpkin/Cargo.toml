@@ -10,4 +10,5 @@ description = "Pumpkin adapter for BentoBox-rs: the only crate that uses the Pum
 bentobox-core.workspace = true
 # Pinned: the Pumpkin plugin API is pre-release. See ../README.md.
 pumpkin-plugin-api = "=0.3.0"
+serde_json.workspace = true
 tracing = "0.1"

@@ -280,9 +280,6 @@ impl PlayerHandle for FakePlayer {
     fn supports_dialogs(&self) -> bool {
         self.can_see_dialogs.get()
     }
-    async fn show_dialog(&self, dialog: &crate::dialogs::Dialog) {
-        self.dialogs.borrow_mut().push(dialog.clone());
-    }
     fn show_title(&self, title: &str, subtitle: &str, _stay: u32) {
         self.titles.borrow_mut().push(format!("{title}|{subtitle}"));
     }
@@ -381,6 +378,9 @@ impl Platform for FakePlatform {
     async fn send_to_spawn(&self, player: &FakePlayer) -> Result<(), PlatformError> {
         *player.at.borrow_mut() = Some(("world".into(), [0.0, 64.0, 0.0]));
         Ok(())
+    }
+    async fn show_dialog(&self, player: &FakePlayer, dialog: &crate::dialogs::Dialog) {
+        player.dialogs.borrow_mut().push(dialog.clone());
     }
     async fn run_command(&self, by: Option<&FakePlayer>, command: &str) -> bool {
         self.commands.borrow_mut().push(format!("{}: {command}", by.map_or("console", |p| p.id)));

@@ -27,7 +27,6 @@ use pumpkin_plugin_api::events::{
     PlayerSpawnLocationEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, PlayerDeathEvent,
     DialogClickActionEvent, PlayerChatEvent, InventoryClickEvent, InventoryCloseEvent, PlayerDropItemEvent, SignChangeEvent,
 };
-use pumpkin_plugin_api::java_dialog::{Action, ActionButton, CustomClickAction, Dialog as HostDialog, DialogBody, DialogType};
 use pumpkin_plugin_api::host::common::ClickType;
 use pumpkin_plugin_api::host::gui::Gui;
 use pumpkin_plugin_api::host::inventory::Inventory;
@@ -279,6 +278,35 @@ impl Platform for PumpkinPlatform {
     fn player(&self, id: &PlayerId) -> Option<PumpkinPlayer> {
         let uuid = pumpkin_plugin_api::uuid::parse(&id.0)?;
         self.server.get_player_by_uuid(uuid).map(|player| PumpkinPlayer { player })
+    }
+
+    /// Pumpkin's own call for showing a dialog sends nothing (it cannot yet turn the
+    /// dialog it is given into what the client reads), so the dialog is written out the
+    /// way the game's /dialog command takes it and shown with that command.
+    async fn show_dialog(&self, player: &PumpkinPlayer, dialog: &bentobox_core::Dialog) {
+        if player.player.as_java().is_none() {
+            return;
+        }
+        let component = |message: &str| serde_json::from_str::<serde_json::Value>(&bentobox_core::text::to_json(message)).unwrap_or_default();
+        let button = |(label, id): &(String, String)| serde_json::json!({ "label": component(label), "action": { "type": "minecraft:custom", "id": id } });
+        let mut shown = serde_json::json!({
+            "title": component(&dialog.title),
+            "body": dialog.body.iter().map(|line| serde_json::json!({ "type": "minecraft:plain_message", "contents": component(line) })).collect::<Vec<_>>(),
+            "can_close_with_escape": dialog.closable,
+        });
+        // Two buttons are a yes and a no; more are a list to pick from.
+        if let [yes, no] = dialog.buttons.as_slice() {
+            shown["type"] = "minecraft:confirmation".into();
+            shown["yes"] = button(yes);
+            shown["no"] = button(no);
+        } else {
+            shown["type"] = "minecraft:multi_action".into();
+            shown["columns"] = 1.into();
+            shown["actions"] = dialog.buttons.iter().map(button).collect::<Vec<_>>().into();
+        }
+        // What is written is JSON, which the command reads as it does its own notation.
+        let command = format!("dialog show {} {shown}", player.player.get_name());
+        self.server.execute_command(command, ServerCommandSender::Console).await;
     }
 
     async fn run_command(&self, by: Option<&PumpkinPlayer>, command: &str) -> bool {
@@ -877,34 +905,6 @@ impl PlayerHandle for PumpkinPlayer {
     /// Java Edition has dialogs; Bedrock players get the chat messages.
     fn supports_dialogs(&self) -> bool {
         self.player.as_java().is_some()
-    }
-
-    async fn show_dialog(&self, dialog: &bentobox_core::Dialog) {
-        let buttons: Vec<ActionButton> = dialog
-            .buttons
-            .iter()
-            .map(|(label, id)| ActionButton {
-                text: text(label),
-                tooltip: None,
-                width: None,
-                action: Action::CustomClick(CustomClickAction { id: id.clone(), payload: None }),
-            })
-            .collect();
-        let shown = HostDialog {
-            title: text(&dialog.title),
-            // Two buttons are a yes and a no; more are a list to pick from.
-            type_: if buttons.len() == 2 { DialogType::Confirmation } else { DialogType::MultiAction },
-            body: dialog.body.iter().map(|line| DialogBody::PlainMessage(text(line))).collect(),
-            inputs: Vec::new(),
-            buttons,
-            links: Vec::new(),
-            after_action: None,
-            can_close_with_escape: dialog.closable,
-            external_title: None,
-        };
-        if let Some(java) = self.player.as_java() {
-            java.show_dialog(shown).await;
-        }
     }
 
     fn show_title(&self, title: &str, subtitle: &str, stay: u32) {

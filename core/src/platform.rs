@@ -189,9 +189,6 @@ pub trait PlayerHandle {
     fn supports_dialogs(&self) -> bool {
         false
     }
-    /// Shows a dialog. A click on one of its buttons comes back through
-    /// [`crate::BentoBox::dialog_click`].
-    async fn show_dialog(&self, _dialog: &crate::dialogs::Dialog) {}
     /// Shows a title and subtitle in the middle of the player's screen for `stay` ticks.
     fn show_title(&self, _title: &str, _subtitle: &str, _stay: u32) {}
     /// The id of the item in the player's main hand, e.g. `minecraft:stone`.
@@ -230,6 +227,10 @@ pub trait Platform: Sized + 'static {
     }
 
     fn log(&self, _error: bool, _message: &str) {}
+
+    /// Shows a player a dialog. A click on one of its buttons comes back through
+    /// [`crate::BentoBox::dialog_click`].
+    async fn show_dialog(&self, player: &Self::Player, dialog: &crate::dialogs::Dialog);
 
     /// Runs a server command, as the console or as a player. Returns false if it could
     /// not be run.

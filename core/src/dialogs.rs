@@ -82,7 +82,7 @@ impl<G: GameMode> BentoBox<G> {
             Box::new(move |platform: P| {
                 Box::pin(async move {
                     if let Some(player) = platform.player(&player) {
-                        player.show_dialog(&dialog).await;
+                        platform.show_dialog(&player, &dialog).await;
                     }
                 })
             }),
