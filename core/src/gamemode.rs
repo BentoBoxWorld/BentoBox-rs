@@ -30,6 +30,9 @@ pub struct WorldSettings {
     pub admin_command_aliases: Vec<String>,
     /// The most players an island can have, the owner included.
     pub max_team_size: usize,
+    /// The game mode players are put in when they start an island or join a team:
+    /// SURVIVAL, CREATIVE, ADVENTURE or SPECTATOR.
+    pub default_game_mode: String,
 }
 
 impl Default for WorldSettings {
@@ -45,6 +48,7 @@ impl Default for WorldSettings {
             player_command_aliases: vec!["island".into()],
             admin_command_aliases: vec!["bbox".into()],
             max_team_size: 4,
+            default_game_mode: "SURVIVAL".into(),
         }
     }
 }
@@ -153,6 +157,12 @@ pub trait GameMode: Send + Sync + Sized + 'static {
 
     /// The game mode's own locale files as `(language, YAML)`, e.g. `("en-US", "...")`, in
     /// the same form as BentoBox's locale files.
+    /// What to offer when a player tab-completes argument `index` (from 0) of the game
+    /// mode's command `name`, for arguments marked [`Completes::GameMode`](crate::Completes).
+    fn complete(&self, _name: &'static str, _index: usize) -> Vec<String> {
+        Vec::new()
+    }
+
     fn locales(&self) -> Vec<(&'static str, &'static str)> {
         Vec::new()
     }

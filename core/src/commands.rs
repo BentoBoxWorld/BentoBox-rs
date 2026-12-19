@@ -26,7 +26,7 @@ use crate::island::Island;
 use crate::platform::{Platform, PlayerHandle};
 use crate::ranks::RanksManager;
 use crate::storage;
-use crate::types::PlayerId;
+use crate::types::{BlockPos, PlayerId};
 
 /// Which command tree: the player command (`/ob`) or the admin command (`/oba`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +48,7 @@ pub enum Action {
     TeamLeave,
     TeamKick,
     Help,
+    Info,
     AdminInfo,
     AdminDelete,
     AdminSetRange,
@@ -69,12 +70,27 @@ pub struct CommandSpec {
     pub action: Action,
     /// Start of the command's locale keys, when it is not `commands.<permission>`.
     pub locale_key: Option<&'static str>,
+    /// What tab completion offers for each argument, in order. Arguments past the end of
+    /// the list get nothing.
+    pub completes: Vec<Completes>,
     pub children: Vec<CommandSpec>,
+}
+
+/// What tab completion offers for one argument of a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Completes {
+    Nothing,
+    /// The players who are online.
+    Players,
+    /// The other members of the sender's island.
+    TeamMembers,
+    /// Whatever the game mode's [`complete`](crate::GameMode::complete) returns.
+    GameMode,
 }
 
 impl CommandSpec {
     pub fn new(label: &'static str, permission: &'static str, only_player: bool, action: Action) -> Self {
-        Self { label, permission, only_player, action, locale_key: None, children: Vec::new() }
+        Self { label, permission, only_player, action, locale_key: None, completes: Vec::new(), children: Vec::new() }
     }
 
     /// A command added by a game mode. `name` is handed back to
@@ -87,6 +103,12 @@ impl CommandSpec {
     /// somewhere other than `commands.<permission>`.
     pub fn key(mut self, locale_key: &'static str) -> Self {
         self.locale_key = Some(locale_key);
+        self
+    }
+
+    /// Says what tab completion offers for each argument, in order.
+    pub fn completing(mut self, completes: &[Completes]) -> Self {
+        self.completes = completes.to_vec();
         self
     }
 
@@ -115,12 +137,13 @@ impl CommandSpec {
             c("sethome", "island.sethome", true, Action::SetHome),
             c("reset", "island.reset", true, Action::Reset),
             c("team", "island.team", true, Action::Team).with(vec![
-                c("invite", "island.team.invite", true, Action::TeamInvite),
+                c("invite", "island.team.invite", true, Action::TeamInvite).completing(&[Completes::Players]),
                 c("accept", "island.team.accept", true, Action::TeamAccept).key("commands.island.team.invite.accept"),
                 c("reject", "island.team.reject", true, Action::TeamReject).key("commands.island.team.invite.reject"),
                 c("leave", "island.team.leave", true, Action::TeamLeave),
-                c("kick", "island.team.kick", true, Action::TeamKick),
+                c("kick", "island.team.kick", true, Action::TeamKick).completing(&[Completes::TeamMembers]),
             ]),
+            c("info", "island.info", false, Action::Info).completing(&[Completes::Players]),
             c("help", "island.help", false, Action::Help).key("commands.help"),
         ])
     }
@@ -129,9 +152,9 @@ impl CommandSpec {
     pub fn admin_root() -> Self {
         let c = Self::new;
         c("", "admin", false, Action::Help).key("commands.admin.help").with(vec![
-            c("info", "admin.info", false, Action::AdminInfo),
-            c("delete", "admin.delete", false, Action::AdminDelete),
-            c("setrange", "admin.setrange", false, Action::AdminSetRange),
+            c("info", "admin.info", false, Action::AdminInfo).completing(&[Completes::Players]),
+            c("delete", "admin.delete", false, Action::AdminDelete).completing(&[Completes::Players]),
+            c("setrange", "admin.setrange", false, Action::AdminSetRange).completing(&[Completes::Players]),
             c("help", "admin.help", false, Action::Help).key("commands.help"),
         ])
     }
@@ -238,6 +261,53 @@ impl<G: GameMode> BentoBox<G> {
         aliases.first().cloned().unwrap_or_default()
     }
 
+    /// The command a path of subcommand words leads to.
+    pub fn spec_at(&self, root: Root, path: &[&str]) -> Option<&CommandSpec> {
+        path.iter().try_fold(self.command_tree(root), |spec, word| spec.children.iter().find(|c| c.label.eq_ignore_ascii_case(word)))
+    }
+
+    /// The names of a command's arguments, from the `parameters` text that its help line
+    /// shows: `<player> [island name]` gives `player` and `island name`.
+    pub fn parameters(&self, spec: &CommandSpec) -> Vec<String> {
+        let key = format!("{}.parameters", spec.locale_key());
+        if !self.locales.has(&key) {
+            return Vec::new();
+        }
+        let text = crate::text::to_plain(&self.tr(crate::locale::DEFAULT_LANGUAGE, &key, &[]));
+        let mut names = Vec::new();
+        let mut rest = text.as_str();
+        while let Some(start) = rest.find(['<', '[']) {
+            let close = if rest[start..].starts_with('<') { '>' } else { ']' };
+            let Some(len) = rest[start + 1..].find(close) else { break };
+            names.push(rest[start + 1..start + 1 + len].trim().to_string());
+            rest = &rest[start + 2 + len..];
+        }
+        names
+    }
+
+    /// What to offer a sender who is typing argument `index` (from 0) of the command at
+    /// `path` and has typed `typed` of it so far.
+    pub fn tab_complete<P: Platform, U: PlayerHandle>(&self, platform: &P, user: &U, root: Root, path: &[&str], index: usize, typed: &str) -> Vec<String> {
+        let Some(spec) = self.spec_at(root, path) else { return Vec::new() };
+        let mut options = match spec.completes.get(index) {
+            None | Some(Completes::Nothing) => Vec::new(),
+            Some(Completes::Players) => platform.player_names(),
+            Some(Completes::TeamMembers) => {
+                let me = user.id();
+                let island = self.island_of(&me);
+                island.map(|i| i.members.keys().filter(|m| **m != me).map(|m| self.name_of(m)).collect()).unwrap_or_default()
+            }
+            Some(Completes::GameMode) => match spec.action {
+                Action::GameMode(name) => self.game_mode.complete(name, index),
+                _ => Vec::new(),
+            },
+        };
+        let typed = typed.to_lowercase();
+        options.retain(|o| o.to_lowercase().starts_with(&typed));
+        options.sort();
+        options
+    }
+
     /// The full permission node for a command, e.g. `oneblock.island.team.invite`.
     pub fn permission_node(&self, permission: &str) -> String {
         format!("{}.{permission}", self.game_mode.name().to_lowercase())
@@ -291,7 +361,8 @@ impl<G: GameMode> BentoBox<G> {
             Action::TeamLeave => self.team_leave(call),
             Action::TeamKick => self.team_kick(call),
             Action::Help => self.help(root, call).await,
-            Action::AdminInfo => self.admin_info(call),
+            Action::Info => self.info(call, false),
+            Action::AdminInfo => self.info(call, true),
             Action::AdminDelete => self.admin_delete(call).await,
             Action::AdminSetRange => self.admin_set_range(call),
             Action::GameMode(name) => self.game_mode.command(name, self, &call).await,
@@ -593,6 +664,7 @@ impl<G: GameMode> BentoBox<G> {
             self.tell(&inviter, key, &[("name", &call.user.name())]);
         }
         self.island_command(call.platform, call.user);
+        call.user.set_game_mode(&self.game_mode.settings().default_game_mode).await;
         Ok(())
     }
 
@@ -662,12 +734,28 @@ impl<G: GameMode> BentoBox<G> {
         self.island_of(&id).ok_or_else(|| Fail::key("general.errors.player-has-no-island", &[]))
     }
 
-    fn admin_info<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
-        let [name] = call.args else { return Err(Fail::Usage) };
-        let island = self.island_of_named(name)?;
+    /// The island a command is about: the named player's, or with no name the one the
+    /// sender is standing on.
+    fn island_named_or_here<P: Platform, U: PlayerHandle>(&self, call: &CommandCall<'_, P, U>) -> Result<Island, Fail> {
+        match call.args {
+            [name] => self.island_of_named(name),
+            [] if call.user.is_player() => {
+                let at = call.user.position();
+                let found = self.island_at(&call.user.world(), BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32));
+                found.ok_or_else(|| Fail::key("commands.admin.info.no-island", &[]))
+            }
+            _ => Err(Fail::Usage),
+        }
+    }
+
+    /// `info` for players and admins, as Java's `IslandInfo` shows it.
+    fn info<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>, admin: bool) -> Result<(), Fail> {
+        let island = self.island_named_or_here(&call)?;
         let send = |key: &str, vars: &[(&str, &str)]| self.tell(call.user, &format!("commands.admin.info.{key}"), vars);
         send("title", &[]);
-        send("island-uuid", &[("uuid", &island.unique_id)]);
+        if admin {
+            send("island-uuid", &[("uuid", &island.unique_id)]);
+        }
         match &island.owner {
             Some(owner) => send("owner", &[("owner", &self.name_of(owner)), ("uuid", &owner.0)]),
             None => send("unowned", &[]),
@@ -679,17 +767,23 @@ impl<G: GameMode> BentoBox<G> {
             let format = if *rank == RanksManager::OWNER_RANK { "team-owner-format" } else { "team-member-format" };
             send(format, &[("name", &self.name_of(member)), ("rank", &self.rank_name(&call.user.locale(), *rank))]);
         }
-        send("max-team-size", &[("number", &self.game_mode.settings().max_team_size.to_string())]);
-        let c = island.center;
+        let (c, r) = (island.center, island.protection_range);
+        if admin {
+            send("max-team-size", &[("number", &self.game_mode.settings().max_team_size.to_string())]);
+        }
         send("island-center", &[("xyz", &format!("{},{},{}", c.x, c.y, c.z))]);
-        send("protection-range", &[("range", &island.protection_range.to_string())]);
-        send("max-protection-range", &[("range", &island.range.to_string())]);
+        send("protection-range", &[("range", &r.to_string())]);
+        if admin {
+            send("max-protection-range", &[("range", &island.range.to_string())]);
+        } else {
+            let (from, to) = (format!("{},{}", c.x - r, c.z - r), format!("{},{}", c.x + r - 1, c.z + r - 1));
+            send("protection-coords", &[("xz1", &from), ("xz2", &to)]);
+        }
         Ok(())
     }
 
     async fn admin_delete<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
-        let [name] = call.args else { return Err(Fail::Usage) };
-        let island = self.island_of_named(name)?;
+        let island = self.island_named_or_here(&call)?;
         self.ask_confirmation(&call, None)?;
         self.remove_island(call.platform, &island).await?;
         let c = island.center;

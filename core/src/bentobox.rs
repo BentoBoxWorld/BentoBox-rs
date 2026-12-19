@@ -207,6 +207,9 @@ impl<G: GameMode> BentoBox<G> {
                     if let Some(player) = &player {
                         let home = island.homes.get("").copied().unwrap_or_else(|| self.game_mode.spawn_point(island));
                         platform.teleport(player, &island.world, home).await?;
+                        if arrival.is_new {
+                            player.set_game_mode(&self.game_mode.settings().default_game_mode).await;
+                        }
                     }
                     Ok::<(), crate::PlatformError>(())
                 }
@@ -279,7 +282,7 @@ impl<G: GameMode> BentoBox<G> {
         }
     }
 
-    fn island_at(&self, world: &str, pos: BlockPos) -> Option<Island> {
+    pub(crate) fn island_at(&self, world: &str, pos: BlockPos) -> Option<Island> {
         let settings = self.game_mode.settings();
         if world != settings.world_name {
             return None;

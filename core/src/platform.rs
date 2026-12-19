@@ -83,6 +83,9 @@ pub trait PlayerHandle {
     }
     /// True if they hold the permission node, e.g. `oneblock.island.team.invite`.
     async fn has_permission(&self, node: &str) -> bool;
+    /// Puts the player in a game mode: `SURVIVAL`, `CREATIVE`, `ADVENTURE` or `SPECTATOR`.
+    /// Does nothing for the console or on platforms without it.
+    async fn set_game_mode(&self, _mode: &str) {}
     fn id(&self) -> PlayerId;
     fn name(&self) -> String;
     /// Sends a chat message, written in MiniMessage (see [`crate::text`]).
@@ -111,6 +114,9 @@ pub trait Platform: Sized + 'static {
     fn player_by_name(&self, name: &str) -> Option<Self::Player>;
 
     async fn teleport(&self, player: &Self::Player, world: &str, pos: [f64; 3]) -> Result<(), PlatformError>;
+
+    /// The names of the players who are online.
+    fn player_names(&self) -> Vec<String>;
 
     /// Milliseconds since the Unix epoch.
     fn now_ms(&self) -> u64;

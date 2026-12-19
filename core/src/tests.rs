@@ -82,6 +82,7 @@ struct FakePlayer {
     console: bool,
     /// Client language; empty means the default.
     language: &'static str,
+    game_mode: Rc<RefCell<String>>,
 }
 
 impl FakePlayer {
@@ -104,6 +105,9 @@ impl PlayerHandle for FakePlayer {
     }
     async fn has_permission(&self, node: &str) -> bool {
         self.admin || !node.contains(".admin")
+    }
+    async fn set_game_mode(&self, mode: &str) {
+        *self.game_mode.borrow_mut() = mode.to_string();
     }
     fn locale(&self) -> String {
         if self.language.is_empty() { "en_us".into() } else { self.language.into() }
@@ -176,6 +180,9 @@ impl Platform for FakePlatform {
     }
     fn player_by_name(&self, name: &str) -> Option<FakePlayer> {
         self.online.borrow().iter().find(|p| p.id.eq_ignore_ascii_case(name)).cloned()
+    }
+    fn player_names(&self) -> Vec<String> {
+        self.online.borrow().iter().map(|p| p.id.to_string()).collect()
     }
     async fn teleport(&self, player: &FakePlayer, world: &str, pos: [f64; 3]) -> Result<(), PlatformError> {
         *player.at.borrow_mut() = Some((world.into(), pos));
@@ -761,6 +768,64 @@ fn a_biome_effect_covers_the_cube_around_its_centre() {
         assert_eq!(biomes.get(&corner).map(String::as_str), Some("minecraft:desert"), "{corner:?}");
     }
     assert!(!biomes.contains_key(&BlockPos::new(8, 120, 0)));
+}
+
+#[test]
+fn arguments_are_named_from_the_help_text_and_completed() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let spec = |root, path: &[&str]| bb.spec_at(root, path).unwrap().clone();
+    assert_eq!(bb.parameters(&spec(Root::Admin, &["setrange"])), ["player", "range"]);
+    assert_eq!(bb.parameters(&spec(Root::Player, &["team", "invite"])), ["player"]);
+    assert!(bb.parameters(&spec(Root::Player, &["team"])).is_empty());
+
+    let complete = |user: &FakePlayer, root, path: &[&str], index, typed| bb.tab_complete(&platform, user, root, path, index, typed);
+    assert_eq!(complete(&alice, Root::Admin, &["setrange"], 0, ""), ["alice", "bob"]);
+    assert_eq!(complete(&alice, Root::Admin, &["setrange"], 0, "B"), ["bob"]);
+    assert!(complete(&alice, Root::Admin, &["setrange"], 1, "").is_empty(), "a number has nothing to offer");
+    // Kick offers the sender's team, not everyone online.
+    assert!(complete(&alice, Root::Player, &["team", "kick"], 0, "").is_empty());
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    assert_eq!(complete(&alice, Root::Player, &["team", "kick"], 0, ""), ["bob"]);
+}
+
+#[test]
+fn info_without_a_name_is_about_the_island_the_sender_stands_on() {
+    let (bb, platform, alice, _bob, _) = two_islands();
+    let op = FakePlayer { id: "op", admin: true, ..Default::default() };
+    platform.online.borrow_mut().push(op.clone());
+    let bobs = bb.islands.lock().unwrap().island_of("Test", &PlayerId("bob".into())).unwrap().center;
+    *op.at.borrow_mut() = Some(("test_world".into(), [f64::from(bobs.x) + 3.0, 130.0, f64::from(bobs.z) - 7.0]));
+    admin(&bb, &platform, &op, &["info"]);
+    assert!(op.heard().contains("Owner: bob") && op.heard().contains("UUID:"), "{}", op.heard());
+
+    // Players have the same command, with less detail.
+    run(&bb, &platform, &alice, &["info"]);
+    assert!(alice.heard().contains("Owner: alice") && !alice.heard().contains("UUID:"), "{}", alice.heard());
+    run(&bb, &platform, &alice, &["info", "bob"]);
+    assert!(alice.heard().contains("Owner: bob"));
+
+    // Nowhere near an island, and from the console.
+    *op.at.borrow_mut() = Some(("test_world".into(), [5000.0, 130.0, 5000.0]));
+    assert!(admin(&bb, &platform, &op, &["info"]).contains("You are not on an island"));
+    let console = FakePlayer { id: "console", admin: true, console: true, ..Default::default() };
+    assert!(admin(&bb, &platform, &console, &["info"]).contains("/bbox info"));
+}
+
+#[test]
+fn starting_an_island_or_joining_a_team_sets_the_worlds_game_mode() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    assert_eq!(*alice.game_mode.borrow(), "SURVIVAL");
+    // Going home later leaves the player's game mode alone.
+    *alice.game_mode.borrow_mut() = "CREATIVE".into();
+    run(&bb, &platform, &alice, &[]);
+    assert_eq!(*alice.game_mode.borrow(), "CREATIVE");
+    *bob.game_mode.borrow_mut() = "CREATIVE".into();
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    assert_eq!(*bob.game_mode.borrow(), "SURVIVAL");
 }
 
 #[test]

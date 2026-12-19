@@ -7,13 +7,14 @@ use std::sync::Arc;
 
 use bentobox_core::locale::DEFAULT_LANGUAGE;
 use bentobox_core::{
-    BentoBox, BlockPos, BreakOutcome, ChestItem, CommandSpec, Env, Flag, Root, GameMode, JsonFileStorage, Platform, PlatformError, PlayerHandle, PlayerId,
+    BentoBox, BlockPos, BreakOutcome, ChestItem, CommandSpec, Completes, Env, Flag, Root, GameMode, JsonFileStorage, Platform, PlatformError, PlayerHandle, PlayerId,
     Task, WorldAccess,
 };
 use pumpkin_plugin_api::command::{
-    Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs, StringType,
+    Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, CommandSuggestion, CommandSuggestions, ConsumedArgs,
+    StringType, SuggestionRequest,
 };
-use pumpkin_plugin_api::commands::CommandHandler;
+use pumpkin_plugin_api::commands::{CommandHandler, CommandSuggestionHandler};
 use pumpkin_plugin_api::events::{
     BlockBreakEvent, BlockExplodeEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent,
     BlockPlaceEvent, EntityChangeBlockEvent, EntityExplodeEvent, EventHandler, EventPriority, EventRef,
@@ -22,7 +23,7 @@ use pumpkin_plugin_api::events::{
 };
 use pumpkin_plugin_api::host::event::InteractAction;
 use pumpkin_plugin_api::host::permission::PermissionLevel;
-use pumpkin_plugin_api::host::common::{BlockPos as HostPos, Hand, NbtEntry, NbtTag, NbtTree};
+use pumpkin_plugin_api::host::common::{BlockPos as HostPos, GameMode as GameModeKind, Hand, NbtEntry, NbtTag, NbtTree};
 use pumpkin_plugin_api::host::permission::{Permission, PermissionDefault};
 use pumpkin_plugin_api::host::world::BlockFlags;
 use pumpkin_plugin_api::worldgen::{ChunkGenerator, register_chunk_generator};
@@ -135,15 +136,15 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
             Root::Player => &settings.player_command_aliases,
             Root::Admin => &settings.admin_command_aliases,
         };
-        let handler = |path: &[&'static str]| CommandRunner { bentobox: bentobox.clone(), root, path: path.to_vec() };
+        let handler = || CommandRunner { bentobox: bentobox.clone(), root, path: Vec::new(), params: vec![ARGS.to_string()] };
         let mut command = Command::new(aliases, &bentobox_core::text::to_plain(&bentobox.tr(DEFAULT_LANGUAGE, &format!("{}.description", tree.locale_key()), &[])))
-            .execute(handler(&[]));
+            .execute(handler());
         for child in &tree.children {
-            command = command.then(command_node(child, &[], &handler));
+            command = command.then(command_node(&bentobox, root, child, &[]));
         }
         // Words after the root that are not a subcommand still reach the core, which
         // answers with the help line.
-        command = command.then(CommandNode::argument(ARGS, &ArgumentType::String(StringType::Greedy)).execute(handler(&[])));
+        command = command.then(CommandNode::argument(ARGS, &ArgumentType::String(StringType::Greedy)).execute(handler()));
         context.register_command(command, host_node(&bentobox.permission_node(tree.permission))).await;
     }
 
@@ -196,6 +197,10 @@ impl Platform for PumpkinPlatform {
     fn player(&self, id: &PlayerId) -> Option<PumpkinPlayer> {
         let uuid = pumpkin_plugin_api::uuid::parse(&id.0)?;
         self.server.get_player_by_uuid(uuid).map(|player| PumpkinPlayer { player })
+    }
+
+    fn player_names(&self) -> Vec<String> {
+        self.server.get_all_players().iter().map(|p| p.get_name()).collect()
     }
 
     fn player_by_name(&self, name: &str) -> Option<PumpkinPlayer> {
@@ -304,11 +309,25 @@ impl WorldAccess for PumpkinWorld {
     }
 }
 
+/// Pumpkin's game mode for a name as Java BentoBox's config writes it.
+fn game_mode(name: &str) -> GameModeKind {
+    match name.to_ascii_uppercase().as_str() {
+        "CREATIVE" => GameModeKind::Creative,
+        "ADVENTURE" => GameModeKind::Adventure,
+        "SPECTATOR" => GameModeKind::Spectator,
+        _ => GameModeKind::Survival,
+    }
+}
+
 struct PumpkinPlayer {
     player: Player,
 }
 
 impl PlayerHandle for PumpkinPlayer {
+    async fn set_game_mode(&self, mode: &str) {
+        self.player.set_gamemode(game_mode(mode)).await;
+    }
+
     fn locale(&self) -> String {
         self.player.get_locale()
     }
@@ -343,7 +362,7 @@ impl PlayerHandle for PumpkinPlayer {
 // Commands and events
 // ---------------------------------------------------------------------------------------
 
-/// Name of the argument that holds the words after a subcommand.
+/// Name of the argument that holds words after a root command that are not a subcommand.
 const ARGS: &str = "args";
 
 /// Pumpkin wants permission nodes under the plugin's name.
@@ -351,19 +370,40 @@ fn host_node(node: &str) -> String {
     format!("bentobox:{node}")
 }
 
-/// Builds the node for one command and, under it, its subcommands. Each is a literal, so
-/// clients tab-complete it; the words after it are passed to the core as they are.
-fn command_node<G: GameMode>(
-    spec: &CommandSpec,
-    parents: &[&'static str],
-    handler: &impl Fn(&[&'static str]) -> CommandRunner<G>,
-) -> CommandNode {
+/// Builds the node for one command and, under it, its subcommands and arguments. Each
+/// subcommand is a literal and each argument a named word, so clients show and
+/// tab-complete them. Every node runs the command: the core decides whether the words
+/// are right and answers with the help line if not.
+fn command_node<G: GameMode>(bentobox: &Arc<BentoBox<G>>, root: Root, spec: &CommandSpec, parents: &[&'static str]) -> CommandNode {
     let path: Vec<&'static str> = parents.iter().copied().chain([spec.label]).collect();
-    let mut node = CommandNode::literal(spec.label).execute(handler(&path));
-    for child in &spec.children {
-        node = node.then(command_node(child, &path, handler));
+    // Argument names must differ and are shown to the player as they are.
+    let mut params: Vec<String> = Vec::new();
+    for name in bentobox.parameters(spec) {
+        let name = name.replace(' ', "_");
+        let taken = params.contains(&name);
+        params.push(if taken { format!("{name}{}", params.len() + 1) } else { name });
     }
-    node.then(CommandNode::argument(ARGS, &ArgumentType::String(StringType::Greedy)).execute(handler(&path)))
+    let run = || CommandRunner { bentobox: bentobox.clone(), root, path: path.clone(), params: params.clone() };
+    let mut node = CommandNode::literal(spec.label).execute(run());
+    for child in &spec.children {
+        node = node.then(command_node(bentobox, root, child, &path));
+    }
+    // Each argument hangs under the one before it, so build from the last one back.
+    let mut chain: Option<CommandNode> = None;
+    for (index, name) in params.iter().enumerate().rev() {
+        let mut arg = CommandNode::argument(name, &ArgumentType::String(StringType::SingleWord)).execute(run());
+        if spec.completes.get(index).is_some_and(|c| *c != Completes::Nothing) {
+            arg = arg.suggest(Suggester { bentobox: bentobox.clone(), root, path: path.clone(), index });
+        }
+        if let Some(next) = chain.take() {
+            arg = arg.then(next);
+        }
+        chain = Some(arg);
+    }
+    match chain {
+        Some(chain) => node.then(chain),
+        None => node,
+    }
 }
 
 /// Runs any command of either tree: it only hands the words to the core.
@@ -372,18 +412,45 @@ struct CommandRunner<G: GameMode> {
     root: Root,
     /// The subcommand words that lead to this node.
     path: Vec<&'static str>,
+    /// The names of the arguments that may follow, in order.
+    params: Vec<String>,
 }
 
 impl<G: GameMode> CommandHandler for CommandRunner<G> {
     async fn handle(&self, sender: CommandSender, server: Server, args: ConsumedArgs) -> Result<i32, CommandError> {
-        let rest = match args.get_value(ARGS) {
-            Arg::Simple(words) | Arg::Msg(words) => words,
-            _ => String::new(),
-        };
-        let words: Vec<&str> = self.path.iter().copied().chain(rest.split_whitespace()).collect();
+        let given: Vec<String> = self
+            .params
+            .iter()
+            .filter_map(|name| match args.get_value(name) {
+                Arg::Simple(words) | Arg::Msg(words) => Some(words),
+                _ => None,
+            })
+            .collect();
+        let words: Vec<&str> = self.path.iter().copied().chain(given.iter().flat_map(|w| w.split_whitespace())).collect();
         let user = PumpkinUser { player: sender.as_player(), sender };
         self.bentobox.command(&PumpkinPlatform { server }, &user, self.root, &words).await;
         Ok(1)
+    }
+}
+
+/// Offers completions for one argument of a command, as the core decides.
+struct Suggester<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+    root: Root,
+    path: Vec<&'static str>,
+    index: usize,
+}
+
+impl<G: GameMode> CommandSuggestionHandler for Suggester<G> {
+    async fn suggest(&self, sender: CommandSender, server: Server, request: SuggestionRequest) -> CommandSuggestions {
+        let user = PumpkinUser { player: sender.as_player(), sender };
+        let platform = PumpkinPlatform { server };
+        let options = self.bentobox.tab_complete(&platform, &user, self.root, &self.path, self.index, &request.remaining);
+        CommandSuggestions {
+            start: request.start,
+            length: u32::try_from(request.remaining.len()).unwrap_or(0),
+            values: options.into_iter().map(|value| CommandSuggestion { value, tooltip: None }).collect(),
+        }
     }
 }
 
@@ -394,6 +461,12 @@ struct PumpkinUser {
 }
 
 impl PlayerHandle for PumpkinUser {
+    async fn set_game_mode(&self, mode: &str) {
+        if let Some(player) = &self.player {
+            player.set_gamemode(game_mode(mode)).await;
+        }
+    }
+
     fn is_player(&self) -> bool {
         self.player.is_some()
     }

@@ -50,10 +50,13 @@ wrong-argument messages and confirmation for all of them:
   commands need operator level 2.
 - Help text comes from the locale keys `commands.<command path>.description` and
   `.parameters`, the keys Java BentoBox uses.
+- Arguments are named from the same `.parameters` text, so the client shows them, and
+  each command says what tab completion offers per argument (`.completing(..)`: online
+  players, team members, or the game mode's own list).
 - Commands that need confirming are confirmed by entering the same command again within
   10 seconds.
 - A game mode adds its own commands to the same tree (`GameMode::commands`) and its own
-  locale text (`GameMode::locale`), so they behave like every other command.
+  locale text (`GameMode::locales`), so they behave like every other command.
 
 ## Writing a game mode
 

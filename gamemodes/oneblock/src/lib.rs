@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use bentobox_core::storage::{self, Storage};
-use bentobox_core::{Effect, 
+use bentobox_core::{Completes, Effect, 
     BentoBox, CommandCall, CommandSpec, Fail, Platform, PlayerHandle, Root, BlockPos, BreakOutcome, Env, GameMode, Island, PlatformError, Replacement, WorldAccess, WorldSettings,
 };
 use phases::{Entry, Phases};
@@ -46,6 +46,7 @@ impl Default for Config {
                 player_command_aliases: vec!["ob".into(), "oneblock".into()],
                 admin_command_aliases: vec!["oba".into()],
                 max_team_size: 4,
+                default_game_mode: "SURVIVAL".into(),
             },
         }
     }
@@ -246,7 +247,8 @@ impl GameMode for OneBlock {
                 false,
                 "setcount",
                 "aoneblock.commands.admin.setcount",
-            )],
+            )
+            .completing(&[Completes::Players])],
         }
     }
 
