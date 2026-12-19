@@ -56,6 +56,9 @@ struct FakePlayer {
     id: &'static str,
     messages: Rc<RefCell<Vec<String>>>,
     at: Rc<RefCell<Option<(String, [f64; 3])>>>,
+    /// Holds admin permissions.
+    admin: bool,
+    console: bool,
 }
 
 impl FakePlayer {
@@ -68,6 +71,12 @@ impl FakePlayer {
 }
 
 impl PlayerHandle for FakePlayer {
+    fn is_player(&self) -> bool {
+        !self.console
+    }
+    async fn has_permission(&self, node: &str) -> bool {
+        self.admin || !node.contains(".admin")
+    }
     fn id(&self) -> PlayerId {
         PlayerId(self.id.into())
     }
@@ -425,14 +434,20 @@ fn two_islands() -> (Arc<BentoBox<TestMode>>, FakePlatform, FakePlayer, FakePlay
     let platform = FakePlatform::with_world(FakeWorld::default());
     let (alice, bob) = (platform.join("alice"), platform.join("bob"));
     for p in [&alice, &bob] {
-        block_on(bb.command(&platform, p, &[]));
-        platform.run_ticks();
+        run(&bb, &platform, p, &[]);
     }
     (bb, platform, alice, bob, storage)
 }
 
+/// Runs a player command and returns the last thing the player was told.
 fn run(bb: &Arc<BentoBox<TestMode>>, platform: &FakePlatform, player: &FakePlayer, args: &[&str]) -> String {
-    block_on(bb.command(platform, player, args));
+    block_on(bb.command(platform, player, Root::Player, args));
+    platform.run_ticks();
+    player.last_message()
+}
+
+fn admin(bb: &Arc<BentoBox<TestMode>>, platform: &FakePlatform, player: &FakePlayer, args: &[&str]) -> String {
+    block_on(bb.command(platform, player, Root::Admin, args));
     platform.run_ticks();
     player.last_message()
 }
@@ -449,25 +464,90 @@ fn sethome_moves_where_go_takes_you_and_only_works_on_your_island() {
     // Bob is standing on Alice's island, not his own.
     *bob.at.borrow_mut() = Some(("test_world".into(), [10.5, 130.0, -3.5]));
     assert!(run(&bb, &platform, &bob, &["sethome"]).contains("must be on your island"));
-    assert!(run(&bb, &platform, &bob, &["nonsense"]).contains("Unknown command"));
 }
 
 #[test]
-fn reset_needs_confirming_then_gives_a_new_island_elsewhere() {
+fn wrong_arguments_show_the_commands_help_line() {
     let (bb, platform, alice, _bob, _) = two_islands();
+    assert_eq!(
+        run(&bb, &platform, &alice, &["team", "invite"]),
+        "&b/island team invite &a<player>&7: &einvite a player to join your island"
+    );
+    assert!(run(&bb, &platform, &alice, &["nonsense"]).starts_with("&b/island &a&7: &ego to your island"));
+    assert!(run(&bb, &platform, &alice, &["sethome", "extra"]).contains("/island sethome"));
+}
+
+#[test]
+fn help_lists_only_what_the_sender_may_use() {
+    let (bb, platform, alice, _bob, _) = two_islands();
+    run(&bb, &platform, &alice, &["help"]);
+    let help = alice.messages.borrow().join("\n");
+    for line in ["/island go", "/island sethome", "/island reset", "/island team invite &a<player>", "/island team kick"] {
+        assert!(help.contains(line), "{line} missing from:\n{help}");
+    }
+    // Every command in both trees has a description.
+    for root in [CommandSpec::player_root(), CommandSpec::admin_root()] {
+        for permission in root.permissions() {
+            let key = format!("commands.{permission}.description");
+            assert_ne!(bb.locale.get(&key, &[]), key, "missing locale text");
+        }
+    }
+    // Admin commands need the permission; the console has it.
+    assert!(admin(&bb, &platform, &alice, &["info", "alice"]).contains("don't have the permission"));
+    assert!(admin(&bb, &platform, &alice, &["info", "alice"]).contains("test.admin.info"));
+}
+
+#[test]
+fn confirmable_commands_run_when_repeated_in_time() {
+    let (bb, platform, alice, _bob, _) = two_islands();
+    assert!(run(&bb, &platform, &alice, &["reset"]).contains("Re-enter command within &b10s"));
+    assert_eq!(bb.islands.lock().unwrap().island_of("Test", &PlayerId("alice".into())).unwrap().center.x, 0);
+    // Extra words make it a different command, which confirms nothing.
+    assert!(run(&bb, &platform, &alice, &["reset", "now"]).contains("/island reset"));
+    assert_eq!(bb.islands.lock().unwrap().island_of("Test", &PlayerId("alice".into())).unwrap().center.x, 0);
+    run(&bb, &platform, &alice, &["reset"]);
+    assert_ne!(bb.islands.lock().unwrap().island_of("Test", &PlayerId("alice".into())).unwrap().center.z, 0);
+}
+
+#[test]
+fn reset_gives_a_new_island_elsewhere_and_takes_the_team_with_it() {
+    let (bb, platform, alice, bob, _) = two_islands();
     let world = platform.world.clone().unwrap();
-    assert!(run(&bb, &platform, &alice, &["reset"]).contains("reset confirm"));
-    assert_eq!(bb.islands.lock().unwrap().len(), 2);
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    assert_eq!(bb.islands.lock().unwrap().len(), 1);
 
     // The old island's chunk is loaded when the command runs, so its block can be cleared.
     world.loaded.borrow_mut().push((0, 0));
-    run(&bb, &platform, &alice, &["reset", "confirm"]);
+    run(&bb, &platform, &alice, &["reset"]);
+    world.loaded.borrow_mut().push((0, 0));
+    run(&bb, &platform, &alice, &["reset"]);
     assert_eq!(world.get_block(BlockPos::new(0, 120, 0)), "minecraft:air");
+    assert!(bob.messages.borrow().iter().any(|m| m.contains("the owner is resetting it")));
     let islands = bb.islands.lock().unwrap();
-    assert_eq!(islands.len(), 2);
+    assert_eq!(islands.len(), 1);
+    assert!(islands.island_of("Test", &PlayerId("bob".into())).is_none());
     let new = islands.island_of("Test", &PlayerId("alice".into())).unwrap();
     assert_ne!((new.center.x, new.center.z), (0, 0), "the old position is not reused");
     assert_eq!(world.get_block(new.center), "minecraft:bedrock");
+}
+
+#[test]
+fn only_the_first_island_ever_sets_the_time() {
+    let (bb, platform, alice, _bob, _) = two_islands();
+    // two_islands made two islands; resetting makes a third. None but the first counts.
+    let islands = bb.islands.lock().unwrap();
+    let first = islands.island_of("Test", &PlayerId("alice".into())).unwrap().clone();
+    let second = islands.island_of("Test", &PlayerId("bob".into())).unwrap().clone();
+    assert!(islands.is_first_ever(&first));
+    assert!(!islands.is_first_ever(&second));
+    drop(islands);
+    run(&bb, &platform, &alice, &["reset"]);
+    run(&bb, &platform, &alice, &["reset"]);
+    let islands = bb.islands.lock().unwrap();
+    let third = islands.island_of("Test", &PlayerId("alice".into())).unwrap();
+    assert!(!islands.is_first_ever(third), "a reset island is not the first ever");
 }
 
 #[test]
@@ -482,9 +562,10 @@ fn a_team_forms_by_invitation_and_members_can_leave_or_be_kicked() {
     assert!(run(&bb, &platform, &alice, &["team", "invite", "Bob"]).contains("Invitation sent to bob"));
     assert!(bob.last_message().contains("alice has invited you"));
     // Bob has an island of his own, so he must confirm losing it.
-    assert!(run(&bb, &platform, &bob, &["team", "accept"]).contains("team accept confirm"));
+    assert!(run(&bb, &platform, &bob, &["team", "accept"]).contains("Re-enter command"));
+    assert!(bob.messages.borrow().iter().any(|m| m.contains("You will lose your current island")));
     assert_eq!(bb.islands.lock().unwrap().len(), 2);
-    run(&bb, &platform, &bob, &["team", "accept", "confirm"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
     assert_eq!(bb.islands.lock().unwrap().len(), 1);
     assert_eq!(bob.at.borrow().as_ref().unwrap().1, [0.5, 121.0, 0.5], "bob is taken to the team island");
     assert!(alice.last_message().contains("bob joined your island"));
@@ -494,13 +575,13 @@ fn a_team_forms_by_invitation_and_members_can_leave_or_be_kicked() {
     run(&bb, &platform, &alice, &["team"]);
     let listing = alice.messages.borrow().join("\n");
     assert!(listing.contains("alice &7- Owner") && listing.contains("bob &7- Member"), "{listing}");
-    assert!(run(&bb, &platform, &alice, &["reset", "confirm"]).contains("Kick your team"));
     assert!(run(&bb, &platform, &alice, &["team", "leave"]).contains("Owners cannot leave"));
     assert!(run(&bb, &platform, &bob, &["team", "kick", "alice"]).contains("not the owner"));
 
     // Names are saved, so a member can be kicked by name after a restart, while offline.
     let bb = bentobox(storage);
     platform.online.borrow_mut().retain(|p| p.id != "bob");
+    run(&bb, &platform, &alice, &["team", "kick", "BOB"]);
     assert!(run(&bb, &platform, &alice, &["team", "kick", "BOB"]).contains("bob has been kicked"));
     assert!(bb.check("test_world", BlockPos::new(1, 120, 1), &bob_id, false, Flag::BreakBlocks).is_err());
     assert!(bb.islands.lock().unwrap().island_of("Test", &bob_id).is_none());
@@ -510,7 +591,9 @@ fn a_team_forms_by_invitation_and_members_can_leave_or_be_kicked() {
 fn a_member_can_leave_and_the_team_size_is_limited() {
     let (bb, platform, alice, bob, _) = two_islands();
     run(&bb, &platform, &alice, &["team", "invite", "bob"]);
-    run(&bb, &platform, &bob, &["team", "accept", "confirm"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    run(&bb, &platform, &bob, &["team", "leave"]);
     assert!(run(&bb, &platform, &bob, &["team", "leave"]).contains("You left the island"));
     assert!(alice.last_message().contains("bob left your island"));
 
@@ -521,8 +604,34 @@ fn a_member_can_leave_and_the_team_size_is_limited() {
         assert!(run(&bb, &platform, &p, &["team", "accept"]).contains("Teleporting"), "{}", p.last_message());
     }
     assert!(run(&bb, &platform, &alice, &["team", "invite", "bob"]).contains("island is full"));
-    run(&bb, &platform, &bob, &["team", "reject"]);
-    assert!(bob.last_message().contains("No one has invited you"));
+    assert!(run(&bb, &platform, &bob, &["team", "reject"]).contains("No one has invited you"));
+}
+
+#[test]
+fn admins_can_inspect_resize_and_delete_islands_from_the_console() {
+    let (bb, platform, _alice, bob, _) = two_islands();
+    let console = FakePlayer { id: "console", admin: true, console: true, ..Default::default() };
+
+    assert!(admin(&bb, &platform, &console, &["info", "nobody"]).contains("unknown player"));
+    admin(&bb, &platform, &console, &["info", "Bob"]);
+    let info = console.messages.borrow().join("\n");
+    assert!(info.contains("Owner: bob") && info.contains("Island center: 0,120,800"), "{info}");
+    assert!(info.contains("Protection range: 50"), "{info}");
+
+    assert!(admin(&bb, &platform, &console, &["setrange", "bob", "500"]).contains("between 1 and 400"));
+    assert!(admin(&bb, &platform, &console, &["setrange", "bob", "ten"]).contains("not a valid positive number"));
+    assert!(admin(&bb, &platform, &console, &["setrange", "bob", "10"]).contains("updated to &b10"));
+    let bob_id = PlayerId("bob".into());
+    assert!(bb.check("test_world", BlockPos::new(11, 120, 800), &bob_id, false, Flag::PlaceBlocks).is_err());
+
+    assert!(admin(&bb, &platform, &console, &["delete", "bob"]).contains("Re-enter command"));
+    assert!(admin(&bb, &platform, &console, &["delete", "bob"]).contains("Success"));
+    assert!(bob.last_message().contains("An admin deleted your island"));
+    assert!(bb.islands.lock().unwrap().island_of("Test", &bob_id).is_none());
+    // The console cannot run player-only commands; with no arguments the admin command shows help.
+    assert!(run(&bb, &platform, &console, &["sethome"]).contains("only available in-game"));
+    admin(&bb, &platform, &console, &[]);
+    assert!(console.messages.borrow().iter().any(|m| m.contains("/bbox setrange &a<player> <range>")));
 }
 
 #[test]

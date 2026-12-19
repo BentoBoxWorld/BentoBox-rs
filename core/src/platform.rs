@@ -47,8 +47,16 @@ pub trait WorldAccess {
     fn set_time_of_day(&self, _ticks: u64) {}
 }
 
-/// An online player.
+/// Whoever sent a command or is being talked to: usually an online player, sometimes the
+/// console (Java BentoBox's `User`).
+#[allow(async_fn_in_trait)]
 pub trait PlayerHandle {
+    /// False for the console.
+    fn is_player(&self) -> bool {
+        true
+    }
+    /// True if they hold the permission node, e.g. `oneblock.island.team.invite`.
+    async fn has_permission(&self, node: &str) -> bool;
     fn id(&self) -> PlayerId;
     fn name(&self) -> String;
     /// Sends a chat message. `&` colour codes are allowed.

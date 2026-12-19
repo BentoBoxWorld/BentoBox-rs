@@ -17,8 +17,9 @@ commands do not exist yet.
   blocks and mobs, fixed blocks, first blocks, chests by rarity, version gating, and the
   jump back at the end. Shipped phase files are written to the plugin's data folder on
   first run and can be edited there.
-- `/ob go`, `/ob sethome`, `/ob reset` and teams: `/ob team`, `team invite <player>`,
-  `team accept`, `team reject`, `team leave`, `team kick <player>`.
+- Player commands: `/ob go`, `sethome`, `reset`, `help`, and teams (`team`, `team invite`,
+  `accept`, `reject`, `leave`, `kick`).
+- Admin commands: `/oba info`, `delete`, `setrange`, `help`. They also work from the console.
 - Protection: break, place, bucket and block-use flags by rank inside the island's
   protected area; the magic block cannot fall, be pushed by pistons or be blown up.
 - Players who die in the game world respawn on their island.
@@ -29,7 +30,21 @@ commands do not exist yet.
 Phase finales, requirements, holograms, biomes and start/end commands; item data in chests
 (enchantments, potions, names); team ranks beyond member (trust, coop, promote); the
 settings panel;
-admin commands; locales other than en-US.
+most admin commands; locales other than en-US.
+
+## Commands
+
+Commands follow Java BentoBox. Every command is one entry in a tree in
+`core/src/commands.rs`, and the same code handles permissions, player-only checks, help,
+wrong-argument messages and confirmation for all of them:
+
+- Permissions are `bentobox:<gamemode>.<command path>`, for example
+  `bentobox:oneblock.island.team.invite`. Player commands are allowed by default; admin
+  commands need operator level 2.
+- Help text comes from the locale keys `commands.<command path>.description` and
+  `.parameters`.
+- Commands that need confirming are confirmed by entering the same command again within
+  10 seconds.
 
 ## Layout
 

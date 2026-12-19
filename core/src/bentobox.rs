@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use crate::commands::{Invite, PLAYERS, PlayerRecord};
+use crate::commands::{CommandSpec, Invite, PLAYERS, Pending, PlayerRecord};
 use crate::flags::Flag;
 use crate::gamemode::{BreakOutcome, Env, GameMode};
 use crate::islands_manager::IslandsManager;
@@ -23,6 +23,10 @@ pub struct BentoBox<G: GameMode> {
     pub(crate) names: Mutex<HashMap<PlayerId, String>>,
     /// Team invitations waiting for an answer, by invited player.
     pub(crate) invites: Mutex<HashMap<PlayerId, Invite>>,
+    /// Commands waiting to be confirmed, by sender.
+    pub(crate) pending: Mutex<HashMap<PlayerId, Pending>>,
+    pub(crate) player_commands: CommandSpec,
+    pub(crate) admin_commands: CommandSpec,
 }
 
 /// How long to wait for an island's chunk before giving up (10 seconds).
@@ -32,6 +36,8 @@ const MAX_CHUNK_WAIT_TICKS: u32 = 200;
 struct Arrival {
     island: Island,
     is_new: bool,
+    /// True if no island had ever been made in this game mode before this one.
+    first_ever: bool,
     player: PlayerId,
     tries: u32,
 }
@@ -49,6 +55,9 @@ impl<G: GameMode> BentoBox<G> {
             storage: storage.clone(),
             names: Mutex::new(names),
             invites: Mutex::new(HashMap::new()),
+            pending: Mutex::new(HashMap::new()),
+            player_commands: CommandSpec::player_root(),
+            admin_commands: CommandSpec::admin_root(),
             islands: Mutex::new(IslandsManager::load(storage).map_err(|e| format!("loading islands: {e}"))?),
             game_mode: G::load(env)?,
             locale: Locale::en_us(),
@@ -64,13 +73,13 @@ impl<G: GameMode> BentoBox<G> {
     ///
     /// This returns at once. The island's chunk is requested here and the rest happens in
     /// later callbacks, once the chunk has loaded.
-    pub fn island_command<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player) {
+    pub fn island_command<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U) {
         if let Err(error) = self.start_go_or_create(platform, player) {
             player.send_message(&self.msg("general.errors.general", &[("error", &error)]));
         }
     }
 
-    fn start_go_or_create<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player) -> Result<(), String> {
+    fn start_go_or_create<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U) -> Result<(), String> {
         let gm = self.game_mode.name();
         let settings = self.game_mode.settings();
         let id = player.id();
@@ -82,13 +91,17 @@ impl<G: GameMode> BentoBox<G> {
             return Ok(());
         }
         let existing = self.islands.lock().unwrap().island_of(gm, &id).cloned();
-        let (island, is_new) = match existing {
-            Some(island) => (island, false),
+        let (island, is_new, first_ever) = match existing {
+            Some(island) => (island, false, false),
             None => {
                 player.send_message(&self.msg("commands.island.create.creating-island", &[]));
-                let made = self.islands.lock().unwrap().create_island(gm, settings, id.clone(), platform.now_ms());
+                let mut islands = self.islands.lock().unwrap();
+                let made = islands.create_island(gm, settings, id.clone(), platform.now_ms());
                 match made {
-                    Ok(island) => (island, true),
+                    Ok(island) => {
+                        let first_ever = islands.is_first_ever(&island);
+                        (island, true, first_ever)
+                    }
                     Err(e) => {
                         self.busy.lock().unwrap().remove(&id);
                         return Err(e.to_string());
@@ -98,7 +111,7 @@ impl<G: GameMode> BentoBox<G> {
         };
         let chunk = (island.center.x >> 4, island.center.z >> 4);
         world.request_chunks(chunk, chunk);
-        self.finish_later(platform, Arrival { island, is_new, player: id, tries: 0 });
+        self.finish_later(platform, Arrival { island, is_new, first_ever, player: id, tries: 0 });
         Ok(())
     }
 
@@ -126,9 +139,9 @@ impl<G: GameMode> BentoBox<G> {
                 let built = async {
                     if arrival.is_new {
                         self.game_mode.create_island(&world, island).await?;
-                        // The first player into a new world should arrive in daylight. Later
-                        // islands leave the clock alone: other players are using it.
-                        if self.islands.lock().unwrap().len() == 1 {
+                        // Whoever makes the very first island in a new world arrives in
+                        // daylight. After that the clock is left alone.
+                        if arrival.first_ever {
                             world.set_time_of_day(1000);
                         }
                     }

@@ -20,7 +20,7 @@ pub mod types;
 mod tests;
 
 pub use bentobox::BentoBox;
-pub use commands::PLAYER_SUBCOMMANDS;
+pub use commands::{Action, CommandSpec, Fail, Root};
 pub use flags::Flag;
 pub use gamemode::{BreakOutcome, ChestItem, Env, GameMode, Replacement, WorldSettings};
 pub use island::Island;

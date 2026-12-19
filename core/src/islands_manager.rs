@@ -115,6 +115,11 @@ impl IslandsManager {
         Ok(island)
     }
 
+    /// True if `island` was made in this session and was the first ever in its game mode.
+    pub fn is_first_ever(&self, island: &Island) -> bool {
+        self.before.get(&island.unique_id) == Some(&None)
+    }
+
     /// Saves changes made to an island.
     pub fn save(&mut self, island: Island) -> io::Result<()> {
         storage::save(&*self.storage, ISLANDS, &island.unique_id, &island)?;

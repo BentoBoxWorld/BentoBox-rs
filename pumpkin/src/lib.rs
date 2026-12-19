@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use bentobox_core::{
-    BentoBox, BlockPos, BreakOutcome, ChestItem, Env, Flag, PLAYER_SUBCOMMANDS, GameMode, JsonFileStorage, Platform, PlatformError, PlayerHandle, PlayerId,
+    BentoBox, BlockPos, BreakOutcome, ChestItem, CommandSpec, Env, Flag, Root, GameMode, JsonFileStorage, Platform, PlatformError, PlayerHandle, PlayerId,
     Task, WorldAccess,
 };
 use pumpkin_plugin_api::command::{
@@ -114,25 +114,31 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
     let world = server.create_world(settings.world_name.clone(), Dimension::Overworld).await;
     world.set_chunk_generator(register_chunk_generator(VoidGenerator));
 
-    let node = format!("bentobox:{}.island", gm.to_lowercase());
-    if let Err(e) = context.register_permission(&Permission {
-        node: node.clone(),
-        description: format!("Use the {gm} island command"),
-        default: PermissionDefault::Allow,
-        children: vec![],
-    }) {
-        warn!("could not register permission {node}: {e}");
+    // Both command trees are registered the same way, straight from the core's specs.
+    for (root, default) in [(Root::Player, PermissionDefault::Allow), (Root::Admin, PermissionDefault::Op(PermissionLevel::Two))] {
+        let tree = bentobox.command_tree(root);
+        for permission in tree.permissions() {
+            let node = host_node(&bentobox.permission_node(permission));
+            let description = bentobox.locale.get(&format!("commands.{permission}.description"), &[]);
+            if let Err(e) = context.register_permission(&Permission { node: node.clone(), description, default, children: vec![] }) {
+                warn!("could not register permission {node}: {e}");
+            }
+        }
+        let aliases = match root {
+            Root::Player => &settings.player_command_aliases,
+            Root::Admin => &settings.admin_command_aliases,
+        };
+        let handler = |path: &[&'static str]| CommandRunner { bentobox: bentobox.clone(), root, path: path.to_vec() };
+        let mut command = Command::new(aliases, &bentobox.locale.get(&format!("commands.{}.description", tree.permission), &[]))
+            .execute(handler(&[]));
+        for child in &tree.children {
+            command = command.then(command_node(child, &[], &handler));
+        }
+        // Words after the root that are not a subcommand still reach the core, which
+        // answers with the help line.
+        command = command.then(CommandNode::argument(ARGS, &ArgumentType::String(StringType::Greedy)).execute(handler(&[])));
+        context.register_command(command, host_node(&bentobox.permission_node(tree.permission))).await;
     }
-    // `/ob` alone, or `/ob <subcommand> [words...]`. Subcommands are literals so that
-    // clients can tab-complete them; whatever follows is passed on as plain words.
-    let mut command = Command::new(&settings.player_command_aliases, &format!("{gm} island command"))
-        .execute(IslandCommand { bentobox: bentobox.clone(), subcommand: None });
-    for name in PLAYER_SUBCOMMANDS {
-        let handler = || IslandCommand { bentobox: bentobox.clone(), subcommand: Some(name) };
-        let words = CommandNode::argument(ARGS, &ArgumentType::String(StringType::Greedy)).execute(handler());
-        command = command.then(CommandNode::literal(name).execute(handler()).then(words));
-    }
-    context.register_command(command, node).await;
 
     context.register_event_handler(BreakHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(PhysicsHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
@@ -258,6 +264,10 @@ struct PumpkinPlayer {
 }
 
 impl PlayerHandle for PumpkinPlayer {
+    async fn has_permission(&self, node: &str) -> bool {
+        self.player.has_permission(host_node(node)).await
+    }
+
     fn id(&self) -> PlayerId {
         PlayerId(self.player.get_id().to_string())
     }
@@ -287,23 +297,81 @@ impl PlayerHandle for PumpkinPlayer {
 /// Name of the argument that holds the words after a subcommand.
 const ARGS: &str = "args";
 
-struct IslandCommand<G: GameMode> {
-    bentobox: Arc<BentoBox<G>>,
-    subcommand: Option<&'static str>,
+/// Pumpkin wants permission nodes under the plugin's name.
+fn host_node(node: &str) -> String {
+    format!("bentobox:{node}")
 }
 
-impl<G: GameMode> CommandHandler for IslandCommand<G> {
+/// Builds the node for one command and, under it, its subcommands. Each is a literal, so
+/// clients tab-complete it; the words after it are passed to the core as they are.
+fn command_node<G: GameMode>(
+    spec: &CommandSpec,
+    parents: &[&'static str],
+    handler: &impl Fn(&[&'static str]) -> CommandRunner<G>,
+) -> CommandNode {
+    let path: Vec<&'static str> = parents.iter().copied().chain([spec.label]).collect();
+    let mut node = CommandNode::literal(spec.label).execute(handler(&path));
+    for child in &spec.children {
+        node = node.then(command_node(child, &path, handler));
+    }
+    node.then(CommandNode::argument(ARGS, &ArgumentType::String(StringType::Greedy)).execute(handler(&path)))
+}
+
+/// Runs any command of either tree: it only hands the words to the core.
+struct CommandRunner<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+    root: Root,
+    /// The subcommand words that lead to this node.
+    path: Vec<&'static str>,
+}
+
+impl<G: GameMode> CommandHandler for CommandRunner<G> {
     async fn handle(&self, sender: CommandSender, server: Server, args: ConsumedArgs) -> Result<i32, CommandError> {
-        let Some(player) = sender.as_player() else {
-            return Err(CommandError::CommandFailed(text(&self.bentobox.locale.get("general.errors.use-in-game", &[]))));
-        };
         let rest = match args.get_value(ARGS) {
             Arg::Simple(words) | Arg::Msg(words) => words,
             _ => String::new(),
         };
-        let words: Vec<&str> = self.subcommand.into_iter().chain(rest.split_whitespace()).collect();
-        self.bentobox.command(&PumpkinPlatform { server }, &PumpkinPlayer { player }, &words).await;
+        let words: Vec<&str> = self.path.iter().copied().chain(rest.split_whitespace()).collect();
+        let user = PumpkinUser { player: sender.as_player(), sender };
+        self.bentobox.command(&PumpkinPlatform { server }, &user, self.root, &words).await;
         Ok(1)
+    }
+}
+
+/// Whoever sent a command: a player or the console.
+struct PumpkinUser {
+    sender: CommandSender,
+    player: Option<Player>,
+}
+
+impl PlayerHandle for PumpkinUser {
+    fn is_player(&self) -> bool {
+        self.player.is_some()
+    }
+
+    async fn has_permission(&self, node: &str) -> bool {
+        self.sender.has_permission(host_node(node)).await
+    }
+
+    fn id(&self) -> PlayerId {
+        PlayerId(self.player.as_ref().map_or_else(|| "console".to_string(), |p| p.get_id().to_string()))
+    }
+
+    fn name(&self) -> String {
+        self.sender.get_name()
+    }
+
+    fn send_message(&self, message: &str) {
+        self.sender.send_system_message(text(message));
+    }
+
+    fn position(&self) -> [f64; 3] {
+        let (x, y, z) = self.sender.position().unwrap_or_default();
+        [x, y, z]
+    }
+
+    fn world(&self) -> String {
+        self.sender.world().map(|w| w.get_name()).unwrap_or_default()
     }
 }
 
