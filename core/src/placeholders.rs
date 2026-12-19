@@ -55,7 +55,7 @@ impl Viewer {
 /// What a placeholder about an island can be asked: the part of its name after `island_`,
 /// what it is (ending where "the player's island" or "the island the player is standing
 /// on" follows), and whether Java has it for the island a player stands on too.
-const ISLAND: [(&str, &str, bool); 23] = [
+const ISLAND: [(&str, &str, bool); 25] = [
     ("bans_count", "Number of players banned from", true),
     ("center", "Coordinates (x,y,z) of the center of", true),
     ("center_x", "X coordinate of the center of", true),
@@ -73,6 +73,8 @@ const ISLAND: [(&str, &str, bool); 23] = [
     ("members_count", "Number of members (rank member and above) on", true),
     ("members_list", "Comma-separated list of the members of", true),
     ("members_max", "Maximum number of members allowed on", true),
+    ("coop_max", "Maximum number of coop players allowed on", true),
+    ("trust_max", "Maximum number of trusted players allowed on", true),
     ("name", "Name of", true),
     ("owner", "Name of the owner of", true),
     ("protection_range", "Protection range (radius) of", true),
@@ -223,6 +225,8 @@ impl<G: GameMode> BentoBox<G> {
             "members_count" => members().len().to_string(),
             "members_list" => members().join(","),
             "members_max" => island.max_team_size.unwrap_or(settings.max_team_size).to_string(),
+            "coop_max" => island.max_coop_size.unwrap_or(settings.max_coop_size).to_string(),
+            "trust_max" => island.max_trusted_size.unwrap_or(settings.max_trusted_size).to_string(),
             "name" => match &island.name {
                 Some(name) => name.clone(),
                 None => self.tr(&viewer.language, "protection.flags.ENTER_EXIT_MESSAGES.island", &[("name", &owner())]),

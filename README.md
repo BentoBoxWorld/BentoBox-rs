@@ -277,7 +277,8 @@ about the island they are standing on. Where there is no such island the value i
   `_y`, `_z`), `island_protection_range`, `island_protection_range_diameter`,
   `island_members_count`, `island_members_list`, `island_members_max`,
   `island_trustees_count`, `island_trusted_list`, `island_coops_count`,
-  `island_coop_list`, `island_bans_count`, `island_max_homes`, `island_creation_date`.
+  `island_coop_list`, `island_coop_max`, `island_trust_max`, `island_bans_count`,
+  `island_max_homes`, `island_creation_date`.
   `island_creation_time` is for the player's own island only, as in Java.
 - Level: `island_level`, `island_level_raw`, `island_level_owner`,
   `island_total_points`, `points_to_next_level`, `rank_value`, `visited_island_level`,
@@ -286,8 +287,8 @@ about the island they are standing on. Where there is no such island the value i
 
 `/<admin command> placeholders [player]` (permission `<gamemode>.admin.placeholders`)
 lists every placeholder with its value for you or for another player. Dates and times
-are written `yyyy-mm-dd` and `hh:mm` in UTC. Not there yet: the visitor counts and lists,
-`island_coop_max`, `island_trust_max` and `island_historical_members_count`.
+are written `yyyy-mm-dd` and `hh:mm` in UTC. Not there yet: the visitor counts and lists
+and `island_historical_members_count`.
 
 An addon adds its own with `Addon::placeholders` and `Addon::placeholder`; any code can
 call `BentoBox::replace_placeholders(player, text)`.
