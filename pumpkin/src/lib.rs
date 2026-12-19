@@ -568,24 +568,6 @@ fn clock_to_follow(before: Option<(i64, i64)>, now: (i64, i64), period: i64) -> 
     Some(if jump(before.0, now.0) > jump(before.1, now.1) { Clock::Game } else { Clock::Main })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Clock, clock_to_follow};
-
-    #[test]
-    fn the_clock_that_was_set_leads_and_the_main_world_leads_at_the_start() {
-        // Just started: the game world's clock begins at 0, the main world's was saved.
-        assert_eq!(clock_to_follow(None, (100, 240_600), 100), Some(Clock::Main));
-        // Running together: nothing to do.
-        assert_eq!(clock_to_follow(Some((5000, 5000)), (5100, 5100), 100), None);
-        // `/time set night` in the game world, then in the main world.
-        assert_eq!(clock_to_follow(Some((5000, 5000)), (13_000, 5100), 100), Some(Clock::Game));
-        assert_eq!(clock_to_follow(Some((5000, 5000)), (5100, 13_000), 100), Some(Clock::Main));
-        // Time stopped in both worlds and they agree: leave them.
-        assert_eq!(clock_to_follow(Some((5000, 5000)), (5000, 5000), 100), None);
-    }
-}
-
 /// The server's main overworld: the first overworld that is not the game world.
 fn main_world(server: &Server, game_world: &str) -> Option<World> {
     server.get_all_worlds().into_iter().find(|w| w.get_dimension() == "minecraft:overworld" && w.get_name() != game_world)
@@ -1753,5 +1735,23 @@ async fn fill_container(world: &World, pos: HostPos, items: &[ChestItem]) {
     for item in items.iter().filter(|i| i.slot < size) {
         let stack = item_stack(item);
         inventory.set_item(item.slot, Some(stack)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Clock, clock_to_follow};
+
+    #[test]
+    fn the_clock_that_was_set_leads_and_the_main_world_leads_at_the_start() {
+        // Just started: the game world's clock begins at 0, the main world's was saved.
+        assert_eq!(clock_to_follow(None, (100, 240_600), 100), Some(Clock::Main));
+        // Running together: nothing to do.
+        assert_eq!(clock_to_follow(Some((5000, 5000)), (5100, 5100), 100), None);
+        // `/time set night` in the game world, then in the main world.
+        assert_eq!(clock_to_follow(Some((5000, 5000)), (13_000, 5100), 100), Some(Clock::Game));
+        assert_eq!(clock_to_follow(Some((5000, 5000)), (5100, 13_000), 100), Some(Clock::Main));
+        // Time stopped in both worlds and they agree: leave them.
+        assert_eq!(clock_to_follow(Some((5000, 5000)), (5000, 5000), 100), None);
     }
 }

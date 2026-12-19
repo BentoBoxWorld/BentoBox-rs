@@ -433,7 +433,7 @@ impl Level {
 }
 
 impl Addon for Level {
-    const NAME: &'static str = "Level";
+    const NAME: &str = "Level";
 
     fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String> {
         let dir = env.data_dir.join("level");

@@ -27,7 +27,7 @@ use crate::types::BlockPos;
 pub trait Addon: Send + Sync + Sized + 'static {
     /// The addon's name, e.g. `Level`. Its folder in the data folder is this in lower
     /// case, and its permissions start with the game mode's name as a game mode's do.
-    const NAME: &'static str;
+    const NAME: &str;
 
     /// Loads config and saved state for use with one game mode.
     fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String>;
@@ -135,7 +135,7 @@ pub trait Addon: Send + Sync + Sized + 'static {
 pub struct NoAddon;
 
 impl Addon for NoAddon {
-    const NAME: &'static str = "";
+    const NAME: &str = "";
 
     fn load<G: GameMode>(_env: &Env, _game_mode: &G) -> Result<Self, String> {
         Ok(NoAddon)

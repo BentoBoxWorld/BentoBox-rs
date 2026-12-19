@@ -170,7 +170,7 @@ impl Parser {
                 }
                 ("rainbow", _) => {
                     let colors = ["#FF0000", "#FFFF00", "#00FF00", "#00FFFF", "#0000FF", "#FF00FF"];
-                    Open::Gradient(self.gradient.replace(colors.iter().map(|c| c.to_string()).collect()))
+                    Open::Gradient(self.gradient.replace(colors.iter().map(ToString::to_string).collect()))
                 }
                 ("click", [action, value]) => {
                     let value = value.clone();

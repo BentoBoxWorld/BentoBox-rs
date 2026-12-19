@@ -749,7 +749,7 @@ impl Challenges {
 }
 
 impl Addon for Challenges {
-    const NAME: &'static str = "Challenges";
+    const NAME: &str = "Challenges";
 
     fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String> {
         let dir = env.data_dir.join("challenges");

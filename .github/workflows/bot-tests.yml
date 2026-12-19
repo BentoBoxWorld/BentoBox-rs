@@ -25,24 +25,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Install the WASM target
         run: rustup target add wasm32-wasip3
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: |
             .
             bot-tests
       - name: Download Pumpkin
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/pumpkin" \
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/pumpkin" \
             "https://github.com/Pumpkin-MC/Pumpkin/releases/download/$PUMPKIN_TAG/pumpkin-X64-Linux"
           chmod +x "$RUNNER_TEMP/pumpkin"
       - name: Run the bots
         run: PUMPKIN="$RUNNER_TEMP/pumpkin" ./bot-tests/run.sh
       - name: Keep the server's log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bot-tests-server-log
           path: bot-tests/target/server/server.log

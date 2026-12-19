@@ -201,7 +201,7 @@ impl Warps {
 }
 
 impl Addon for Warps {
-    const NAME: &'static str = "Warps";
+    const NAME: &str = "Warps";
 
     fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String> {
         let dir = env.data_dir.join("warps");

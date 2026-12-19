@@ -83,7 +83,7 @@ impl Locales {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().is_some_and(|e| e == "yml")
-                && let (Some(language), Ok(text)) = (path.file_stem().and_then(|s| s.to_str()), std::fs::read_to_string(&path))
+                && let (Some(language), Ok(text)) = (path.file_stem().and_then(std::ffi::OsStr::to_str), std::fs::read_to_string(&path))
             {
                 self.add(language, &text)?;
             }
