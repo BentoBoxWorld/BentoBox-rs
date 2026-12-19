@@ -71,6 +71,38 @@ pub struct Level {
     pub challenges: Vec<String>,
 }
 
+/// What completing a challenge or level gives.
+pub(crate) struct Reward<'a> {
+    pub text: &'a str,
+    pub items: &'a [ChestItem],
+    pub experience: i32,
+    pub commands: &'a [String],
+}
+
+impl Challenge {
+    /// What the first completion gives.
+    pub(crate) fn first_reward(&self) -> Reward<'_> {
+        Reward { text: &self.reward_text, items: &self.reward_items, experience: self.reward_experience, commands: &self.reward_commands }
+    }
+
+    /// What every completion after the first gives.
+    pub(crate) fn repeat_reward(&self) -> Reward<'_> {
+        Reward {
+            text: &self.repeat_reward_text,
+            items: &self.repeat_item_reward,
+            experience: self.repeat_experience_reward,
+            commands: &self.repeat_reward_commands,
+        }
+    }
+}
+
+impl Level {
+    /// What completing the level gives.
+    pub(crate) fn reward(&self) -> Reward<'_> {
+        Reward { text: &self.reward_text, items: &self.reward_items, experience: self.reward_experience, commands: &self.reward_commands }
+    }
+}
+
 /// Every challenge and level, each in the order they are shown.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Definitions {

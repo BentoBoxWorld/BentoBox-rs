@@ -22,6 +22,7 @@ use bentobox_core::{
 };
 use serde_yaml_ng::Value;
 
+use data::Reward;
 pub use data::{Challenge, Definitions, Level, LevelStatus, Progress, Requirements};
 
 /// The table progress is saved in, as in Java.
@@ -114,6 +115,40 @@ pub struct Challenges {
     warnings: Vec<String>,
 }
 
+/// A player trying to complete a challenge, and what is needed to deal with them.
+struct Attempt<'a, G: GameMode, P: Platform> {
+    bentobox: &'a Arc<BentoBox<G>>,
+    platform: &'a P,
+    player: &'a P::Player,
+}
+
+impl<G: GameMode, P: Platform> Clone for Attempt<'_, G, P> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<G: GameMode, P: Platform> Copy for Attempt<'_, G, P> {}
+
+/// Why a challenge cannot be completed: the messages to tell the player, as locale keys
+/// with what goes in them.
+struct Refusal(Vec<(String, Vec<(String, String)>)>);
+
+impl Refusal {
+    fn key(key: &str) -> Self {
+        Self::with(key, &[])
+    }
+
+    fn with(key: &str, vars: &[(&str, &str)]) -> Self {
+        Self(vec![(key.to_string(), vars.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect())])
+    }
+}
+
+/// The block a player's feet are in.
+fn feet<U: PlayerHandle>(player: &U) -> BlockPos {
+    let at = player.position();
+    BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32)
+}
+
 /// Fills `[name]` placeholders with text that may be several lines or none, and leaves out
 /// the lines that end up empty.
 fn compose(template: &str, vars: &[(&str, String)]) -> String {
@@ -190,28 +225,20 @@ impl Challenges {
         }
     }
 
-    /// Gives a player items, experience and the result of commands.
-    async fn reward<G: GameMode, P: Platform>(
-        &self,
-        bentobox: &Arc<BentoBox<G>>,
-        platform: &P,
-        player: &P::Player,
-        owner: Option<&PlayerId>,
-        items: &[ChestItem],
-        experience: i32,
-        commands: &[String],
-        times: u32,
-    ) {
+    /// Gives a player items, experience and the result of commands, `times` over.
+    async fn reward<G: GameMode, P: Platform>(&self, attempt: &Attempt<'_, G, P>, owner: Option<&PlayerId>, reward: &Reward<'_>, times: u32) {
+        let Attempt { bentobox, platform, player } = *attempt;
         for _ in 0..times {
-            for item in items {
+            for item in reward.items {
                 player.give_item(item).await;
             }
         }
-        if experience > 0 {
-            player.add_experience(experience.saturating_mul(i32::try_from(times).unwrap_or(i32::MAX))).await;
+        if reward.experience > 0 {
+            player.add_experience(reward.experience.saturating_mul(i32::try_from(times).unwrap_or(i32::MAX))).await;
         }
         // Java's `[SELF]` is the framework's `[SUDO]`: run as the player.
-        let commands: Vec<String> = commands.iter().map(|c| c.strip_prefix("[SELF]").map_or_else(|| c.clone(), |rest| format!("[SUDO]{rest}"))).collect();
+        let commands: Vec<String> =
+            reward.commands.iter().map(|c| c.strip_prefix("[SELF]").map_or_else(|| c.clone(), |rest| format!("[SUDO]{rest}"))).collect();
         for _ in 0..times {
             for failed in bentobox.run_commands(platform, Some(&player.id()), owner, &commands).await {
                 platform.log(true, &format!("Challenges: a reward command failed: {failed}"));
@@ -248,54 +275,28 @@ impl Challenges {
         challenge_id: &str,
         wanted: u32,
     ) -> bool {
-        let definitions = self.definitions();
-        let refuse = |key: &str, vars: &[(&str, &str)]| {
-            bentobox.tell(player, key, vars);
-            false
-        };
-        let Some(challenge) = definitions.challenge(challenge_id) else { return refuse("challenges.errors.unknown-challenge", &[]) };
-        let id = player.id();
-        let settings = bentobox.game_mode.settings();
-        if !challenge.deployed {
-            return refuse("challenges.errors.not-deployed", &[]);
-        }
-        if wanted < 1 {
-            return refuse("challenges.errors.not-valid-integer", &[("value", "0"), ("min", "1"), ("max", &MAX_TIMES.to_string())]);
-        }
-        if player.world() != settings.world_name {
-            return refuse("general.errors.wrong-world", &[]);
-        }
-        let at = player.position();
-        let feet = BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
-        let Some(island) = bentobox.island_at(&settings.world_name, feet) else { return refuse("challenges.errors.not-on-island", &[]) };
-        if island.rank_of(&id) < RanksManager::MEMBER_RANK {
-            return refuse("challenges.errors.no-rank", &[]);
-        }
-        let mut progress = self.progress_of(bentobox, &id);
-        let unlocked = challenge.level.is_empty() || definitions.level_status(&progress).iter().any(|s| s.level.id == challenge.level && s.unlocked);
-        if !unlocked {
-            return refuse("challenges.errors.challenge-level-not-available", &[]);
-        }
-        let times = progress.times(&challenge.id);
-        let used_up = if challenge.repeatable { challenge.max_times > 0 && times >= challenge.max_times } else { times > 0 };
-        if used_up {
-            return refuse("challenges.errors.not-repeatable", &[]);
-        }
-        let now = platform.now_ms();
-        let language = player.locale();
-        if let Some(last) = progress.challenges_timestamp.get(&challenge.id).filter(|last| challenge.timeout > 0 && now < **last + challenge.timeout) {
-            let (timeout, wait) = (self.duration(bentobox, &language, challenge.timeout), self.duration(bentobox, &language, last + challenge.timeout - now));
-            return refuse("challenges.errors.timeout", &[("timeout", &timeout), ("wait-time", &wait)]);
-        }
-        // The game world is an overworld.
-        if !challenge.environment.is_empty() && !challenge.environment.iter().any(|e| e == "NORMAL") {
-            return refuse("challenges.errors.wrong-environment", &[]);
-        }
-        for permission in &challenge.permissions {
-            if !player.has_permission(permission).await {
-                return refuse("challenges.errors.no-permission", &[]);
+        let attempt = Attempt { bentobox, platform, player };
+        match self.try_complete(&attempt, challenge_id, wanted).await {
+            Ok(()) => true,
+            Err(refusal) => {
+                for (key, vars) in refusal.0 {
+                    let vars: Vec<(&str, &str)> = vars.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+                    bentobox.tell(player, &key, &vars);
+                }
+                false
             }
         }
+    }
+
+    async fn try_complete<G: GameMode, P: Platform>(&self, attempt: &Attempt<'_, G, P>, challenge_id: &str, wanted: u32) -> Result<(), Refusal> {
+        let Attempt { bentobox, platform, player } = *attempt;
+        let definitions = self.definitions();
+        let challenge = definitions.challenge(challenge_id).ok_or_else(|| Refusal::key("challenges.errors.unknown-challenge"))?;
+        let island = Self::island_to_complete_on(attempt, challenge, wanted)?;
+        let mut progress = self.progress_of(bentobox, &player.id());
+        let now = platform.now_ms();
+        self.check_open(attempt, &definitions, challenge, &progress, now).await?;
+        let times = progress.times(&challenge.id);
         let available = if !challenge.repeatable || challenge.timeout > 0 {
             1
         } else if challenge.max_times > 0 {
@@ -303,132 +304,10 @@ impl Challenges {
         } else {
             wanted
         };
+        let factor = Self::meet_requirements(attempt, &island, challenge, available).await?.max(1);
 
-        // What the challenge asks for, and how many times over the player has it.
-        let mut factor = available;
-        match &challenge.requirements {
-            Requirements::Inventory { items, take } => {
-                let creative = player.game_mode().eq_ignore_ascii_case("CREATIVE");
-                let needed = if creative { Vec::new() } else { grouped(items) };
-                for (item, count) in &needed {
-                    let have = player.count_item(item).await;
-                    if have < *count {
-                        let what = if *count > 1 { format!("{count} x {}", pretty(item)) } else { pretty(item) };
-                        return refuse("challenges.errors.not-enough-items", &[("items", &what)]);
-                    }
-                    factor = factor.min(have / count);
-                }
-                if *take {
-                    for (item, count) in &needed {
-                        let wanted = count * factor;
-                        if player.take_item(item, wanted).await < wanted {
-                            return refuse("challenges.errors.cannot-remove-items", &[]);
-                        }
-                    }
-                }
-            }
-            Requirements::Island { blocks, entities, radius } => {
-                let Some(world) = platform.world(&settings.world_name) else { return refuse("general.errors.wrong-world", &[]) };
-                let radius = (*radius).min(settings.distance_between_islands);
-                let (r, reach) = (radius, f64::from(radius));
-                let found_blocks = if blocks.is_empty() {
-                    HashMap::new()
-                } else {
-                    world.count_blocks_in(BlockPos::new(feet.x - r, feet.y - r, feet.z - r), BlockPos::new(feet.x + r, feet.y + r, feet.z + r))
-                };
-                let found_entities = if entities.is_empty() {
-                    HashMap::new()
-                } else {
-                    world.count_entities([at[0] - reach, at[1] - reach, at[2] - reach], [at[0] + reach, at[1] + reach, at[2] + reach])
-                };
-                let found_blocks: HashMap<String, u64> = found_blocks.into_iter().map(|(name, count)| (namespaced(&name), count)).collect();
-                let mut missing: Vec<(String, u64)> = Vec::new();
-                let mut check = |id: &str, needed: u32, have: u64| {
-                    if have < u64::from(needed) {
-                        missing.push((pretty(id), u64::from(needed) - have));
-                    } else {
-                        factor = factor.min(u32::try_from(have / u64::from(needed.max(1))).unwrap_or(u32::MAX));
-                    }
-                };
-                for (block, needed) in blocks {
-                    check(block, *needed, found_blocks.get(block).copied().unwrap_or(0));
-                }
-                for (entity, needed) in entities {
-                    check(entity, *needed, u64::from(found_entities.get(entity).copied().unwrap_or(0)));
-                }
-                if !missing.is_empty() {
-                    bentobox.tell(player, "challenges.errors.not-close-enough", &[("number", &radius.to_string())]);
-                    for (item, amount) in missing {
-                        bentobox.tell(player, "challenges.errors.you-still-need", &[("amount", &amount.to_string()), ("item", &item)]);
-                    }
-                    return false;
-                }
-            }
-            Requirements::Other { experience, take_experience, level } => {
-                if *experience > 0 {
-                    let have = player.experience();
-                    if have < *experience {
-                        return refuse("challenges.errors.not-enough-experience", &[("value", &experience.to_string())]);
-                    }
-                    factor = factor.min(u32::try_from(have / experience).unwrap_or(1));
-                }
-                if *level > 0 {
-                    // The Level addon answers; without it the challenge cannot be done.
-                    let Some(have) = bentobox.request("level", &island).and_then(|l| l.parse::<i64>().ok()) else {
-                        return refuse("challenges.errors.missing-addon", &[]);
-                    };
-                    if have < *level {
-                        return refuse("challenges.errors.island-level", &[("number", &level.to_string())]);
-                    }
-                }
-                if *take_experience && *experience > 0 {
-                    player.add_experience(-experience.saturating_mul(i32::try_from(factor).unwrap_or(1))).await;
-                }
-            }
-            Requirements::Statistic { list } => {
-                for (statistic, amount) in list {
-                    let Some(have) = player.statistic(statistic) else { return refuse("challenges.errors.missing-addon", &[]) };
-                    if have < *amount {
-                        let vars = [("statistic", pretty(statistic)), ("number", amount.to_string()), ("value", have.to_string())];
-                        let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
-                        return refuse("challenges.errors.requirement-not-met", &vars);
-                    }
-                }
-                factor = 1;
-            }
-        }
-        let factor = factor.max(1);
-
-        // Rewards: the first completion's, then the repeat ones for every time after it.
         let was_completed = times > 0;
-        let owner = island.owner.clone();
-        let name = &challenge.friendly_name;
-        if !was_completed {
-            self.reward(bentobox, platform, player, owner.as_ref(), &challenge.reward_items, challenge.reward_experience, &challenge.reward_commands, 1).await;
-            if factor == 1 {
-                bentobox.tell(player, "challenges.messages.you-completed-challenge", &[("value", name)]);
-            }
-            self.announce(bentobox, platform, player, "challenge", name);
-        }
-        if was_completed || factor > 1 {
-            let repeats = factor - u32::from(!was_completed);
-            self.reward(
-                bentobox,
-                platform,
-                player,
-                owner.as_ref(),
-                &challenge.repeat_item_reward,
-                challenge.repeat_experience_reward,
-                &challenge.repeat_reward_commands,
-                repeats,
-            )
-            .await;
-            if factor > 1 {
-                bentobox.tell(player, "challenges.messages.you-repeated-challenge-multiple", &[("value", name), ("count", &factor.to_string())]);
-            } else {
-                bentobox.tell(player, "challenges.messages.you-repeated-challenge", &[("value", name)]);
-            }
-        }
+        self.give_rewards(attempt, &island, challenge, was_completed, factor).await;
         *progress.challenge_status.entry(challenge.id.clone()).or_default() += factor;
         progress.challenges_timestamp.insert(challenge.id.clone(), now);
 
@@ -436,12 +315,215 @@ impl Challenges {
         let level = definitions.level(&challenge.level).filter(|level| !was_completed && !progress.levels_done.contains(&level.id));
         if let Some(level) = level.filter(|level| definitions.challenges_of(&level.id).iter().all(|c| progress.is_done(&c.id))) {
             progress.levels_done.insert(level.id.clone());
-            self.reward(bentobox, platform, player, owner.as_ref(), &level.reward_items, level.reward_experience, &level.reward_commands, 1).await;
+            self.reward(attempt, island.owner.as_ref(), &level.reward(), 1).await;
             bentobox.tell(player, "challenges.messages.you-completed-level", &[("value", &level.friendly_name)]);
             self.announce(bentobox, platform, player, "level", &level.friendly_name);
         }
         self.store(progress);
-        true
+        Ok(())
+    }
+
+    /// The island the player stands on, if the challenge can be done there by them.
+    fn island_to_complete_on<G: GameMode, P: Platform>(attempt: &Attempt<'_, G, P>, challenge: &Challenge, wanted: u32) -> Result<Island, Refusal> {
+        let Attempt { bentobox, player, .. } = *attempt;
+        let settings = bentobox.game_mode.settings();
+        if !challenge.deployed {
+            return Err(Refusal::key("challenges.errors.not-deployed"));
+        }
+        if wanted < 1 {
+            return Err(Refusal::with("challenges.errors.not-valid-integer", &[("value", "0"), ("min", "1"), ("max", &MAX_TIMES.to_string())]));
+        }
+        if player.world() != settings.world_name {
+            return Err(Refusal::key("general.errors.wrong-world"));
+        }
+        let island = bentobox.island_at(&settings.world_name, feet(player)).ok_or_else(|| Refusal::key("challenges.errors.not-on-island"))?;
+        if island.rank_of(&player.id()) < RanksManager::MEMBER_RANK {
+            return Err(Refusal::key("challenges.errors.no-rank"));
+        }
+        Ok(island)
+    }
+
+    /// Whether the challenge is open to the player now: its level, how often it has been
+    /// done, its cooldown, the world and the permissions it asks for.
+    async fn check_open<G: GameMode, P: Platform>(
+        &self,
+        attempt: &Attempt<'_, G, P>,
+        definitions: &Definitions,
+        challenge: &Challenge,
+        progress: &Progress,
+        now: u64,
+    ) -> Result<(), Refusal> {
+        let Attempt { bentobox, player, .. } = *attempt;
+        let unlocked = challenge.level.is_empty() || definitions.level_status(progress).iter().any(|s| s.level.id == challenge.level && s.unlocked);
+        if !unlocked {
+            return Err(Refusal::key("challenges.errors.challenge-level-not-available"));
+        }
+        let times = progress.times(&challenge.id);
+        let used_up = if challenge.repeatable { challenge.max_times > 0 && times >= challenge.max_times } else { times > 0 };
+        if used_up {
+            return Err(Refusal::key("challenges.errors.not-repeatable"));
+        }
+        let language = player.locale();
+        if let Some(last) = progress.challenges_timestamp.get(&challenge.id).filter(|last| challenge.timeout > 0 && now < **last + challenge.timeout) {
+            let (timeout, wait) = (self.duration(bentobox, &language, challenge.timeout), self.duration(bentobox, &language, last + challenge.timeout - now));
+            return Err(Refusal::with("challenges.errors.timeout", &[("timeout", &timeout), ("wait-time", &wait)]));
+        }
+        // The game world is an overworld.
+        if !challenge.environment.is_empty() && !challenge.environment.iter().any(|e| e == "NORMAL") {
+            return Err(Refusal::key("challenges.errors.wrong-environment"));
+        }
+        for permission in &challenge.permissions {
+            if !player.has_permission(permission).await {
+                return Err(Refusal::key("challenges.errors.no-permission"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks what the challenge asks for, takes what it takes, and says how many times
+    /// over the player has it, up to `available`.
+    async fn meet_requirements<G: GameMode, P: Platform>(
+        attempt: &Attempt<'_, G, P>,
+        island: &Island,
+        challenge: &Challenge,
+        available: u32,
+    ) -> Result<u32, Refusal> {
+        match &challenge.requirements {
+            Requirements::Inventory { items, take } => Self::inventory_factor(attempt.player, items, *take, available).await,
+            Requirements::Island { blocks, entities, radius } => Self::surroundings_factor(attempt, blocks, entities, *radius, available),
+            Requirements::Other { experience, take_experience, level } => {
+                if *level > 0 {
+                    // The Level addon answers; without it the challenge cannot be done.
+                    let have = attempt.bentobox.request("level", island).and_then(|l| l.parse::<i64>().ok());
+                    let have = have.ok_or_else(|| Refusal::key("challenges.errors.missing-addon"))?;
+                    if have < *level {
+                        return Err(Refusal::with("challenges.errors.island-level", &[("number", &level.to_string())]));
+                    }
+                }
+                Self::experience_factor(attempt.player, *experience, *take_experience, available).await
+            }
+            Requirements::Statistic { list } => Self::statistics_met(attempt.player, list).map(|()| 1),
+        }
+    }
+
+    /// Items the player carries.
+    async fn inventory_factor<U: PlayerHandle>(player: &U, items: &[ChestItem], take: bool, available: u32) -> Result<u32, Refusal> {
+        let creative = player.game_mode().eq_ignore_ascii_case("CREATIVE");
+        let needed = if creative { Vec::new() } else { grouped(items) };
+        let mut factor = available;
+        for (item, count) in &needed {
+            let have = player.count_item(item).await;
+            if have < *count {
+                let what = if *count > 1 { format!("{count} x {}", pretty(item)) } else { pretty(item) };
+                return Err(Refusal::with("challenges.errors.not-enough-items", &[("items", &what)]));
+            }
+            factor = factor.min(have / count);
+        }
+        if take {
+            for (item, count) in &needed {
+                let wanted = count * factor;
+                if player.take_item(item, wanted).await < wanted {
+                    return Err(Refusal::key("challenges.errors.cannot-remove-items"));
+                }
+            }
+        }
+        Ok(factor)
+    }
+
+    /// Blocks and mobs near the player.
+    fn surroundings_factor<G: GameMode, P: Platform>(
+        attempt: &Attempt<'_, G, P>,
+        blocks: &[(String, u32)],
+        entities: &[(String, u32)],
+        radius: i32,
+        available: u32,
+    ) -> Result<u32, Refusal> {
+        let Attempt { bentobox, platform, player } = *attempt;
+        let settings = bentobox.game_mode.settings();
+        let world = platform.world(&settings.world_name).ok_or_else(|| Refusal::key("general.errors.wrong-world"))?;
+        let radius = radius.min(settings.distance_between_islands);
+        let (r, reach, at, feet) = (radius, f64::from(radius), player.position(), feet(player));
+        let found_blocks: HashMap<String, u64> = if blocks.is_empty() {
+            HashMap::new()
+        } else {
+            let found = world.count_blocks_in(BlockPos::new(feet.x - r, feet.y - r, feet.z - r), BlockPos::new(feet.x + r, feet.y + r, feet.z + r));
+            found.into_iter().map(|(name, count)| (namespaced(&name), count)).collect()
+        };
+        let found_entities = if entities.is_empty() {
+            HashMap::new()
+        } else {
+            world.count_entities([at[0] - reach, at[1] - reach, at[2] - reach], [at[0] + reach, at[1] + reach, at[2] + reach])
+        };
+        let have_blocks = blocks.iter().map(|(id, needed)| (id, *needed, found_blocks.get(id).copied().unwrap_or(0)));
+        let have_entities = entities.iter().map(|(id, needed)| (id, *needed, u64::from(found_entities.get(id).copied().unwrap_or(0))));
+        let mut factor = available;
+        let mut refusal = Refusal::with("challenges.errors.not-close-enough", &[("number", &radius.to_string())]);
+        for (id, needed, have) in have_blocks.chain(have_entities) {
+            if have < u64::from(needed) {
+                let amount = (u64::from(needed) - have).to_string();
+                refusal.0.push(Refusal::with("challenges.errors.you-still-need", &[("amount", &amount), ("item", &pretty(id))]).0.remove(0));
+            } else {
+                factor = factor.min(u32::try_from(have / u64::from(needed.max(1))).unwrap_or(u32::MAX));
+            }
+        }
+        if refusal.0.len() > 1 { Err(refusal) } else { Ok(factor) }
+    }
+
+    /// Experience points, which the challenge may take.
+    async fn experience_factor<U: PlayerHandle>(player: &U, experience: i32, take: bool, available: u32) -> Result<u32, Refusal> {
+        if experience <= 0 {
+            return Ok(available);
+        }
+        let have = player.experience();
+        if have < experience {
+            return Err(Refusal::with("challenges.errors.not-enough-experience", &[("value", &experience.to_string())]));
+        }
+        let factor = available.min(u32::try_from(have / experience).unwrap_or(1));
+        if take {
+            player.add_experience(-experience.saturating_mul(i32::try_from(factor).unwrap_or(1))).await;
+        }
+        Ok(factor)
+    }
+
+    /// Statistics the player must have reached.
+    fn statistics_met<U: PlayerHandle>(player: &U, list: &[(String, i64)]) -> Result<(), Refusal> {
+        for (statistic, amount) in list {
+            let have = player.statistic(statistic).ok_or_else(|| Refusal::key("challenges.errors.missing-addon"))?;
+            if have < *amount {
+                let vars = [("statistic", &*pretty(statistic)), ("number", &*amount.to_string()), ("value", &*have.to_string())];
+                return Err(Refusal::with("challenges.errors.requirement-not-met", &vars));
+            }
+        }
+        Ok(())
+    }
+
+    /// Rewards: the first completion's, then the repeat ones for every time after it.
+    async fn give_rewards<G: GameMode, P: Platform>(
+        &self,
+        attempt: &Attempt<'_, G, P>,
+        island: &Island,
+        challenge: &Challenge,
+        was_completed: bool,
+        factor: u32,
+    ) {
+        let Attempt { bentobox, platform, player } = *attempt;
+        let owner = island.owner.as_ref();
+        let name = &challenge.friendly_name;
+        if !was_completed {
+            self.reward(attempt, owner, &challenge.first_reward(), 1).await;
+            if factor == 1 {
+                bentobox.tell(player, "challenges.messages.you-completed-challenge", &[("value", name)]);
+            }
+            self.announce(bentobox, platform, player, "challenge", name);
+        }
+        if was_completed || factor > 1 {
+            self.reward(attempt, owner, &challenge.repeat_reward(), factor - u32::from(!was_completed)).await;
+            if factor > 1 {
+                bentobox.tell(player, "challenges.messages.you-repeated-challenge-multiple", &[("value", name), ("count", &factor.to_string())]);
+            } else {
+                bentobox.tell(player, "challenges.messages.you-repeated-challenge", &[("value", name)]);
+            }
+        }
     }
 
     /// Tells everyone that a player completed a challenge or level, and shows the player
@@ -483,27 +565,18 @@ impl Challenges {
     }
 
     /// A reward's lines: text, items, experience and commands.
-    fn reward_lines<G: GameMode>(
-        &self,
-        bentobox: &BentoBox<G>,
-        language: &str,
-        section: &str,
-        text: &str,
-        items: &[ChestItem],
-        experience: i32,
-        commands: &[String],
-    ) -> String {
+    fn reward_lines<G: GameMode>(&self, bentobox: &BentoBox<G>, language: &str, section: &str, reward: &Reward<'_>) -> String {
         let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(language, &format!("challenges.gui.descriptions.{section}.{key}"), vars);
-        let commands = if commands.is_empty() {
+        let commands = if reward.commands.is_empty() {
             String::new()
         } else {
-            let lines: Vec<String> = commands.iter().map(|c| tr("command", &[("command", c)])).collect();
+            let lines: Vec<String> = reward.commands.iter().map(|c| tr("command", &[("command", c)])).collect();
             format!("{}\n{}", tr("commands-title", &[]), lines.join("\n"))
         };
         let vars = [
-            ("text", text.to_string()),
-            ("items", self.item_lines(bentobox, language, section, "item-title", items)),
-            ("experience", if experience > 0 { tr("experience", &[("number", &experience.to_string())]) } else { String::new() }),
+            ("text", reward.text.to_string()),
+            ("items", self.item_lines(bentobox, language, section, "item-title", reward.items)),
+            ("experience", if reward.experience > 0 { tr("experience", &[("number", &reward.experience.to_string())]) } else { String::new() }),
             ("money", String::new()),
             ("commands", commands),
         ];
@@ -540,24 +613,8 @@ impl Challenges {
         let requirements = if all_done { String::new() } else { self.requirement_lines(bentobox, language, challenge) };
         let rewards = match (all_done, done) {
             (true, _) => String::new(),
-            (false, true) => self.reward_lines(
-                bentobox,
-                language,
-                "challenge.rewards",
-                &challenge.repeat_reward_text,
-                &challenge.repeat_item_reward,
-                challenge.repeat_experience_reward,
-                &challenge.repeat_reward_commands,
-            ),
-            (false, false) => self.reward_lines(
-                bentobox,
-                language,
-                "challenge.rewards",
-                &challenge.reward_text,
-                &challenge.reward_items,
-                challenge.reward_experience,
-                &challenge.reward_commands,
-            ),
+            (false, true) => self.reward_lines(bentobox, language, "challenge.rewards", &challenge.repeat_reward()),
+            (false, false) => self.reward_lines(bentobox, language, "challenge.rewards", &challenge.first_reward()),
         };
         let vars = [
             ("description", challenge.description.join("\n")),
@@ -647,11 +704,7 @@ impl Challenges {
         };
         let open = status.unlocked && !status.complete();
         let waiver = if open && level.waiver_amount > 0 { tr("waiver", &[("number", &level.waiver_amount.to_string())]) } else { String::new() };
-        let rewards = if open {
-            self.reward_lines(bentobox, language, "level.rewards", &level.reward_text, &level.reward_items, level.reward_experience, &level.reward_commands)
-        } else {
-            String::new()
-        };
+        let rewards = if open { self.reward_lines(bentobox, language, "level.rewards", &level.reward()) } else { String::new() };
         let vars = [("text", level.unlock_message.clone()), ("status", state), ("waiver", waiver), ("rewards", rewards)];
         let icon = if status.unlocked { &level.icon } else { &self.config.locked_level_icon };
         let button = Button::new(icon, &level.friendly_name).describe(&compose(&tr("lore", &[]), &vars)).glowing(selected);

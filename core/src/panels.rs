@@ -202,40 +202,7 @@ impl<G: GameMode> BentoBox<G> {
         let name_of = |flag: Flag| tr(&format!("protection.flags.{}.name", flag.id()), &[]);
         let mut flags: Vec<(String, Flag)> = Flag::ALL.iter().filter(|f| on_tab(tab, **f) && shown(**f)).map(|f| (name_of(*f), *f)).collect();
         flags.sort_by_key(|(name, _)| crate::text::to_plain(name).to_lowercase());
-        let flag_button = |name: &str, flag: Flag| {
-            let description = tr(&format!("protection.flags.{}.description", flag.id()), &[]);
-            let named = Button::new(flag.icon(), &tr("protection.panel.flag-item.name-layout", &[("name", name)])).id(flag.id());
-            // What outside islands is on or off is, on an island, a rank.
-            let toggles = flag.kind() != FlagKind::Protection || tab == "WORLD_DEFAULTS";
-            let mut button = if toggles {
-                let on = match (flag.kind(), island) {
-                    (FlagKind::Setting, Some(island)) => self.setting_on(island, flag),
-                    (FlagKind::Setting, None) => self.island_default(flag) >= crate::flags::ON,
-                    _ => self.world_flag(flag),
-                };
-                let setting = tr(if on { "protection.panel.flag-item.setting-active" } else { "protection.panel.flag-item.setting-disabled" }, &[]);
-                named.describe(&tr("protection.panel.flag-item.setting-layout", &[("description", description.trim_end()), ("setting", &setting)]))
-            } else {
-                let needed = island.map_or_else(|| self.island_default(flag), |island| self.flag_value(island, flag));
-                let (lowest, highest) = flag.rank_range();
-                let mut button = named.describe(&tr("protection.panel.flag-item.description-layout", &[("description", description.trim_end())]));
-                for rank in FLAG_RANKS.into_iter().filter(|r| (lowest..=highest).contains(r)) {
-                    let line = match rank.cmp(&needed) {
-                        std::cmp::Ordering::Less => "blocked-rank",
-                        std::cmp::Ordering::Equal => "minimal-rank",
-                        std::cmp::Ordering::Greater => "allowed-rank",
-                    };
-                    let rank = tr(&format!("ranks.{}", RanksManager::name(rank)), &[]);
-                    button = button.detail(&tr(&format!("protection.panel.flag-item.{line}"), &[("rank", &rank)]));
-                }
-                button
-            };
-            if self.is_hidden(flag) {
-                // Java BentoBox marks a hidden flag with this enchantment.
-                button = button.glowing(true).detail("<gray>Curse of Vanishing</gray>");
-            }
-            button
-        };
+        let flag_button = |name: &str, flag: Flag| self.flag_button(language, island, tab, name, flag);
         let template = if island.is_some() { SETTINGS_TEMPLATE } else { ADMIN_SETTINGS_TEMPLATE };
         let per_page = self.template(template).map_or(0, |t| t.content.values().filter(|b| b.kind() == "FLAG" && b.data("flag").is_none()).count()).max(1);
         let pages = flags.len().div_ceil(per_page).max(1);
@@ -264,14 +231,7 @@ impl<G: GameMode> BentoBox<G> {
             },
             "MODE" => {
                 let icon = button.data(&format!("{}-icon", mode.id())).map_or_else(|| "minecraft:iron_ingot".to_string(), crate::items::material_id);
-                let next = tr(&format!("protection.panel.mode.{}.name", mode.next().id()), &[]);
-                Some(
-                    Button::new(&icon, &tr(&format!("protection.panel.mode.{}.name", mode.id()), &[]))
-                        .describe(tr(&format!("protection.panel.mode.{}.description", mode.id()), &[]).trim_end())
-                        .detail("")
-                        .detail(&tr("protection.panel.mode.click-to-switch", &[("next", &next)]))
-                        .id("mode"),
-                )
+                Some(self.mode_button(language, mode, &icon))
             }
             "RESET" if island.is_some() => Some(
                 Button::new("minecraft:tnt", &tr("protection.panel.reset-to-default.name", &[]))
@@ -284,134 +244,251 @@ impl<G: GameMode> BentoBox<G> {
         })
     }
 
+    /// A flag's button: its name, what it is for, and how it is set now.
+    fn flag_button(&self, language: &str, island: Option<&Island>, tab: &str, name: &str, flag: Flag) -> Button {
+        let tr = |key: &str, vars: &[(&str, &str)]| self.tr(language, &format!("protection.panel.flag-item.{key}"), vars);
+        let description = self.tr(language, &format!("protection.flags.{}.description", flag.id()), &[]);
+        let named = Button::new(flag.icon(), &tr("name-layout", &[("name", name)])).id(flag.id());
+        let mut button = if toggles(flag, tab) {
+            let on = match (flag.kind(), island) {
+                (FlagKind::Setting, Some(island)) => self.setting_on(island, flag),
+                (FlagKind::Setting, None) => self.island_default(flag) >= crate::flags::ON,
+                _ => self.world_flag(flag),
+            };
+            let setting = tr(if on { "setting-active" } else { "setting-disabled" }, &[]);
+            named.describe(&tr("setting-layout", &[("description", description.trim_end()), ("setting", &setting)]))
+        } else {
+            let needed = island.map_or_else(|| self.island_default(flag), |island| self.flag_value(island, flag));
+            let mut button = named.describe(&tr("description-layout", &[("description", description.trim_end())]));
+            for rank in ranks_of(flag) {
+                let line = match rank.cmp(&needed) {
+                    std::cmp::Ordering::Less => "blocked-rank",
+                    std::cmp::Ordering::Equal => "minimal-rank",
+                    std::cmp::Ordering::Greater => "allowed-rank",
+                };
+                let rank = self.tr(language, &format!("ranks.{}", RanksManager::name(rank)), &[]);
+                button = button.detail(&tr(line, &[("rank", &rank)]));
+            }
+            button
+        };
+        if self.is_hidden(flag) {
+            // Java BentoBox marks a hidden flag with this enchantment.
+            button = button.glowing(true).detail("<gray>Curse of Vanishing</gray>");
+        }
+        button
+    }
+
+    /// The button that says which settings are shown and switches to the next lot.
+    fn mode_button(&self, language: &str, mode: Mode, icon: &str) -> Button {
+        let tr = |key: &str, vars: &[(&str, &str)]| self.tr(language, &format!("protection.panel.mode.{key}"), vars);
+        let next = tr(&format!("{}.name", mode.next().id()), &[]);
+        Button::new(icon, &tr(&format!("{}.name", mode.id()), &[]))
+            .describe(tr(&format!("{}.description", mode.id()), &[]).trim_end())
+            .detail("")
+            .detail(&tr("click-to-switch", &[("next", &next)]))
+            .id("mode")
+    }
+
     async fn settings_click<P: Platform>(&self, platform: &P, player: &P::Player, panel: &Panel, id: &str, click: Click) {
         let mut parts = panel.context.split('|');
         let (island_id, tab, page) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or("0"));
-        let page: usize = page.parse().unwrap_or(0);
-        let mut island = match island_id {
+        let island = match island_id {
             "" => None,
             id => match self.islands.lock().unwrap().get(id).cloned() {
                 Some(island) => Some(island),
                 None => return self.tell(player, "general.errors.not-on-island", &[]),
             },
         };
-        let at = player.position();
-        let sound = |name: &str| {
-            if let Some(world) = platform.world(&player.world()) {
-                world.play_sound(at, name, 1.0, 1.0);
-            }
-        };
         let admin = player.has_permission(&self.permission_node("admin.settings")).await;
-        let language = player.locale();
-        let redraw = |island: Option<&Island>, tab: &str, page: usize| self.settings_panel(&language, &player.id(), admin, island, tab, page);
+        let mut view = SettingsView { island, tab: tab.to_string(), page: page.parse().unwrap_or(0), admin, viewer: player.id(), language: player.locale() };
+        let outcome = self.settings_action(&mut view, id, click);
+        if let Some((key, vars)) = &outcome.message {
+            let vars: Vec<(&str, &str)> = vars.iter().map(|(name, value)| (*name, value.as_str())).collect();
+            self.tell(player, key, &vars);
+        }
+        if let (Some(sound), Some(world)) = (outcome.sound, platform.world(&player.world())) {
+            world.play_sound(player.position(), sound, 1.0, 1.0);
+        }
+        // Everyone on the island hears that fighting is now allowed, or no longer.
+        if let (Some(key), Some(island)) = (&outcome.announce, &view.island) {
+            for other in self.players_on(platform, island) {
+                self.tell(&other, key, &[]);
+            }
+        }
+        if outcome.redraw {
+            let panel = self.settings_panel(&view.language, &view.viewer, view.admin, view.island.as_ref(), &view.tab, view.page);
+            self.open_panel(platform, player, panel).await;
+        }
+    }
+
+    /// What a click in the settings panel does, and what the player is then shown.
+    fn settings_action(&self, view: &mut SettingsView, id: &str, click: Click) -> Outcome {
         // Looking around is for anyone who has the panel open.
         if let Some(to) = id.strip_prefix("page:") {
-            return self.open_panel(platform, player, redraw(island.as_ref(), tab, to.parse().unwrap_or(0))).await;
+            view.page = to.parse().unwrap_or(0);
+            return Outcome::redraw(None);
         }
         if let Some(to) = id.strip_prefix("tab:") {
-            sound("minecraft:ui.button.click");
-            return self.open_panel(platform, player, redraw(island.as_ref(), to, 0)).await;
+            (view.tab, view.page) = (to.to_string(), 0);
+            return Outcome::redraw(Some("minecraft:ui.button.click"));
         }
         if id == "mode" {
-            {
-                let mut modes = self.settings_modes.lock().unwrap();
-                let mode = modes.get(&player.id()).copied().unwrap_or(Mode::Basic).next();
-                modes.insert(player.id(), mode);
-            }
-            sound("minecraft:ui.button.click");
-            return self.open_panel(platform, player, redraw(island.as_ref(), tab, 0)).await;
+            let mut modes = self.settings_modes.lock().unwrap();
+            let mode = modes.get(&view.viewer).copied().unwrap_or(Mode::Basic).next();
+            modes.insert(view.viewer.clone(), mode);
+            view.page = 0;
+            return Outcome::redraw(Some("minecraft:ui.button.click"));
         }
-        let failed = |error: std::io::Error| self.tell(player, "general.errors.general", &[("error", &error.to_string())]);
         let flag = Flag::by_id(id);
         // Admins hide a flag from players, and show it again, with a shift-click.
-        if let (Some(flag), Click::ShiftLeft, true) = (flag, click, admin) {
+        if let (Some(flag), Click::ShiftLeft, true) = (flag, click, view.admin) {
             let hide = !self.is_hidden(flag);
-            if let Err(error) = self.set_hidden(flag, hide) {
-                return failed(error);
-            }
-            sound(if hide { "minecraft:block.glass.break" } else { "minecraft:block.note_block.chime" });
-            return self.open_panel(platform, player, redraw(island.as_ref(), tab, page)).await;
+            return match self.set_hidden(flag, hide) {
+                Ok(()) => Outcome::redraw(Some(if hide { "minecraft:block.glass.break" } else { "minecraft:block.note_block.chime" })),
+                Err(error) => Outcome::failed(&error),
+            };
         }
-        // Changing an island's settings is for the ranks its CHANGE_SETTINGS flag allows,
-        // and that flag itself for the owner; the world's are for admins. Admins change
-        // anything.
-        let rank = island.as_ref().map_or(RanksManager::VISITOR_RANK, |i| i.rank_of(&player.id()));
-        let needed = match (&island, flag) {
+        if let Some(rank) = self.rank_too_low(view, flag) {
+            let rank = self.tr(&view.language, &format!("ranks.{}", RanksManager::name(rank)), &[]);
+            return Outcome::refused("general.errors.insufficient-rank", vec![("rank", rank)]);
+        }
+        match (id, flag, click) {
+            ("reset", ..) => self.reset_settings(view),
+            (_, Some(flag), Click::Left) => self.change_setting(view, flag, true),
+            (_, Some(flag), Click::Right) => self.change_setting(view, flag, false),
+            _ => Outcome::default(),
+        }
+    }
+
+    /// The viewer's rank, if it is too low to change this setting. Changing an island's
+    /// settings is for the ranks its CHANGE_SETTINGS flag allows, and that flag itself for
+    /// the owner; the world's are for admins. Admins change anything.
+    fn rank_too_low(&self, view: &SettingsView, flag: Option<Flag>) -> Option<i32> {
+        let rank = view.island.as_ref().map_or(RanksManager::VISITOR_RANK, |i| i.rank_of(&view.viewer));
+        let needed = match (&view.island, flag) {
             (None, _) => i32::MAX,
             (Some(_), Some(Flag::ChangeSettings)) => RanksManager::OWNER_RANK,
             (Some(island), _) => self.flag_value(island, Flag::ChangeSettings),
         };
-        if rank < needed && !admin {
-            self.tell(player, "general.errors.insufficient-rank", &[("rank", &self.tr(&language, &format!("ranks.{}", RanksManager::name(rank)), &[]))]);
-            sound("minecraft:block.metal.hit");
-            return;
+        (rank < needed && !view.admin).then_some(rank)
+    }
+
+    /// Puts an island's settings back to the defaults.
+    fn reset_settings(&self, view: &mut SettingsView) -> Outcome {
+        let Some(island) = view.island.as_mut() else { return Outcome::default() };
+        island.flags.clear();
+        match self.islands.lock().unwrap().save(island.clone()) {
+            Ok(()) => Outcome::redraw(Some("minecraft:entity.tnt.primed")),
+            Err(error) => Outcome::failed(&error),
         }
-        if id == "reset" {
-            let Some(island) = island.as_mut() else { return };
-            island.flags.clear();
-            if let Err(error) = self.islands.lock().unwrap().save(island.clone()) {
-                return failed(error);
-            }
-            sound("minecraft:entity.tnt.primed");
-            return self.open_panel(platform, player, redraw(Some(island), tab, page)).await;
-        }
-        let Some(flag) = flag else { return };
-        let up = match click {
-            Click::Left => true,
-            Click::Right => false,
-            _ => return,
-        };
-        let toggles = flag.kind() != FlagKind::Protection || tab == "WORLD_DEFAULTS";
-        let old = match (&island, toggles) {
-            (Some(island), _) => self.flag_value(island, flag),
-            (None, true) if flag.kind() != FlagKind::Setting => {
+    }
+
+    /// Moves a setting on: a rank up or down, or on and off.
+    fn change_setting(&self, view: &mut SettingsView, flag: Flag, up: bool) -> Outcome {
+        let toggles = toggles(flag, &view.tab);
+        let of_world = toggles && flag.kind() != FlagKind::Setting;
+        let old = match &view.island {
+            Some(island) => self.flag_value(island, flag),
+            None if of_world => {
                 if self.world_flag(flag) {
                     crate::flags::ON
                 } else {
                     crate::flags::OFF
                 }
             }
-            (None, _) => self.island_default(flag),
+            None => self.island_default(flag),
         };
         let new = if toggles {
             if old >= crate::flags::ON { crate::flags::OFF } else { crate::flags::ON }
         } else {
             // Up, and round to the lowest again; or down, and round to the highest.
-            let (lowest, highest) = flag.rank_range();
-            let ranks: Vec<i32> = FLAG_RANKS.into_iter().filter(|r| (lowest..=highest).contains(r)).collect();
+            let ranks: Vec<i32> = ranks_of(flag).collect();
             let at_rank = ranks.iter().position(|r| *r >= old).unwrap_or(ranks.len() - 1);
             ranks[(at_rank + if up { 1 } else { ranks.len() - 1 }) % ranks.len()]
         };
-        let saved = match island.as_mut() {
+        let saved = match view.island.as_mut() {
             Some(island) => {
-                // Some settings may not be changed again for a while.
-                let key = (island.unique_id.clone(), flag.id());
-                let waited = self.setting_changes.lock().unwrap().get(&key).is_none_or(|at| at.elapsed().as_secs() >= flag.cooldown());
-                if !waited {
-                    self.tell(player, "protection.panel.flag-item.setting-cooldown", &[]);
-                    sound("minecraft:block.metal.hit");
-                    return;
-                }
-                if flag.cooldown() > 0 {
-                    self.setting_changes.lock().unwrap().insert(key, std::time::Instant::now());
+                if !self.setting_may_change_again(island, flag) {
+                    return Outcome::refused("protection.panel.flag-item.setting-cooldown", Vec::new());
                 }
                 island.flags.insert(flag.id().to_string(), new);
                 self.islands.lock().unwrap().save(island.clone())
             }
-            None if toggles && flag.kind() != FlagKind::Setting => self.set_world_flag(flag, new >= crate::flags::ON),
+            None if of_world => self.set_world_flag(flag, new >= crate::flags::ON),
             None => self.set_island_default(flag, new),
         };
         if let Err(error) = saved {
-            return failed(error);
+            return Outcome::failed(&error);
         }
-        sound(if up { "minecraft:block.stone_button.click_off" } else { "minecraft:block.stone_button.click_on" });
-        // Everyone on the island hears that fighting is now allowed, or no longer.
-        if let (Some(island), Flag::PvpOverworld) = (&island, flag) {
-            let key = format!("protection.flags.{}.{}", flag.id(), if new >= crate::flags::ON { "enabled" } else { "disabled" });
-            for other in self.players_on(platform, island) {
-                self.tell(&other, &key, &[]);
-            }
+        let mut outcome = Outcome::redraw(Some(if up { "minecraft:block.stone_button.click_off" } else { "minecraft:block.stone_button.click_on" }));
+        if flag == Flag::PvpOverworld && view.island.is_some() {
+            outcome.announce = Some(format!("protection.flags.{}.{}", flag.id(), if new >= crate::flags::ON { "enabled" } else { "disabled" }));
         }
-        self.open_panel(platform, player, redraw(island.as_ref(), tab, page)).await;
+        outcome
     }
+
+    /// Some settings may not be changed again for a while. True if this one may be
+    /// changed now, which starts its wait again.
+    fn setting_may_change_again(&self, island: &Island, flag: Flag) -> bool {
+        let key = (island.unique_id.clone(), flag.id());
+        let mut changes = self.setting_changes.lock().unwrap();
+        if changes.get(&key).is_some_and(|at| at.elapsed().as_secs() < flag.cooldown()) {
+            return false;
+        }
+        if flag.cooldown() > 0 {
+            changes.insert(key, std::time::Instant::now());
+        }
+        true
+    }
+}
+
+/// The settings panel a player has open.
+struct SettingsView {
+    /// The island whose settings they are, or none for the world's.
+    island: Option<Island>,
+    tab: String,
+    page: usize,
+    /// True if the viewer may change anything and hide flags.
+    admin: bool,
+    viewer: PlayerId,
+    language: String,
+}
+
+/// What a click in the settings panel leads to.
+#[derive(Default)]
+struct Outcome {
+    /// A sound for the player.
+    sound: Option<&'static str>,
+    /// A message for the player: a locale key and what goes in it.
+    message: Option<(&'static str, Vec<(&'static str, String)>)>,
+    /// A locale key to tell everyone on the island.
+    announce: Option<String>,
+    /// True if the panel is shown again.
+    redraw: bool,
+}
+
+impl Outcome {
+    fn redraw(sound: Option<&'static str>) -> Self {
+        Self { sound, redraw: true, ..Self::default() }
+    }
+
+    fn refused(key: &'static str, vars: Vec<(&'static str, String)>) -> Self {
+        Self { sound: Some("minecraft:block.metal.hit"), message: Some((key, vars)), ..Self::default() }
+    }
+
+    fn failed(error: &std::io::Error) -> Self {
+        Self { message: Some(("general.errors.general", vec![("error", error.to_string())])), ..Self::default() }
+    }
+}
+
+/// True if the flag is on or off where it is shown, rather than a rank: what is allowed
+/// outside islands is, on an island, a rank.
+fn toggles(flag: Flag, tab: &str) -> bool {
+    flag.kind() != FlagKind::Protection || tab == "WORLD_DEFAULTS"
+}
+
+/// The ranks a flag can be set to, lowest first.
+fn ranks_of(flag: Flag) -> impl Iterator<Item = i32> {
+    let (lowest, highest) = flag.rank_range();
+    FLAG_RANKS.into_iter().filter(move |rank| (lowest..=highest).contains(rank))
 }

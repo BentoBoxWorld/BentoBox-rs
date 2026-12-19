@@ -13,7 +13,7 @@ use bentobox_core::effects::AMBIENT_TICKS;
 use bentobox_core::locale::DEFAULT_LANGUAGE;
 use bentobox_core::{
     BOSS_TICKS, BentoBox, BlockPos, BreakOutcome, ChestItem, Click, CommandSpec, Completes, Env, Flag, GameMode, Hurt, JsonFileStorage, MobId, MobSpec,
-    MobState, Panel, PanelItem, Platform, PlatformError, PlayerHandle, PlayerId, Root, Task, WorldAccess,
+    MobState, Panel, PanelItem, Platform, PlatformError, PlayerHandle, PlayerId, Replacement, Root, Task, WorldAccess,
 };
 use pumpkin_plugin_api::command::{
     Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, CommandSuggestion, CommandSuggestions, ConsumedArgs, StringType, SuggestionRequest,
@@ -1319,69 +1319,81 @@ impl<G: GameMode> EventHandler<BlockBreakEvent> for BreakHandler<G> {
                 // Do the whole break ourselves so there is never a tick with no block:
                 // work out the drops, cancel the vanilla break, place the new block at once.
                 let world = &data.target_world;
-                let mut drops = Vec::new();
-                if new.lift_drops && data.should_drop {
-                    let tool = data.player.as_ref().and_then(|p| p.get_item_in_hand(Hand::Right));
-                    let entity = data.player.as_ref().map(|p| p.as_entity());
-                    drops = world.get_block_drops(data.block_pos, tool, entity).await;
-                }
-                // A broken container spills what it holds, as in vanilla. Emptying it also
-                // stops the items carrying over when the new block is a container too.
-                if let Some(inventory) = container_at(world, data.block_pos) {
-                    for slot in 0..inventory.get_size() {
-                        drops.extend(inventory.remove_item(slot).await);
-                    }
-                }
+                let player = data.player.as_ref();
+                let drops = drops_of(world, data.block_pos, player, new.lift_drops && data.should_drop).await;
                 let _ = event.update(|e| e.cancelled = true);
-                let flags = BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS | BlockFlags::FORCE_STATE;
-                if !place_block(world, data.block_pos, &new.block, flags).await {
-                    error!("unknown magic block {}", new.block);
-                }
-                if !new.contents.is_empty() {
-                    fill_container(world, data.block_pos, &new.contents).await;
-                }
-                let on_top = (f64::from(pos.x) + 0.5, f64::from(pos.y) + 1.0, f64::from(pos.z) + 0.5);
-                if let Some(id) = &new.spawn {
-                    match entity_types::entity_type(id) {
-                        Some(kind) => {
-                            world.spawn_entity(kind, on_top).await;
-                        }
-                        None => warn!("unknown mob {id} in a phase file"),
+                put_replacement(world, data.block_pos, &new).await;
+                if let Some(player) = player {
+                    if let Some(title) = &new.title {
+                        player.show_title(text(title));
                     }
-                }
-                if let (Some(title), Some(player)) = (&new.title, &data.player) {
-                    player.show_title(text(title));
-                }
-                if let Some(player) = &data.player {
                     player.damage_held_item(1).await;
                 }
-                let by = data.player.as_ref().map(|p| PlayerId(p.get_id().to_string()));
+                let by = player.map(|p| PlayerId(p.get_id().to_string()));
                 self.bentobox.apply_for(&platform, &world_name, by.as_ref(), new.effects.clone()).await;
                 self.bentobox.show_status_at(&platform, &world_name, pos, by.as_ref()).await;
-                // Drop the items a tick later, well above the block and moving up. Dropped in
-                // the same tick they often ended up under the new block on the client.
-                let exp = data.exp;
-                let host = data.block_pos;
                 let fixed = self.bentobox.is_fixed_block(&world_name, pos);
-                scheduler::schedule_delayed_task(1, move |server| async move {
-                    let Some(world) = server.get_world_by_name(&world_name) else { return };
-                    // Safety net: if the new block has gone already (sand that fell before
-                    // we could stop it), put something solid there.
-                    if fixed && world.get_block(host).name.ends_with("air") {
-                        let flags = BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS;
-                        world.set_block_by_name(host, "minecraft:stone".into(), flags).await;
-                    }
-                    let above = (f64::from(pos.x) + 0.5, f64::from(pos.y) + 1.5, f64::from(pos.z) + 0.5);
-                    for item in drops {
-                        world.drop_item(above, item).await.set_velocity((0.0, 0.2, 0.0));
-                    }
-                    if exp > 0 {
-                        world.spawn_experience_orb(above, exp).await;
-                    }
-                });
+                drop_a_tick_later(world_name, data.block_pos, drops, data.exp, fixed);
             }
         }
     }
+}
+
+/// What breaking the block at `pos` gives: its drops, if they are `wanted`, and what it
+/// holds. A broken container spills what it holds, as in vanilla. Emptying it also stops
+/// the items carrying over when the new block is a container too.
+async fn drops_of(world: &World, pos: HostPos, player: Option<&Player>, wanted: bool) -> Vec<pumpkin_plugin_api::ItemStack> {
+    let mut drops = Vec::new();
+    if wanted {
+        let tool = player.and_then(|p| p.get_item_in_hand(Hand::Right));
+        let entity = player.map(|p| p.as_entity());
+        drops = world.get_block_drops(pos, tool, entity).await;
+    }
+    if let Some(inventory) = container_at(world, pos) {
+        for slot in 0..inventory.get_size() {
+            drops.extend(inventory.remove_item(slot).await);
+        }
+    }
+    drops
+}
+
+/// Puts the new block where the broken one was, with what it holds and the mob on top.
+async fn put_replacement(world: &World, pos: HostPos, new: &Replacement) {
+    let flags = BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS | BlockFlags::FORCE_STATE;
+    if !place_block(world, pos, &new.block, flags).await {
+        error!("unknown magic block {}", new.block);
+    }
+    if !new.contents.is_empty() {
+        fill_container(world, pos, &new.contents).await;
+    }
+    let Some(id) = &new.spawn else { return };
+    match entity_types::entity_type(id) {
+        Some(kind) => {
+            world.spawn_entity(kind, (f64::from(pos.x) + 0.5, f64::from(pos.y) + 1.0, f64::from(pos.z) + 0.5)).await;
+        }
+        None => warn!("unknown mob {id} in a phase file"),
+    }
+}
+
+/// Drops the items a tick later, well above the block and moving up. Dropped in the same
+/// tick they often ended up under the new block on the client.
+fn drop_a_tick_later(world_name: String, pos: HostPos, drops: Vec<pumpkin_plugin_api::ItemStack>, exp: u32, fixed: bool) {
+    scheduler::schedule_delayed_task(1, move |server| async move {
+        let Some(world) = server.get_world_by_name(&world_name) else { return };
+        // Safety net: if the new block has gone already (sand that fell before we could
+        // stop it), put something solid there.
+        if fixed && world.get_block(pos).name.ends_with("air") {
+            let flags = BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS;
+            world.set_block_by_name(pos, "minecraft:stone".into(), flags).await;
+        }
+        let above = (f64::from(pos.x) + 0.5, f64::from(pos.y) + 1.5, f64::from(pos.z) + 0.5);
+        for item in drops {
+            world.drop_item(above, item).await.set_velocity((0.0, 0.2, 0.0));
+        }
+        if exp > 0 {
+            world.spawn_experience_orb(above, exp).await;
+        }
+    });
 }
 
 fn pos_of(p: HostPos) -> BlockPos {

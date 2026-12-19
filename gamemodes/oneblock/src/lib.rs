@@ -399,50 +399,10 @@ impl<A: AddonSet> OneBlockWith<A> {
         let pages = phases.len().div_ceil(per_page).max(1);
         let page = page.min(pages - 1);
         let phase_button = |phase: &Phase| {
-            let icon = phase.icon.clone().or_else(|| match &phase.first_block {
-                Some(Entry::Block(block)) => Some(BlockSpec::parse(block).name),
-                _ => None,
-            });
-            let mut item = Button::new(icon.as_deref().unwrap_or("minecraft:grass_block"), &tr("buttons.phase.name", &[("phase", &phase.name)]))
-                .describe(&tr("buttons.phase.starting-block", &[("number", &phase.start.to_string())]))
-                .var("phase", &phase.name)
-                .glowing(current.as_deref() == Some(phase.name.as_str()));
-            if let Some(biome) = &phase.biome {
-                item = item.describe(&tr("buttons.phase.biome", &[("biome", &pretty(biome))]));
-            }
-            for requirement in &phase.requirements {
-                if let Requirement::Permission(permission) = requirement {
-                    item = item.describe(&tr("buttons.phase.permission", &[("permission", permission)]));
-                }
-            }
-            // The blocks of the phase, wrapped to lines of about the width Java uses.
-            let mut blocks: Vec<String> =
-                phase.pool.iter().filter_map(|(entry, _)| if let Entry::Block(block) = entry { Some(pretty(block)) } else { None }).collect();
-            blocks.sort();
-            blocks.dedup();
-            let wrap_at = bentobox_core::text::to_plain(&tr("buttons.phase.wrap-at", &[])).trim().parse().unwrap_or(50);
-            let mut line = tr("buttons.phase.blocks-prefix", &[]);
-            let mut width = bentobox_core::text::to_plain(&line).chars().count();
-            for (i, name) in blocks.iter().enumerate() {
-                let last = i + 1 == blocks.len();
-                let piece = tr("buttons.phase.blocks", &[("name", name)]);
-                let piece = if last { piece.replacen(", ", "", 1) } else { piece };
-                let piece_width = name.chars().count() + 2;
-                if width + piece_width > wrap_at && width > 0 {
-                    item = item.describe(&line);
-                    (line, width) = (String::new(), 0);
-                }
-                line.push_str(&piece);
-                width += piece_width;
-            }
-            if !blocks.is_empty() {
-                item = item.describe(&line);
-            }
+            let is_current = current.as_deref() == Some(phase.name.as_str());
+            let item = self.phase_button(bentobox, language, phase).glowing(is_current);
             // The template's tooltip says what a click does.
-            if reached.is_some_and(|lifetime| lifetime > phase.start) && current.as_deref() != Some(phase.name.as_str()) {
-                item = item.id(&format!("phase:{}", phase.start));
-            }
-            item
+            if reached.is_some_and(|lifetime| lifetime > phase.start) && !is_current { item.id(&format!("phase:{}", phase.start)) } else { item }
         };
         let turn = |button: &ButtonTemplate, which: &str, to: usize| {
             let number = (to + 1).to_string();
@@ -462,6 +422,155 @@ impl<A: AddonSet> OneBlockWith<A> {
             "NEXT" if page + 1 < pages => Some(turn(button, "next", page + 1)),
             _ => None,
         })
+    }
+
+    /// A phase's button in the phases panel: where it starts, its biome, the permissions
+    /// it asks for and its blocks.
+    fn phase_button(&self, bentobox: &BentoBox<Self>, language: &str, phase: &Phase) -> Button {
+        let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(language, &format!("aoneblock.gui.buttons.phase.{key}"), vars);
+        let icon = phase.icon.clone().or_else(|| match &phase.first_block {
+            Some(Entry::Block(block)) => Some(BlockSpec::parse(block).name),
+            _ => None,
+        });
+        let mut item = Button::new(icon.as_deref().unwrap_or("minecraft:grass_block"), &tr("name", &[("phase", &phase.name)]))
+            .describe(&tr("starting-block", &[("number", &phase.start.to_string())]))
+            .var("phase", &phase.name);
+        if let Some(biome) = &phase.biome {
+            item = item.describe(&tr("biome", &[("biome", &pretty(biome))]));
+        }
+        for requirement in &phase.requirements {
+            if let Requirement::Permission(permission) = requirement {
+                item = item.describe(&tr("permission", &[("permission", permission)]));
+            }
+        }
+        // The blocks of the phase, wrapped to lines of about the width Java uses.
+        let mut blocks: Vec<String> =
+            phase.pool.iter().filter_map(|(entry, _)| if let Entry::Block(block) = entry { Some(pretty(block)) } else { None }).collect();
+        blocks.sort();
+        blocks.dedup();
+        let wrap_at = bentobox_core::text::to_plain(&tr("wrap-at", &[])).trim().parse().unwrap_or(50);
+        let mut line = tr("blocks-prefix", &[]);
+        let mut width = bentobox_core::text::to_plain(&line).chars().count();
+        for (i, name) in blocks.iter().enumerate() {
+            let piece = tr("blocks", &[("name", name)]);
+            let piece = if i + 1 == blocks.len() { piece.replacen(", ", "", 1) } else { piece };
+            let piece_width = name.chars().count() + 2;
+            if width + piece_width > wrap_at && width > 0 {
+                item = item.describe(&line);
+                (line, width) = (String::new(), 0);
+            }
+            line.push_str(&piece);
+            width += piece_width;
+        }
+        if blocks.is_empty() { item } else { item.describe(&line) }
+    }
+
+    /// `phases`: players get the menu; the console gets a list.
+    async fn phases_command<P: Platform, U: PlayerHandle>(&self, bentobox: &BentoBox<Self>, call: &CommandCall<'_, P, U>) -> Result<(), Fail> {
+        if call.user.is_player() {
+            if let Some(player) = call.platform.player(&call.user.id()) {
+                let can_set = player.has_permission(&bentobox.permission_node("island.setcount")).await;
+                let panel = self.phases_panel(bentobox, &player.locale(), &player.id(), can_set, 0);
+                bentobox.open_panel(call.platform, &player, panel).await;
+            }
+            return Ok(());
+        }
+        bentobox.tell(call.user, "aoneblock.commands.phases.title", &[]);
+        let language = call.user.locale();
+        for phase in &self.phases.phases {
+            // Java shows these two as an item's name and description in a panel.
+            let name = bentobox.tr(&language, "aoneblock.commands.phases.name-syntax", &[("name", &phase.name)]);
+            let blocks = bentobox.tr(&language, "aoneblock.commands.phases.description-syntax", &[("number", &phase.start.to_string())]);
+            call.user.send_message(&format!("{name} <gray>-</gray> {blocks}"));
+        }
+        Ok(())
+    }
+
+    /// `bossbar` and `actionbar`: each turns one part of the progress display off or on
+    /// for the player.
+    async fn display_command<P: Platform, U: PlayerHandle>(&self, name: &str, bentobox: &BentoBox<Self>, call: &CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let (setting, on) = if name == "bossbar" { (HIDE_BAR, self.config.bossbar) } else { (HIDE_ACTION_BAR, self.config.actionbar) };
+        if !on {
+            return Err(Fail::key("aoneblock.actionbar.not-active", &[]));
+        }
+        let id = call.user.id();
+        let hide = bentobox.player_meta(&id, setting).as_deref() != Some("true");
+        bentobox.set_player_meta(&id, setting, hide.then_some("true"));
+        bentobox.tell(call.user, &format!("aoneblock.commands.island.{name}.status_{}", if hide { "off" } else { "on" }), &[]);
+        if let Ok(island) = bentobox.own_island(&id) {
+            bentobox.show_status(call.platform, &island, None).await;
+        }
+        Ok(())
+    }
+
+    /// `respawn-block`: puts the magic block back if something has taken it away.
+    async fn respawn_block_command<P: Platform, U: PlayerHandle>(&self, bentobox: &BentoBox<Self>, call: &CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let island = bentobox.own_island(&call.user.id())?;
+        let chunk = (island.center.x >> 4, island.center.z >> 4);
+        let world = call.platform.world(&island.world).filter(|world| world.chunks_loaded(chunk, chunk));
+        let Some(world) = world else {
+            return Err(Fail::key("general.errors.wrong-world", &[]));
+        };
+        let center = island.center;
+        if matches!(world.get_block(center).as_str(), "minecraft:air" | "minecraft:bedrock" | "minecraft:void_air" | "minecraft:cave_air") {
+            let next = self.replacement(&island, self.block_number(&island.unique_id));
+            let block = if next.contents.is_empty() && next.spawn.is_none() { next.block } else { "minecraft:grass_block".into() };
+            world.set_block(center, &block).await.map_err(|e| Fail::key("general.errors.general", &[("error", &e.0)]))?;
+            bentobox.tell(call.user, "aoneblock.commands.respawn-block.block-respawned", &[]);
+        } else {
+            let at = [f64::from(center.x) + 0.5, f64::from(center.y) + 0.5, f64::from(center.z) + 0.5];
+            world.spawn_particles(at, "minecraft:happy_villager", 40, [0.6, 0.6, 0.6], 0.0);
+            bentobox.tell(call.user, "aoneblock.commands.respawn-block.block-exist", &[]);
+        }
+        Ok(())
+    }
+
+    /// `sanity`: the chance of each thing in each phase, or in the phases whose names
+    /// match.
+    fn sanity_command<P: Platform, U: PlayerHandle>(&self, bentobox: &BentoBox<Self>, call: &CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let wanted = call.args.first().map(|name| name.to_ascii_lowercase());
+        let matches = |phase: &&Phase| wanted.as_ref().is_none_or(|wanted| phase.name.to_ascii_lowercase().contains(wanted));
+        let phases: Vec<&Phase> = self.phases.phases.iter().filter(matches).collect();
+        if phases.is_empty() {
+            return Err(Fail::key("aoneblock.commands.admin.setchest.unknown-phase", &[]));
+        }
+        for line in phases.into_iter().flat_map(sanity) {
+            if call.user.is_player() { call.platform.log(false, &line) } else { call.user.send_message(&line) }
+        }
+        if call.user.is_player() {
+            bentobox.tell(call.user, "aoneblock.commands.admin.sanity.see-console", &[]);
+        }
+        Ok(())
+    }
+
+    /// The player's `setcount`: an owner may go back to a count their island has already
+    /// reached.
+    async fn island_setcount_command<P: Platform, U: PlayerHandle>(
+        &self,
+        bentobox: &BentoBox<Self>,
+        call: &CommandCall<'_, P, U>,
+        count: &str,
+    ) -> Result<(), Fail> {
+        let id = call.user.id();
+        let island = bentobox.own_island(&id)?;
+        if island.owner.as_ref() != Some(&id) {
+            return Err(Fail::key("general.errors.not-owner", &[]));
+        }
+        let count: u64 = count.parse().map_err(|_| Fail::key("general.errors.must-be-positive-number", &[("number", count)]))?;
+        let lifetime = self.islands.lock().unwrap().get(&island.unique_id).map_or(0, |r| r.lifetime);
+        if count > lifetime {
+            return Err(Fail::key("aoneblock.commands.island.setcount.too-high", &[("number", &lifetime.to_string())]));
+        }
+        let (now, wait) = (call.platform.now_ms(), self.config.set_count_cooldown * 60_000);
+        let last = self.set_counts.lock().unwrap().get(&id).copied();
+        if let Some(left) = last.map(|last| (last + wait).saturating_sub(now)).filter(|left| *left > 0) {
+            return Err(Fail::key("general.errors.you-must-wait", &[("number", &left.div_ceil(1000).to_string())]));
+        }
+        self.set_counts.lock().unwrap().insert(id.clone(), now);
+        self.set_count(&island.unique_id, count, None);
+        bentobox.tell(call.user, "aoneblock.commands.island.setcount.set", &[("number", &count.to_string())]);
+        bentobox.show_status(call.platform, &island, Some(&id)).await;
+        Ok(())
     }
 
     fn hologram(&self, center: BlockPos, text: &str) -> Option<Effect> {
@@ -661,107 +770,11 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
                 tell("count.info", &[("number", &number.to_string()), ("name", phase)]);
                 Ok(())
             }
-            ("phases", []) if call.user.is_player() => {
-                // Players get the menu; the console gets the list below.
-                if let Some(player) = call.platform.player(&call.user.id()) {
-                    let can_set = player.has_permission(&bentobox.permission_node("island.setcount")).await;
-                    let panel = self.phases_panel(bentobox, &player.locale(), &player.id(), can_set, 0);
-                    bentobox.open_panel(call.platform, &player, panel).await;
-                }
-                Ok(())
-            }
-            ("phases", []) => {
-                tell("phases.title", &[]);
-                let language = call.user.locale();
-                for phase in &self.phases.phases {
-                    // Java shows these two as an item's name and description in a panel.
-                    let name = bentobox.tr(&language, "aoneblock.commands.phases.name-syntax", &[("name", &phase.name)]);
-                    let blocks = [("number", phase.start.to_string())];
-                    let blocks = bentobox.tr(&language, "aoneblock.commands.phases.description-syntax", &[(blocks[0].0, &blocks[0].1)]);
-                    call.user.send_message(&format!("{name} <gray>-</gray> {blocks}"));
-                }
-                Ok(())
-            }
-            // Each turns one part of the progress display off or on for the player.
-            ("bossbar" | "actionbar", []) => {
-                let (setting, on) = if name == "bossbar" { (HIDE_BAR, self.config.bossbar) } else { (HIDE_ACTION_BAR, self.config.actionbar) };
-                if !on {
-                    return Err(Fail::key("aoneblock.actionbar.not-active", &[]));
-                }
-                let id = call.user.id();
-                let hide = bentobox.player_meta(&id, setting).as_deref() != Some("true");
-                bentobox.set_player_meta(&id, setting, hide.then_some("true"));
-                tell(&format!("island.{name}.status_{}", if hide { "off" } else { "on" }), &[]);
-                if let Ok(island) = bentobox.own_island(&id) {
-                    bentobox.show_status(call.platform, &island, None).await;
-                }
-                Ok(())
-            }
-            // Puts the magic block back if something has taken it away.
-            ("respawn-block", []) => {
-                let island = bentobox.own_island(&call.user.id())?;
-                let chunk = (island.center.x >> 4, island.center.z >> 4);
-                let world = call.platform.world(&island.world).filter(|world| world.chunks_loaded(chunk, chunk));
-                let Some(world) = world else {
-                    return Err(Fail::key("general.errors.wrong-world", &[]));
-                };
-                let center = island.center;
-                if matches!(world.get_block(center).as_str(), "minecraft:air" | "minecraft:bedrock" | "minecraft:void_air" | "minecraft:cave_air") {
-                    let next = self.replacement(&island, self.block_number(&island.unique_id));
-                    let block = if next.contents.is_empty() && next.spawn.is_none() { next.block } else { "minecraft:grass_block".into() };
-                    world.set_block(center, &block).await.map_err(|e| Fail::key("general.errors.general", &[("error", &e.0)]))?;
-                    tell("respawn-block.block-respawned", &[]);
-                } else {
-                    let at = [f64::from(center.x) + 0.5, f64::from(center.y) + 0.5, f64::from(center.z) + 0.5];
-                    world.spawn_particles(at, "minecraft:happy_villager", 40, [0.6, 0.6, 0.6], 0.0);
-                    tell("respawn-block.block-exist", &[]);
-                }
-                Ok(())
-            }
-            // The chance of each thing in each phase, or in the phases whose names match.
-            ("sanity", names) if names.len() <= 1 => {
-                let wanted = names.first().map(|name| name.to_ascii_lowercase());
-                let mut found = false;
-                for phase in &self.phases.phases {
-                    if wanted.as_ref().is_some_and(|wanted| !phase.name.to_ascii_lowercase().contains(wanted)) {
-                        continue;
-                    }
-                    found = true;
-                    for line in sanity(phase) {
-                        if call.user.is_player() { call.platform.log(false, &line) } else { call.user.send_message(&line) }
-                    }
-                }
-                if !found {
-                    return Err(Fail::key("aoneblock.commands.admin.setchest.unknown-phase", &[]));
-                }
-                if call.user.is_player() {
-                    tell("admin.sanity.see-console", &[]);
-                }
-                Ok(())
-            }
-            // A player may go back to a count their island has already reached.
-            ("island-setcount", [count]) => {
-                let id = call.user.id();
-                let island = bentobox.own_island(&id)?;
-                if island.owner.as_ref() != Some(&id) {
-                    return Err(Fail::key("general.errors.not-owner", &[]));
-                }
-                let count: u64 = count.parse().map_err(|_| Fail::key("general.errors.must-be-positive-number", &[("number", count)]))?;
-                let lifetime = self.islands.lock().unwrap().get(&island.unique_id).map_or(0, |r| r.lifetime);
-                if count > lifetime {
-                    return Err(Fail::key("aoneblock.commands.island.setcount.too-high", &[("number", &lifetime.to_string())]));
-                }
-                let (now, wait) = (call.platform.now_ms(), self.config.set_count_cooldown * 60_000);
-                let last = self.set_counts.lock().unwrap().get(&id).copied();
-                if let Some(left) = last.map(|last| (last + wait).saturating_sub(now)).filter(|left| *left > 0) {
-                    return Err(Fail::key("general.errors.you-must-wait", &[("number", &left.div_ceil(1000).to_string())]));
-                }
-                self.set_counts.lock().unwrap().insert(id.clone(), now);
-                self.set_count(&island.unique_id, count, None);
-                tell("island.setcount.set", &[("number", &count.to_string())]);
-                bentobox.show_status(call.platform, &island, Some(&id)).await;
-                Ok(())
-            }
+            ("phases", []) => self.phases_command(bentobox, call).await,
+            ("bossbar" | "actionbar", []) => self.display_command(name, bentobox, call).await,
+            ("respawn-block", []) => self.respawn_block_command(bentobox, call).await,
+            ("sanity", names) if names.len() <= 1 => self.sanity_command(bentobox, call),
+            ("island-setcount", [count]) => self.island_setcount_command(bentobox, call, count).await,
             ("setcount", [player, count, lifetime @ ..]) if lifetime.len() <= 1 => {
                 let number = |text: &str| text.parse::<u64>().map_err(|_| Fail::key("general.errors.must-be-positive-number", &[("number", text)]));
                 let count = number(count)?;
