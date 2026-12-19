@@ -227,11 +227,22 @@ pub struct FakePlayer {
     /// The dialogs shown to the player, if their client can show them.
     pub dialogs: Rc<RefCell<Vec<crate::dialogs::Dialog>>>,
     pub can_see_dialogs: Rc<std::cell::Cell<bool>>,
+    /// Permissions held on top of the usual ones, by full node: see [`FakePlayer::grant`].
+    pub permissions: Rc<RefCell<std::collections::HashSet<String>>>,
 }
 
 impl FakePlayer {
     pub fn named(id: &'static str) -> Self {
         Self { id, ..Default::default() }
+    }
+    /// Gives the player a permission by its full node, e.g. `test.team.maxsize.6`.
+    /// Numbered nodes and `.*` ones are held only when given this way.
+    pub fn grant(&self, node: &str) {
+        self.permissions.borrow_mut().insert(node.to_string());
+    }
+    /// Takes a permission given with [`grant`](Self::grant) away again.
+    pub fn revoke(&self, node: &str) {
+        self.permissions.borrow_mut().remove(node);
     }
     /// The last thing the player was told, without colours.
     pub fn last_message(&self) -> String {
@@ -248,6 +259,14 @@ impl PlayerHandle for FakePlayer {
         !self.console
     }
     async fn has_permission(&self, node: &str) -> bool {
+        if self.permissions.borrow().contains(node) {
+            return true;
+        }
+        // A permission that ends in a number or a star is held only if it was given.
+        let last = node.rsplit('.').next().unwrap_or_default();
+        if last == "*" || last.parse::<i64>().is_ok() {
+            return false;
+        }
         // Everyone has the player permissions; admin and moderator ones are for admins.
         self.admin || !(node.contains(".admin") || node.contains(".mod."))
     }

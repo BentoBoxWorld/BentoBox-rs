@@ -544,6 +544,7 @@ impl<G: GameMode> BentoBox<G> {
             let node = self.permission_node(spec.permission);
             Err(Fail::key("general.errors.no-permission", &[("permission", &node)]))
         } else {
+            self.refresh_limits_for(platform, user, spec.action).await;
             self.run(spec.action, root, CommandCall { platform, user, line, args }).await
         };
         match result {
@@ -766,6 +767,7 @@ impl<G: GameMode> BentoBox<G> {
         self.remember(player);
         let id = player.id();
         self.forget_resets_before_epoch(&id);
+        self.refresh_limits_on_join(platform, &id);
         let left = self.players.lock().unwrap().get(&id).and_then(|r| Some((r.logout_location?, r.logout_world.clone())));
         let Some((at, world)) = left else { return };
         let game_world = self.game_mode.settings().world_name.clone();
@@ -1106,7 +1108,7 @@ impl<G: GameMode> BentoBox<G> {
         self.tell(
             call.user,
             "commands.island.team.info.header",
-            &[("total", &island.team().count().to_string()), ("max", &self.game_mode.settings().max_team_size.to_string()), ("online", &online.to_string())],
+            &[("total", &island.team().count().to_string()), ("max", &self.max_team_size(&island).to_string()), ("online", &online.to_string())],
         );
         // Members under a heading for each rank, highest rank first.
         let mut ranks: Vec<i32> = island.members.values().copied().filter(|rank| *rank > RanksManager::VISITOR_RANK).collect();
@@ -1333,6 +1335,7 @@ impl<G: GameMode> BentoBox<G> {
             SetOwner if !member => return fail("setowner.errors.target-is-not-member"),
             SetOwner => (Some(R::OWNER_RANK), "setowner.name-is-the-owner", Some("setowner.you-are-the-owner")),
         };
+        self.check_room_for_rank(&island, new_rank)?;
         match new_rank {
             Some(rank) => island.members.insert(target.clone(), rank),
             None => island.members.remove(&target),
@@ -1569,7 +1572,9 @@ impl<G: GameMode> BentoBox<G> {
         }
         let (c, r) = (island.center, island.protection_range);
         if admin {
-            send("max-team-size", &[("number", &self.game_mode.settings().max_team_size.to_string())]);
+            send("max-team-size", &[("number", &self.max_team_size(&island).to_string())]);
+            send("max-coop-size", &[("number", &self.max_members(&island, RanksManager::COOP_RANK).to_string())]);
+            send("max-trusted-size", &[("number", &self.max_members(&island, RanksManager::TRUSTED_RANK).to_string())]);
         }
         send("island-center", &[("xyz", &format!("{},{},{}", c.x, c.y, c.z))]);
         send("protection-range", &[("range", &r.to_string())]);

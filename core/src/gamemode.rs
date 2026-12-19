@@ -32,6 +32,9 @@ pub struct WorldSettings {
     pub admin_command_aliases: Vec<String>,
     /// The most players an island can have, the owner included.
     pub max_team_size: usize,
+    /// The most coop players an island can have, and the most trusted ones.
+    pub max_coop_size: usize,
+    pub max_trusted_size: usize,
     /// The most homes an island can have, the default one included. At least 1.
     pub max_homes: usize,
     /// Whether the game mode has a nether of its own, named after the world with
@@ -90,6 +93,8 @@ impl Default for WorldSettings {
             player_command_aliases: vec!["island".into()],
             admin_command_aliases: vec!["bbox".into()],
             max_team_size: 4,
+            max_coop_size: 4,
+            max_trusted_size: 4,
             max_homes: 1,
             nether_generate: false,
             nether_islands: false,

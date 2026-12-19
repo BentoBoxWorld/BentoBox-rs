@@ -46,6 +46,17 @@ islands and go to its nether and end. See the roadmap for what is still to come.
   `range set|reset|add|remove`, `team maxsize`, `team disbandall`, `register` and
   `unregister`. `switch` turns an admin's bypass of protection off and on, and
   `why <player>` reports that player's protection checks to the console.
+- Limits from permissions, as in Java BentoBox. A permission that ends in a number, held
+  by an island's owner, sets that island's limit: `<gamemode>.team.maxsize.N` (team,
+  owner included; default `max-team-size`), `<gamemode>.coop.maxsize.N` (`max-coop-size`),
+  `<gamemode>.trust.maxsize.N` (`max-trusted-size`), `<gamemode>.island.maxhomes.N`
+  (`max-homes`) and `<gamemode>.island.range.N` (the protection range, never more than
+  the island distance). The highest number held wins, even below the default. They are
+  read when the owner joins and when the limit is used while the owner is online, and
+  the island keeps the number afterwards. Pumpkin cannot list a player's permissions, so
+  each number is asked for in turn: sizes and homes are seen up to 100, ranges up to the
+  island distance. A wildcard that covers the numbers (`...maxsize.*` or one above it)
+  counts as no number.
 - Resets and deaths are counted for each player. `reset-limit` under `[world]` is how
   many times a player may reset their island (-1 for no limit), and `leavers-lose-reset`
   makes leaving a team use one up. Deaths in the game world are counted up to

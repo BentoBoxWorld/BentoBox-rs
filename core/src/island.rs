@@ -41,6 +41,12 @@ pub struct Island {
     /// world's setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_team_size: Option<usize>,
+    /// The most coop players and the most trusted players this island may have, where
+    /// the owner's permissions set them apart from the world's settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_coop_size: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_trusted_size: Option<usize>,
     /// True for the world's spawn island, which has no owner or team.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spawn: bool,

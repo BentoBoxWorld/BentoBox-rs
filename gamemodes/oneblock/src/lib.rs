@@ -991,6 +991,8 @@ mod tests {
             flags: Default::default(),
             max_homes: None,
             max_team_size: None,
+            max_coop_size: None,
+            max_trusted_size: None,
             spawn: false,
             spawn_points: Default::default(),
             bundle: None,
