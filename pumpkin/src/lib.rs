@@ -26,9 +26,11 @@ use pumpkin_plugin_api::host::common::{BlockPos as HostPos, Hand, NbtEntry, NbtT
 use pumpkin_plugin_api::host::permission::{Permission, PermissionDefault};
 use pumpkin_plugin_api::host::world::BlockFlags;
 use pumpkin_plugin_api::worldgen::{ChunkGenerator, register_chunk_generator};
+use pumpkin_plugin_api::{BillboardMode, TextAlignment, TextDisplayEntity};
 use pumpkin_plugin_api::{Context, Dimension, Player, PluginMetadata, Server, World, scheduler, text::TextComponent};
 use tracing::{error, info, warn};
 
+mod biomes;
 mod entity_types;
 
 /// Re-export for [`export_plugin!`]. Not for use elsewhere.
@@ -220,6 +222,9 @@ impl Platform for PumpkinPlatform {
     }
 }
 
+/// Marks the text displays this plugin made, so that only those are ever removed.
+const HOLOGRAM_TAG: &str = "bentobox_hologram";
+
 struct PumpkinWorld {
     world: World,
 }
@@ -255,6 +260,32 @@ impl WorldAccess for PumpkinWorld {
         } else {
             Err(PlatformError(format!("unknown block {block}")))
         }
+    }
+
+    async fn show_text(&self, at: [f64; 3], message: &str) -> Result<(), PlatformError> {
+        let kind = entity_types::entity_type("text_display").ok_or_else(|| PlatformError("no text displays".into()))?;
+        let entity = self.world.spawn_entity(kind, (at[0], at[1], at[2])).await;
+        entity.add_scoreboard_tag(HOLOGRAM_TAG);
+        let display = TextDisplayEntity::from_entity(&entity).ok_or_else(|| PlatformError("not a text display".into()))?;
+        display.set_text(text(message));
+        display.set_alignment(TextAlignment::Center);
+        display.get_display().set_billboard(BillboardMode::Center);
+        Ok(())
+    }
+
+    fn remove_text(&self, at: [f64; 3]) {
+        let (min, max) = ((at[0] - 1.0, at[1] - 1.0, at[2] - 1.0), (at[0] + 1.0, at[1] + 1.0, at[2] + 1.0));
+        for entity in self.world.get_entities_in_box(min, max) {
+            if entity.has_scoreboard_tag(HOLOGRAM_TAG) {
+                entity.remove();
+            }
+        }
+    }
+
+    fn set_biome(&self, pos: BlockPos, biome: &str) -> bool {
+        let Some(biome) = biomes::biome(biome) else { return false };
+        self.world.set_biome(host_pos(pos), biome);
+        true
     }
 
     async fn delete_chunk(&self, x: i32, z: i32) -> bool {
@@ -402,7 +433,7 @@ struct BreakHandler<G: GameMode> {
 }
 
 impl<G: GameMode> EventHandler<BlockBreakEvent> for BreakHandler<G> {
-    async fn handle(&self, _server: Server, event: EventRef<'_, BlockBreakEvent>) {
+    async fn handle(&self, server: Server, event: EventRef<'_, BlockBreakEvent>) {
         let Ok(data) = event.get() else { return };
         if data.cancelled {
             return;
@@ -461,6 +492,7 @@ impl<G: GameMode> EventHandler<BlockBreakEvent> for BreakHandler<G> {
                 if let Some(player) = &data.player {
                     player.damage_held_item(1).await;
                 }
+                self.bentobox.apply(&PumpkinPlatform { server }, &world_name, new.effects.clone()).await;
                 // Drop the items a tick later, well above the block and moving up. Dropped in
                 // the same tick they often ended up under the new block on the client.
                 let exp = data.exp;

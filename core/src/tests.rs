@@ -26,6 +26,9 @@ struct FakeWorld {
     loaded: Rc<RefCell<Vec<(i32, i32)>>>,
     /// When set, requested chunks never arrive.
     never_loads: bool,
+    /// Floating text on show.
+    texts: Rc<RefCell<Vec<([f64; 3], String)>>>,
+    biomes: Rc<RefCell<HashMap<BlockPos, String>>>,
 }
 
 impl WorldAccess for FakeWorld {
@@ -45,6 +48,17 @@ impl WorldAccess for FakeWorld {
         }
         self.blocks.borrow_mut().insert(pos, block.to_string());
         Ok(())
+    }
+    async fn show_text(&self, at: [f64; 3], text: &str) -> Result<(), PlatformError> {
+        self.texts.borrow_mut().push((at, text.to_string()));
+        Ok(())
+    }
+    fn remove_text(&self, at: [f64; 3]) {
+        self.texts.borrow_mut().retain(|(pos, _)| *pos != at);
+    }
+    fn set_biome(&self, pos: BlockPos, biome: &str) -> bool {
+        self.biomes.borrow_mut().insert(pos, biome.to_string());
+        true
     }
     async fn delete_chunk(&self, x: i32, z: i32) -> bool {
         if self.loaded.borrow().contains(&(x, z)) {
@@ -709,6 +723,44 @@ fn deleting_an_island_removes_what_was_built_on_it_even_across_a_restart() {
     assert_eq!(world.get_block(a_build), "minecraft:air");
     assert_eq!(world.get_block(b_build), "minecraft:cobblestone", "other islands are untouched");
     assert!(storage.list("IslandDeletion").unwrap().is_empty(), "the finished work is forgotten");
+}
+
+#[test]
+fn holograms_replace_each_other_and_expire_on_their_own_timer() {
+    let (bb, platform, ..) = two_islands();
+    let world = platform.world.clone().unwrap();
+    let (w, at) = ("test_world", [0.5, 121.1, 0.5]);
+    let shown = || world.texts.borrow().iter().map(|(_, text)| text.clone()).collect::<Vec<_>>();
+
+    block_on(bb.apply(&platform, w, vec![Effect::Hologram { at, text: "first".into(), ticks: Some(5) }]));
+    block_on(bb.show_hologram(&platform, w, at, "second", None));
+    assert_eq!(shown(), ["second"], "one hologram per spot");
+    // The first one's timer runs out: it must not take the second one with it.
+    platform.run_ticks();
+    assert_eq!(shown(), ["second"]);
+
+    block_on(bb.show_hologram(&platform, w, at, "third", Some(5)));
+    platform.run_ticks();
+    assert!(shown().is_empty(), "a timed hologram goes when its time is up");
+
+    block_on(bb.show_hologram(&platform, w, at, "fourth", None));
+    block_on(bb.apply(&platform, w, vec![Effect::RemoveHologram { at }]));
+    assert!(shown().is_empty());
+}
+
+#[test]
+fn a_biome_effect_covers_the_cube_around_its_centre() {
+    let (bb, platform, ..) = two_islands();
+    let world = platform.world.clone().unwrap();
+    let effect = Effect::Biome { center: BlockPos::new(0, 120, 0), radius: 4, biome: "minecraft:desert".into() };
+    block_on(bb.apply(&platform, "test_world", vec![effect]));
+    let biomes = world.biomes.borrow();
+    // Biomes are set in cells of 4 blocks: 3 cells each way reach from -4 to +4.
+    assert_eq!(biomes.len(), 27);
+    for corner in [BlockPos::new(-4, 116, -4), BlockPos::new(4, 124, 4), BlockPos::new(0, 120, 0)] {
+        assert_eq!(biomes.get(&corner).map(String::as_str), Some("minecraft:desert"), "{corner:?}");
+    }
+    assert!(!biomes.contains_key(&BlockPos::new(8, 120, 0)));
 }
 
 #[test]

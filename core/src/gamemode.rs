@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::island::Island;
 use crate::platform::{PlatformError, WorldAccess};
 use crate::bentobox::BentoBox;
+use crate::effects::Effect;
 use crate::commands::{CommandCall, CommandSpec, Fail, Root};
 use crate::platform::{Platform, PlayerHandle};
 use crate::storage::Storage;
@@ -75,7 +76,7 @@ pub struct ChestItem {
 }
 
 /// A block that takes the place of a broken one, and what comes with it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Replacement {
     /// Block id, e.g. `minecraft:stone`.
     pub block: String,
@@ -87,10 +88,12 @@ pub struct Replacement {
     pub spawn: Option<String>,
     /// Title to show the player who broke the block. `&` colour codes are allowed.
     pub title: Option<String>,
+    /// Anything else to do in the world once the block is in place.
+    pub effects: Vec<Effect>,
 }
 
 /// What should happen to a block break.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum BreakOutcome {
     /// Let the break happen as normal.
     Allow,
@@ -160,6 +163,12 @@ pub trait GameMode: Send + Sync + Sized + 'static {
     }
 
     /// Called when a block is broken on one of this game mode's islands.
+    /// Called when a new island has been built, while its centre chunk is still loaded.
+    /// `language` is the owner's. Returns what else to do there.
+    fn on_island_created(&self, _bentobox: &BentoBox<Self>, _island: &Island, _language: &str) -> Vec<Effect> {
+        Vec::new()
+    }
+
     fn on_block_break(&self, _island: &Island, _pos: BlockPos) -> BreakOutcome {
         BreakOutcome::Allow
     }

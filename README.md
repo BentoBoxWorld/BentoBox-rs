@@ -29,9 +29,13 @@ commands do not exist yet.
   language they ship. Each player gets their client's language, falling back to en-US.
 - Islands are stored as JSON, one file per island.
 
+- Phase holograms and biomes, and a welcome hologram on a new island.
+- Reset and delete remove everything built on the old island.
+- Players who log out in the game world come back to it.
+
 ## Not done yet
 
-Phase finales, requirements, holograms, biomes and start/end commands; team ranks beyond member (trust, coop, promote); the
+Phase finales, requirements and start/end commands; team ranks beyond member (trust, coop, promote); the
 settings panel;
 most admin commands.
 
@@ -50,6 +54,25 @@ wrong-argument messages and confirmation for all of them:
   10 seconds.
 - A game mode adds its own commands to the same tree (`GameMode::commands`) and its own
   locale text (`GameMode::locale`), so they behave like every other command.
+
+## Writing a game mode
+
+A game mode implements the `GameMode` trait in `core` and never talks to the server.
+What it needs is offered by the framework, the same way for every game mode:
+
+- **Commands**: return `CommandSpec`s from `commands()`; permissions, help, usage lines,
+  tab completion and repeat-to-confirm come with them.
+- **Text**: put messages in locale files returned from `locales()` and send them with
+  `bentobox.tell(user, key, vars)`. MiniMessage, per-player language.
+- **World effects**: hooks such as `on_block_break` and `on_island_created` return
+  `Effect`s (`Hologram`, `RemoveHologram`, `Biome`) and the framework carries them out.
+  The same services can be called directly: `bentobox.show_hologram(..)`,
+  `set_biome_around(..)`.
+- **Storage**: `storage::save/load` keep any serde type as JSON by table and id.
+- **Config**: `load_config` reads a TOML file over the type's defaults.
+
+New abilities belong in `core` behind the `Platform` and `WorldAccess` traits, with the
+Pumpkin side in the `pumpkin` crate, so the next game mode gets them too.
 
 ## Locales
 

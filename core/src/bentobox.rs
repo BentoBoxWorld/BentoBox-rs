@@ -29,6 +29,9 @@ pub struct BentoBox<G: GameMode> {
     pub(crate) deletions: Mutex<std::collections::VecDeque<crate::deletion::Job>>,
     /// True while deletion work is scheduled.
     pub(crate) deleting: std::sync::atomic::AtomicBool,
+    /// Holograms on show, by world and position, each with the number it was given, and
+    /// the last number given out.
+    pub(crate) holograms: Mutex<(HashMap<String, u64>, u64)>,
     pub(crate) player_commands: CommandSpec,
     pub(crate) admin_commands: CommandSpec,
 }
@@ -96,6 +99,7 @@ impl<G: GameMode> BentoBox<G> {
         Ok(Self {
             deletions: Mutex::new(deletions.into_iter().map(Into::into).collect()),
             deleting: Default::default(),
+            holograms: Default::default(),
             storage: storage.clone(),
             players: Mutex::new(players),
             invites: Mutex::new(HashMap::new()),
@@ -191,6 +195,9 @@ impl<G: GameMode> BentoBox<G> {
                 let built = async {
                     if arrival.is_new {
                         self.game_mode.create_island(&world, island).await?;
+                        let language = player.as_ref().map_or_else(|| crate::locale::DEFAULT_LANGUAGE.to_string(), |p| p.locale());
+                        let effects = self.game_mode.on_island_created(self, island, &language);
+                        self.apply(&platform, &island.world, effects).await;
                         // Whoever makes the very first island in a new world arrives in
                         // daylight. After that the clock is left alone.
                         if arrival.first_ever {

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use bentobox_core::storage::{self, Storage};
-use bentobox_core::{
+use bentobox_core::{Effect, 
     BentoBox, CommandCall, CommandSpec, Fail, Platform, PlayerHandle, Root, BlockPos, BreakOutcome, Env, GameMode, Island, PlatformError, Replacement, WorldAccess, WorldSettings,
 };
 use phases::{Entry, Phases};
@@ -18,14 +18,23 @@ const TABLE: &str = "OneBlockIslands";
 
 /// `oneblock/config.toml` in the plugin data folder.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "kebab-case")]
 pub struct Config {
+    /// Display holograms.
+    pub holograms: bool,
+    /// Where holograms appear, as an offset from the magic block: `x, y, z`.
+    pub hologram_offset: String,
+    /// Seconds a phase hologram stays after being shown. 0 keeps it until it is replaced.
+    pub hologram_duration: u64,
     pub world: WorldSettings,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
+            holograms: true,
+            hologram_offset: "0.5, 1.1, 0.5".into(),
+            hologram_duration: 10,
             world: WorldSettings {
                 friendly_name: "OneBlock".into(),
                 world_name: "oneblock_world".into(),
@@ -40,6 +49,15 @@ impl Default for Config {
             },
         }
     }
+}
+
+/// Java AOneBlock's default hologram offset.
+const DEFAULT_HOLOGRAM_OFFSET: [f64; 3] = [0.5, 1.1, 0.5];
+/// How far from the magic block a phase's biome reaches, as in Java AOneBlock.
+const BIOME_RADIUS: i32 = 4;
+
+fn biome(center: BlockPos, biome: Option<&String>) -> Option<Effect> {
+    biome.map(|biome| Effect::Biome { center, radius: BIOME_RADIUS, biome: biome.clone() })
 }
 
 /// OneBlock's own record for an island.
@@ -129,7 +147,20 @@ impl OneBlock {
         let _ = storage::save(&*self.storage, TABLE, &record.unique_id, &record);
     }
 
-    fn replacement(&self, block_number: u64) -> Replacement {
+    /// Where an island's hologram goes.
+    fn hologram_spot(&self, center: BlockPos) -> [f64; 3] {
+        let parts: Vec<f64> = self.config.hologram_offset.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+        let offset = <[f64; 3]>::try_from(parts).unwrap_or(DEFAULT_HOLOGRAM_OFFSET);
+        [f64::from(center.x) + offset[0], f64::from(center.y) + offset[1], f64::from(center.z) + offset[2]]
+    }
+
+    fn hologram(&self, center: BlockPos, text: &str) -> Option<Effect> {
+        let ticks = (self.config.hologram_duration > 0).then(|| self.config.hologram_duration * 20);
+        (self.config.holograms && !text.trim().is_empty())
+            .then(|| Effect::Hologram { at: self.hologram_spot(center), text: text.to_string(), ticks })
+    }
+
+    fn replacement(&self, block_number: u64, center: BlockPos) -> Replacement {
         let selection = {
             let mut rng = self.rng.lock().unwrap();
             self.phases.select(block_number, || next_random(&mut rng))
@@ -143,8 +174,10 @@ impl OneBlock {
                 out.spawn = Some(entity);
             }
         }
+        out.effects.extend(selection.phase.holograms.get(&selection.position).and_then(|text| self.hologram(center, text)));
         if selection.position == 0 {
             out.title = Some(format!("&a{}", selection.phase.name));
+            out.effects.extend(biome(center, selection.phase.biome.as_ref()));
         }
         out
     }
@@ -173,9 +206,17 @@ impl GameMode for OneBlock {
 
     async fn create_island<W: WorldAccess>(&self, world: &W, island: &Island) -> Result<(), PlatformError> {
         // The first block must be something to stand on, whatever the phase file says.
-        let first = self.replacement(0);
+        let first = self.replacement(0, island.center);
         let block = if first.contents.is_empty() && first.spawn.is_none() { first.block } else { "minecraft:grass_block".into() };
         world.set_block(island.center, &block).await
+    }
+
+    fn on_island_created(&self, bentobox: &BentoBox<Self>, island: &Island, language: &str) -> Vec<Effect> {
+        let welcome = bentobox.tr(language, "aoneblock.island.starting-hologram", &[]);
+        let first = self.phases.phases.first();
+        let mut effects: Vec<Effect> = self.hologram(island.center, &welcome).into_iter().collect();
+        effects.extend(biome(island.center, first.and_then(|p| p.biome.as_ref())));
+        effects
     }
 
     fn is_fixed_block(&self, island: &Island, pos: BlockPos) -> bool {
@@ -279,7 +320,7 @@ impl GameMode for OneBlock {
         };
         // A failed save only loses the count for this one block; the game goes on.
         let _ = storage::save(&*self.storage, TABLE, &record.unique_id, &record);
-        BreakOutcome::Replace(self.replacement(record.block_number))
+        BreakOutcome::Replace(self.replacement(record.block_number, island.center))
     }
 }
 
@@ -402,6 +443,24 @@ mod tests {
         }
         let info = locales.get("en_us", "aoneblock.commands.count.info", &[("number", "10"), ("name", "Plains")]);
         assert_eq!(bentobox_core::text::to_plain(&info), "You are on block 10 in the Plains phase");
+    }
+
+    #[test]
+    fn phases_bring_their_hologram_and_biome() {
+        let ob = oneblock(Arc::new(MemoryStorage::default()));
+        let island = island();
+        let (phase, _) = ob.phases.locate(0);
+        let (line, text) = phase.holograms.iter().next().expect("the first phase has a hologram");
+        let spot = [f64::from(island.center.x) + 0.5, f64::from(island.center.y) + 1.1, f64::from(island.center.z) + 0.5];
+
+        let at_line = ob.replacement(phase.start + line, island.center);
+        assert!(at_line.effects.contains(&Effect::Hologram { at: spot, text: text.clone(), ticks: Some(200) }));
+        let start = ob.replacement(phase.start, island.center);
+        let biome = Effect::Biome { center: island.center, radius: 4, biome: phase.biome.clone().unwrap() };
+        assert!(start.effects.contains(&biome), "{:?}", start.effects);
+        // Blocks with neither leave the world alone.
+        let plain = (1..50).map(|n| ob.replacement(phase.start + n, island.center)).find(|r| r.effects.is_empty());
+        assert!(plain.is_some());
     }
 
     #[test]

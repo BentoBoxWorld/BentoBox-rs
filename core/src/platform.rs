@@ -50,6 +50,21 @@ pub trait WorldAccess {
         true
     }
 
+    /// Puts floating text at a spot: MiniMessage or legacy colour codes, centred and
+    /// always facing the viewer. Platforms without it do nothing.
+    async fn show_text(&self, _at: [f64; 3], _text: &str) -> Result<(), PlatformError> {
+        Ok(())
+    }
+
+    /// Removes floating text put within a block of a spot by [`show_text`](Self::show_text).
+    fn remove_text(&self, _at: [f64; 3]) {}
+
+    /// Sets the biome where `pos` is, e.g. `minecraft:plains`. The server may apply it to
+    /// a small cell of blocks around it. Returns false if it cannot or the biome is unknown.
+    fn set_biome(&self, _pos: BlockPos, _biome: &str) -> bool {
+        false
+    }
+
     /// Sets the time of day in ticks (1000 is morning). Platforms without it do nothing.
     fn set_time_of_day(&self, _ticks: u64) {}
 }

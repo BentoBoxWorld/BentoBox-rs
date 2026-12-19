@@ -6,6 +6,7 @@
 pub mod bentobox;
 pub mod commands;
 pub mod deletion;
+pub mod effects;
 pub mod flags;
 pub mod gamemode;
 pub mod grid;
@@ -23,6 +24,7 @@ mod tests;
 
 pub use bentobox::BentoBox;
 pub use commands::{Action, CommandCall, CommandSpec, Fail, Root};
+pub use effects::{Effect, set_biome_around};
 pub use flags::Flag;
 pub use gamemode::{BreakOutcome, ChestItem, Env, GameMode, Replacement, WorldSettings};
 pub use island::Island;
