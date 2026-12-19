@@ -20,6 +20,7 @@ pub mod grid;
 pub mod island;
 pub mod islands_manager;
 pub mod items;
+pub mod limits;
 pub mod locale;
 pub mod panels;
 pub mod platform;

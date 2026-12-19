@@ -1685,3 +1685,125 @@ fn an_admin_makes_a_spawn_island_and_gives_islands_spawn_points() {
     assert_eq!(bob.last_message(), "admin changed the island spawn point.");
     assert_eq!(island_of(&bob).unwrap().spawn_points.get("NORMAL"), Some(&point));
 }
+
+#[test]
+fn a_numbered_permission_gives_its_highest_number() {
+    let (bb, _platform, alice, _, _) = two_islands();
+    let value = |cap| block_on(bb.permission_value(&alice, "team.maxsize", 4, cap));
+    assert_eq!(value(100), 4, "no permission: the default");
+    alice.grant("test.team.maxsize.2");
+    assert_eq!(value(100), 2, "a permission may be lower than the default");
+    alice.grant("test.team.maxsize.7");
+    alice.grant("test.coop.maxsize.9");
+    assert_eq!(value(100), 7);
+    assert_eq!(value(5), 2, "numbers above the cap are not looked for");
+    // As in Java BentoBox, a star is no number.
+    alice.grant("test.team.maxsize.*");
+    assert_eq!(value(100), 4);
+    let console = FakePlayer { console: true, ..FakePlayer::named("console") };
+    console.grant("test.team.maxsize.7");
+    assert_eq!(block_on(bb.permission_value(&console, "team.maxsize", 4, 100)), 4);
+}
+
+#[test]
+fn the_owners_permission_sets_the_team_size_and_the_island_keeps_it() {
+    let (bb, platform, alice, _bob, _) = two_islands();
+    let island = || bb.own_island(&PlayerHandle::id(&alice)).unwrap();
+    alice.grant("test.team.maxsize.1");
+    assert!(run(&bb, &platform, &alice, &["team", "invite", "bob"]).contains("is full"));
+    assert_eq!(island().max_team_size, Some(1));
+    // The permission has gone, the number stays.
+    alice.revoke("test.team.maxsize.1");
+    assert!(run(&bb, &platform, &alice, &["team", "invite", "bob"]).contains("is full"));
+    alice.grant("test.team.maxsize.6");
+    assert!(said(&bb, &platform, &alice, &["team", "invite", "bob"]).contains("Invitation sent"));
+    assert_eq!((island().max_team_size, bb.max_team_size(&island())), (Some(6), 6));
+    assert!(said(&bb, &platform, &alice, &["team"]).contains('6'));
+    // The world's own number is not kept on the island.
+    alice.grant("test.team.maxsize.*");
+    alice.revoke("test.team.maxsize.6");
+    assert_eq!(island().max_team_size, Some(6));
+    alice.revoke("test.team.maxsize.*");
+    alice.grant("test.team.maxsize.4");
+    run(&bb, &platform, &alice, &["team"]);
+    assert_eq!(island().max_team_size, None);
+}
+
+#[test]
+fn coop_and_trusted_players_are_limited_by_setting_and_permission() {
+    let (bb, platform, alice, _bob, _) = two_islands();
+    let island = || bb.own_island(&PlayerHandle::id(&alice)).unwrap();
+    let (carol, dave) = (platform.join("carol"), platform.join("dave"));
+    bb.player_joined(&platform, &carol);
+    bb.player_joined(&platform, &dave);
+    assert_eq!((bb.max_members(&island(), RanksManager::COOP_RANK), bb.max_members(&island(), RanksManager::TRUSTED_RANK)), (4, 4));
+    alice.grant("test.coop.maxsize.1");
+    alice.grant("test.trust.maxsize.1");
+    assert!(run(&bb, &platform, &alice, &["team", "coop", "bob"]).contains("coop"));
+    assert_eq!(island().rank_of(&PlayerHandle::id(&_bob)), RanksManager::COOP_RANK);
+    assert_eq!(run(&bb, &platform, &alice, &["team", "coop", "carol"]), "You cannot coop anyone else.");
+    assert_eq!(island().max_coop_size, Some(1));
+    run(&bb, &platform, &alice, &["team", "trust", "carol"]);
+    assert_eq!(island().rank_of(&PlayerHandle::id(&carol)), RanksManager::TRUSTED_RANK);
+    assert_eq!(run(&bb, &platform, &alice, &["team", "trust", "dave"]), "You cannot trust anyone else. Watch your back!");
+    assert_eq!(island().max_trusted_size, Some(1));
+    // More room by permission.
+    alice.grant("test.trust.maxsize.2");
+    run(&bb, &platform, &alice, &["team", "trust", "dave"]);
+    assert_eq!(island().rank_of(&PlayerHandle::id(&dave)), RanksManager::TRUSTED_RANK);
+    // Taking a rank away is never refused.
+    run(&bb, &platform, &alice, &["team", "uncoop", "bob"]);
+    assert_eq!(island().rank_of(&PlayerHandle::id(&_bob)), RanksManager::VISITOR_RANK);
+}
+
+#[test]
+fn the_owners_permission_sets_the_number_of_homes() {
+    let (bb, platform, alice, _, _) = two_islands();
+    let island = || bb.own_island(&PlayerHandle::id(&alice)).unwrap();
+    *alice.at.borrow_mut() = Some(("test_world".into(), [1.5, 130.0, 1.5]));
+    // The test world allows three homes; the permission takes that down to one.
+    alice.grant("test.island.maxhomes.1");
+    assert!(said(&bb, &platform, &alice, &["sethome", "farm"]).contains("maximum"));
+    assert_eq!((island().max_homes, island().homes.contains_key("farm")), (Some(1), false));
+    alice.grant("test.island.maxhomes.5");
+    for home in ["farm", "mine", "tower", "dock"] {
+        assert!(said(&bb, &platform, &alice, &["sethome", home]).contains("home has been set"), "{home}");
+    }
+    assert!(said(&bb, &platform, &alice, &["sethome", "sky"]).contains("maximum"));
+    assert_eq!(island().max_homes, Some(5));
+}
+
+#[test]
+fn joining_reads_the_owners_limits_and_protection_range() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let island = |p: &FakePlayer| bb.own_island(&PlayerHandle::id(p)).unwrap();
+    let (before, distance) = (island(&alice).protection_range, island(&alice).range);
+    assert!(before > 30 && distance > before, "{before} {distance}");
+    bb.player_joined(&platform, &alice);
+    platform.run_ticks();
+    assert_eq!(island(&alice).protection_range, before);
+
+    for node in ["test.island.range.30", "test.team.maxsize.8", "test.coop.maxsize.2", "test.trust.maxsize.3", "test.island.maxhomes.9"] {
+        alice.grant(node);
+    }
+    alice.messages.borrow_mut().clear();
+    bb.player_joined(&platform, &alice);
+    bb.player_joined(&platform, &bob);
+    platform.run_ticks();
+    let now = island(&alice);
+    assert_eq!((now.protection_range, now.max_team_size, now.max_coop_size, now.max_trusted_size, now.max_homes), (30, Some(8), Some(2), Some(3), Some(9)));
+    assert!(alice.heard().contains("range updated to 30"), "{}", alice.heard());
+    let log = format!("LOG Island protection range changed from {before} to 30 for alice due to permission.");
+    assert!(platform.commands.borrow().contains(&log), "{:?}", platform.commands.borrow());
+    // Bob has no such permissions and his island is as it was.
+    let bobs = island(&bob);
+    assert_eq!((bobs.protection_range, bobs.max_team_size, bobs.max_homes), (before, None, None));
+
+    // The range goes up as well as down, but a permission for more than the island's
+    // distance is not looked for.
+    alice.grant(&format!("test.island.range.{distance}"));
+    alice.grant(&format!("test.island.range.{}", distance + 50));
+    bb.player_joined(&platform, &alice);
+    platform.run_ticks();
+    assert_eq!(island(&alice).protection_range, distance);
+}
