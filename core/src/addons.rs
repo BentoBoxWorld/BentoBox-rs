@@ -130,6 +130,18 @@ pub trait Addon: Send + Sync + Sized + 'static {
     }
 }
 
+/// An addon that does nothing. It stands in a tuple of addons for one that a build
+/// leaves out, so that the tuple keeps its shape.
+pub struct NoAddon;
+
+impl Addon for NoAddon {
+    const NAME: &'static str = "";
+
+    fn load<G: GameMode>(_env: &Env, _game_mode: &G) -> Result<Self, String> {
+        Ok(NoAddon)
+    }
+}
+
 /// The addons that run with a game mode: a tuple of [`Addon`]s.
 #[allow(async_fn_in_trait)]
 pub trait AddonSet: Send + Sync + Sized + 'static {
@@ -191,7 +203,8 @@ macro_rules! addon_set {
             }
 
             fn names(&self) -> Vec<&'static str> {
-                vec![$($addon::NAME),*]
+                let names: [&'static str; 0 $(+ { let _ = $index; 1 })*] = [$($addon::NAME),*];
+                names.into_iter().filter(|name| !name.is_empty()).collect()
             }
 
             fn get<T: Addon>(&self) -> Option<&T> {
@@ -216,6 +229,7 @@ macro_rules! addon_set {
                 $(if let Some(name) = own::<$addon>(name) {
                     return self.$index.command(name, bentobox, call).await;
                 })*
+                let _ = (name, bentobox, call);
                 Err(Fail::Usage)
             }
 

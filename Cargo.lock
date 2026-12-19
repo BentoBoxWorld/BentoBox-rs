@@ -18,6 +18,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bentobox-challenges"
+version = "0.1.0"
+dependencies = [
+ "bentobox-core",
+ "bentobox-level",
+ "bentobox-oneblock",
+ "include_dir",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+]
+
+[[package]]
 name = "bentobox-core"
 version = "0.1.0"
 dependencies = [
@@ -56,6 +69,8 @@ dependencies = [
 name = "bentobox-plugin"
 version = "0.1.0"
 dependencies = [
+ "bentobox-challenges",
+ "bentobox-core",
  "bentobox-level",
  "bentobox-oneblock",
  "bentobox-pumpkin",

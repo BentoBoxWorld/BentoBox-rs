@@ -64,12 +64,24 @@ commands do not exist yet.
   takes over from the old one. Only the owner, or a player with `mod.removesign`, can
   break a warp sign. With Level, `warplevelrestriction` in `warps/config.yml` sets the
   island level needed, and the top ten's heads warp to their owners' signs.
+- **Challenges** addon: reads Java Challenges' `default.json` (62 challenges in five
+  levels) from `plugins/data/bentobox/challenges/`, where it can be edited. `/ob
+  challenges` opens the panel laid out by Java's `main_panel.yml`: click a challenge to
+  complete it, right-click to choose how many times (`multiple_panel.yml`), shift-click
+  for as many as possible. `/ob challenges complete <id> [count]` does the same.
+  Inventory, island (blocks and mobs near you), other (experience, island level) and
+  statistic challenges; first-time and repeat rewards of items, experience and
+  commands; level rewards; waivers; cool downs; broadcasts and titles. Progress is kept
+  for the island, or for each player with `store-island-data: false`. Admin
+  `challenges complete|reset|show|reload`.
 - Players who log out in the game world come back to it.
 
 ## Not done yet
 
 MythicMobs bosses in finales; a finale boss can still change blocks (creepers, withers); the bank and economy phase requirements;
-Warps' `PLACE_WARP` flag (team members may place signs), warps in other worlds and on
+Challenges' admin panels (challenges are edited in `default.json`), team challenges,
+money, removing blocks and mobs, biome and advancement requirements, statistics about one
+item or mob, and the history log; Warps' `PLACE_WARP` flag (team members may place signs), warps in other worlds and on
 maps, and turning an old sign red when a new one replaces it; Level's top ten by day, week and month, its detail, donation and value panels, death
 penalties, underwater multiplier, chest contents, nether and end, and custom formulas; the
 the settings menu's other tabs (island and world settings);
@@ -108,7 +120,7 @@ The plugin binary names the addons that run with a game mode as a tuple, so neit
 depends on the other:
 
 ```rust
-bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlockWith<(bentobox_level::Level, bentobox_warps::Warps)>);
+bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlockWith<(Level, Warps, Challenges)>);
 ```
 
 ## Writing a game mode
@@ -167,6 +179,7 @@ to `plugins/data/bentobox/locales/`, where admins can edit them.
 | `gamemodes/oneblock/` | The OneBlock game mode and its phase files (`resources/`). |
 | `addons/level/` | The Level addon: island levels and the top ten. |
 | `addons/warps/` | The Welcome Warp Signs addon. |
+| `addons/challenges/` | The Challenges addon. |
 | `pumpkin/` | The adapter: the only crate that uses Pumpkin's plugin API. |
 | `plugin/` | Builds `bentobox.wasm`. Cargo features choose the game modes and addons. |
 

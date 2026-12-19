@@ -34,6 +34,9 @@ pub struct PanelTemplate {
     pub force_shown: Vec<u8>,
     /// The buttons, by row and column, both counted from 1.
     pub content: BTreeMap<(u8, u8), ButtonTemplate>,
+    /// True for Java's `HOPPER` panels: one row of five. They are shown in the middle of
+    /// a row of nine.
+    pub hopper: bool,
 }
 
 /// One button of a [`PanelTemplate`].
@@ -210,6 +213,7 @@ impl PanelTemplate {
             title: body.get("title").and_then(text).unwrap_or_default(),
             background: body.get("background").and_then(|b| ButtonTemplate::parse(b, &reusable)),
             border: body.get("border").and_then(|b| ButtonTemplate::parse(b, &reusable)),
+            hopper: body.get("type").and_then(text).is_some_and(|kind| kind.eq_ignore_ascii_case("HOPPER")),
             ..Default::default()
         };
         let row_number = |v: &Value| text(v).and_then(|t| t.trim().parse::<u8>().ok()).filter(|n| (1..=6).contains(n));
@@ -237,6 +241,11 @@ impl PanelTemplate {
     /// How many buttons of a type the template has room for: the size of a page.
     pub fn count(&self, kind: &str) -> usize {
         self.content.values().filter(|b| b.kind() == kind).count()
+    }
+
+    /// The first button of a type, e.g. to ask what its clicks do.
+    pub fn first(&self, kind: &str) -> Option<&ButtonTemplate> {
+        self.content.values().find(|b| b.kind() == kind)
     }
 }
 
@@ -322,6 +331,7 @@ impl<G: GameMode> BentoBox<G> {
         let title_vars: Vec<(String, String)> = title_vars.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect();
         let mut seen: HashMap<String, usize> = HashMap::new();
         let mut placed: BTreeMap<(u8, u8), PanelItem> = BTreeMap::new();
+        let shift = if layout.hopper { 2 } else { 0 };
         for (&(row, column), button) in &layout.content {
             let mut tried = Some(button);
             while let Some(template) = tried {
@@ -329,7 +339,7 @@ impl<G: GameMode> BentoBox<G> {
                 let made = make(template, *nth);
                 *nth += 1;
                 if let Some(made) = made {
-                    placed.insert((row, column), self.panel_item(language, template, made));
+                    placed.insert((row, column + shift), self.panel_item(language, template, made));
                     break;
                 }
                 tried = template.fallback.as_deref();
