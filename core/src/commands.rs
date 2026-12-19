@@ -44,6 +44,10 @@ pub enum Action {
     Island,
     Go,
     SetHome,
+    RenameHome,
+    Lock,
+    Near,
+    TeamUninvite,
     Homes,
     DeleteHome,
     Settings,
@@ -198,10 +202,14 @@ impl CommandSpec {
             c("sethome", "island.sethome", true, Action::SetHome).completing(&[Completes::Homes]),
             c("homes", "island.homes", true, Action::Homes),
             c("deletehome", "island.deletehome", true, Action::DeleteHome).completing(&[Completes::Homes]),
+            c("renamehome", "island.renamehome", true, Action::RenameHome).completing(&[Completes::Homes]),
+            c("lock", "island.lock", true, Action::Lock),
+            c("near", "island.near", true, Action::Near),
             c("reset", "island.reset", true, Action::Reset),
             c("settings", "island.settings", true, Action::Settings),
             c("team", "island.team", true, Action::Team).with(vec![
                 c("invite", "island.team.invite", true, Action::TeamInvite).completing(&[Completes::Players]),
+                c("uninvite", "island.team.invite", true, Action::TeamUninvite).completing(&[Completes::Players]).key("commands.island.team.invite.cancel"),
                 c("accept", "island.team.accept", true, Action::TeamAccept).key("commands.island.team.invite.accept"),
                 c("reject", "island.team.reject", true, Action::TeamReject).key("commands.island.team.invite.reject"),
                 c("leave", "island.team.leave", true, Action::TeamLeave),
@@ -499,6 +507,10 @@ impl<G: GameMode> BentoBox<G> {
                 }
             }
             Action::DeleteHome => self.delete_home(call),
+            Action::RenameHome => self.rename_home_command(call),
+            Action::Lock => self.lock(call),
+            Action::Near => self.near(call),
+            Action::TeamUninvite => self.team_uninvite(call),
             Action::Reset => self.reset(call).await,
             Action::Team => self.team_info(call),
             Action::TeamInvite => self.team_invite(call),
@@ -835,6 +847,124 @@ impl<G: GameMode> BentoBox<G> {
         if island.homes.keys().any(|h| !h.is_empty()) {
             self.list_homes(call.user, &island);
         }
+        Ok(())
+    }
+
+    /// `renamehome [home]`: asks for the new name, as Java BentoBox does.
+    fn rename_home_command<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let old = call.args.join(" ");
+        let island = self.own_island(&call.user.id())?;
+        if old.is_empty() || !island.homes.contains_key(&old) {
+            self.tell(call.user, "commands.island.go.unknown-home", &[]);
+            self.list_homes(call.user, &island);
+            return Ok(());
+        }
+        self.need_member(&island, call.user)?;
+        self.ask(call.platform, call.user, "commands.island.renamehome.enter-new-name", crate::prompts::PromptAction::RenameHome { old });
+        Ok(())
+    }
+
+    /// Gives a home a new name and tells the player how it went.
+    pub(crate) fn rename_home<U: PlayerHandle>(&self, user: &U, old: &str, new: &str) {
+        let result = self.own_island(&user.id()).and_then(|mut island| {
+            // Names differ by more than their case.
+            if island.homes.keys().any(|h| h.eq_ignore_ascii_case(new)) {
+                return Err(Fail::key("commands.island.renamehome.already-exists", &[]));
+            }
+            let at = island.homes.remove(old).ok_or_else(|| Fail::key("commands.island.go.unknown-home", &[]))?;
+            island.homes.insert(new.to_string(), at);
+            self.save_island(island)?;
+            Ok(())
+        });
+        match result {
+            Ok(()) => self.tell(user, "general.success", &[]),
+            Err(Fail::Key(key, _)) => self.tell(user, &key, &[]),
+            Err(Fail::Message(message)) => user.send_message(&message),
+            Err(_) => {}
+        }
+    }
+
+    /// Refuses players below member rank, as Java's rank commands do by default.
+    fn need_member<U: PlayerHandle>(&self, island: &Island, user: &U) -> Result<(), Fail> {
+        let rank = island.rank_of(&user.id());
+        if rank < RanksManager::MEMBER_RANK {
+            let rank = self.tr(&user.locale(), &format!("ranks.{}", RanksManager::name(rank)), &[]);
+            return Err(Fail::key("general.errors.insufficient-rank", &[("rank", &rank)]));
+        }
+        Ok(())
+    }
+
+    /// `lock`: locks the island to everyone below member rank, or opens it again. It is
+    /// the settings panel's `LOCK` flag, a command away.
+    fn lock<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        if !call.args.is_empty() {
+            return Err(Fail::Usage);
+        }
+        let mut island = self.own_island(&call.user.id())?;
+        self.need_member(&island, call.user)?;
+        let locked = self.flag_value(&island, crate::Flag::Lock) > RanksManager::VISITOR_RANK;
+        let (rank, key) = if locked { (RanksManager::VISITOR_RANK, "unlocked") } else { (RanksManager::MEMBER_RANK, "locked") };
+        island.flags.insert(crate::Flag::Lock.id().to_string(), rank);
+        self.save_island(island.clone())?;
+        self.tell(call.user, &format!("commands.island.lock.{key}"), &[]);
+        // Those now locked out are told why they are about to leave.
+        if !locked {
+            for visitor in self.players_on(call.platform, &island) {
+                if self.locked_out(&island, &visitor.id()) {
+                    self.tell(&visitor, "commands.island.lock.you-are-locked-out", &[]);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `near`: the islands next to the player's own, by compass direction.
+    fn near<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        if !call.args.is_empty() {
+            return Err(Fail::Usage);
+        }
+        let island = self.own_island(&call.user.id())?;
+        let step = self.game_mode.settings().distance_between_islands * 2;
+        let language = call.user.locale();
+        let mut found = false;
+        for (direction, dx, dz) in [("north", 0, -1), ("south", 0, 1), ("east", 1, 0), ("west", -1, 0)] {
+            let at = BlockPos::new(island.center.x + dx * step, island.center.y, island.center.z + dz * step);
+            let Some(neighbour) = self.island_at(&island.world, at) else { continue };
+            if !found {
+                self.tell(call.user, "commands.island.near.the-following-islands", &[]);
+                found = true;
+            }
+            let name = match (&neighbour.name, &neighbour.owner) {
+                (Some(name), _) => name.clone(),
+                (None, Some(owner)) => self.name_of(owner),
+                (None, None) => self.tr(&language, "commands.admin.info.unowned", &[]),
+            };
+            let direction = self.tr(&language, &format!("commands.island.near.{direction}"), &[]);
+            self.tell(call.user, "commands.island.near.syntax", &[("direction", &direction), ("name", &name)]);
+        }
+        if !found {
+            self.tell(call.user, "commands.island.near.no-neighbors", &[]);
+        }
+        Ok(())
+    }
+
+    /// `team uninvite <player>`: withdraws an invitation to the sender's island.
+    fn team_uninvite<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let [name] = call.args else { return Err(Fail::Usage) };
+        let island = self.own_island(&call.user.id())?;
+        let target = self.id_of(name)?;
+        let mut invites = self.invites.lock().unwrap();
+        if invites.get(&target).is_none_or(|invite| invite.island_id != island.unique_id) {
+            return Err(Fail::key("commands.island.team.invite.cancel.no-invite", &[("name", name)]));
+        }
+        // The inviter may take their own invitation back; so may the team's higher ranks.
+        if invites.get(&target).is_some_and(|invite| invite.inviter != call.user.id()) && island.rank_of(&call.user.id()) < RanksManager::SUB_OWNER_RANK {
+            let rank = self.tr(&call.user.locale(), &format!("ranks.{}", RanksManager::name(island.rank_of(&call.user.id()))), &[]);
+            return Err(Fail::key("general.errors.insufficient-rank", &[("rank", &rank)]));
+        }
+        invites.remove(&target);
+        drop(invites);
+        self.tell(call.user, "commands.island.team.invite.cancel.success", &[("name", name)]);
         Ok(())
     }
 

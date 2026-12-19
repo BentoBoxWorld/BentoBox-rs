@@ -1419,3 +1419,81 @@ fn dialogs_confirm_invite_and_pick_a_home_and_chat_is_the_fallback() {
     let world: WorldSettings = crate::gamemode::parse_config(off).unwrap();
     assert_eq!(world.dialogs, DialogSettings { confirmations: false, team_invites: true, go_picker: false });
 }
+
+#[test]
+fn homes_are_renamed_by_answering_in_chat() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let homes = || bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().homes.keys().cloned().collect::<Vec<_>>();
+    let say = |player: &FakePlayer, message: &str| {
+        let taken = bb.chat(&platform, &player.id(), message);
+        platform.run_ticks();
+        taken
+    };
+    run(&bb, &platform, &alice, &["sethome", "farm"]);
+    run(&bb, &platform, &alice, &["sethome", "mine"]);
+    assert!(!say(&alice, "hello"), "chat is chat when nothing was asked");
+    // An unknown home lists the ones there are.
+    alice.messages.borrow_mut().clear();
+    run(&bb, &platform, &alice, &["renamehome", "barn"]);
+    assert!(alice.heard().starts_with("Unknown home name!"), "{}", alice.heard());
+    // The new name is asked for, and the answer stays out of chat.
+    alice.messages.borrow_mut().clear();
+    run(&bb, &platform, &alice, &["renamehome", "farm"]);
+    assert_eq!(alice.heard(), "Enter the new name\nType your answer in chat, or type cancel to cancel.");
+    assert!(!say(&bob, "barn"), "only the one who was asked");
+    assert!(say(&alice, "mine"));
+    assert_eq!(alice.last_message(), "That name already exists, try another name.");
+    assert!(!say(&alice, "barn"), "one answer for one question");
+    run(&bb, &platform, &alice, &["renamehome", "farm"]);
+    assert!(say(&alice, " the barn "));
+    assert_eq!(alice.last_message(), "Success!");
+    assert_eq!(homes(), ["mine", "the barn"]);
+    // Cancelling, and answering too late.
+    run(&bb, &platform, &alice, &["renamehome", "mine"]);
+    assert!(say(&alice, "Cancel"));
+    assert_eq!(alice.last_message(), "Confirmation timeout - request cancelled.");
+    run(&bb, &platform, &alice, &["renamehome", "mine"]);
+    platform.advance(61_000);
+    assert!(!say(&alice, "pit"));
+    assert_eq!(homes(), ["mine", "the barn"]);
+    assert_eq!(bb.tab_complete(&platform, &alice, Root::Player, &["renamehome"], 0, "m"), vec!["mine"]);
+}
+
+#[test]
+fn lock_near_and_uninvite() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let island = |player: &FakePlayer| bb.islands.lock().unwrap().island_of("Test", &player.id()).cloned().unwrap();
+
+    // The lock command is the LOCK flag: members and up, or visitors again.
+    *bob.at.borrow_mut() = Some(("test_world".into(), [3.5, 121.0, 0.5]));
+    assert_eq!(run(&bb, &platform, &alice, &["lock"]), "Your island is now locked.");
+    assert_eq!(island(&alice).flags.get("LOCK"), Some(&RanksManager::MEMBER_RANK));
+    assert_eq!(bob.last_message(), "This island is now locked. You have been expelled.");
+    block_on(bb.ambient(&platform));
+    platform.run_ticks();
+    assert!(!island(&alice).on_island(bob.position()[0].floor() as i32, bob.position()[2].floor() as i32));
+    assert_eq!(run(&bb, &platform, &alice, &["lock"]), "Your island is now unlocked.");
+    assert_eq!(island(&alice).flags.get("LOCK"), Some(&RanksManager::VISITOR_RANK));
+
+    // Islands are made side by side, so each is the other's neighbour.
+    let (a, b) = (island(&alice).center, island(&bob).center);
+    let direction = match ((b.x - a.x).signum(), (b.z - a.z).signum()) {
+        (1, 0) => "East",
+        (-1, 0) => "West",
+        (0, 1) => "South",
+        _ => "North",
+    };
+    alice.messages.borrow_mut().clear();
+    run(&bb, &platform, &alice, &["near"]);
+    assert_eq!(alice.heard(), format!("The following islands are nearby:\n{direction}: bob"));
+    let carol = platform.join("carol");
+    assert_eq!(run(&bb, &platform, &carol, &["near"]), "You do not have an island!");
+
+    // An invitation can be taken back.
+    run(&bb, &platform, &carol, &["team"]); // so that her name is known
+    assert_eq!(run(&bb, &platform, &alice, &["team", "uninvite", "carol"]), "carol has no pending invitation to your island.");
+    run(&bb, &platform, &alice, &["team", "invite", "carol"]);
+    assert_eq!(run(&bb, &platform, &bob, &["team", "uninvite", "carol"]), "carol has no pending invitation to your island.");
+    assert_eq!(run(&bb, &platform, &alice, &["team", "uninvite", "carol"]), "Invitation to carol withdrawn.");
+    assert!(run(&bb, &platform, &carol, &["team", "accept"]).contains("No one invited you"));
+}

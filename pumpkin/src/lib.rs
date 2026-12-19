@@ -25,7 +25,7 @@ use pumpkin_plugin_api::events::{
     BlockPlaceEvent, EntityChangeBlockEvent, EntityExplodeEvent, EventHandler, EventPriority, EventRef,
     PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
     PlayerSpawnLocationEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, PlayerDeathEvent,
-    DialogClickActionEvent, InventoryClickEvent, InventoryCloseEvent, PlayerDropItemEvent, SignChangeEvent,
+    DialogClickActionEvent, PlayerChatEvent, InventoryClickEvent, InventoryCloseEvent, PlayerDropItemEvent, SignChangeEvent,
 };
 use pumpkin_plugin_api::java_dialog::{Action, ActionButton, CustomClickAction, Dialog as HostDialog, DialogBody, DialogType};
 use pumpkin_plugin_api::host::common::ClickType;
@@ -217,6 +217,7 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
     context.register_event_handler::<InventoryClickEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<InventoryCloseEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<DialogClickActionEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler::<PlayerChatEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Lowest, true);
     let bosses = bentobox.clone();
     scheduler::schedule_repeating_task(BOSS_TICKS, BOSS_TICKS, move |server| {
         let bentobox = bosses.clone();
@@ -1108,6 +1109,17 @@ impl<G: GameMode> EventHandler<InventoryCloseEvent> for Menus<G> {
             let id = PlayerId(data.player.get_id().to_string());
             self.bentobox.panel_closed(&id);
             MENUS.with(|menus| menus.borrow_mut().remove(&id));
+        }
+    }
+}
+
+/// What a player types in answer to a question is the answer, not chat.
+impl<G: GameMode> EventHandler<PlayerChatEvent> for Menus<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerChatEvent>) {
+        let Ok(data) = event.get() else { return };
+        let id = PlayerId(data.player.get_id().to_string());
+        if !data.cancelled && self.bentobox.chat(&PumpkinPlatform { server }, &id, &data.message) {
+            let _ = event.update(|e| e.cancelled = true);
         }
     }
 }
