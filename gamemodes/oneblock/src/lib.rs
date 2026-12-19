@@ -74,6 +74,9 @@ impl Default for Config {
                 admin_command_aliases: vec!["oba".into()],
                 max_team_size: 4,
                 max_homes: 1,
+                name_min_length: 4,
+                name_max_length: 20,
+                name_uniqueness: false,
                 default_game_mode: "SURVIVAL".into(),
             },
         }

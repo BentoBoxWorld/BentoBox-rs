@@ -172,10 +172,15 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
         }
     }
     // Both command trees are registered the same way, straight from the core's specs.
+    // Commands can share a permission, which is registered once.
+    let mut registered = std::collections::HashSet::new();
     for (root, default) in [(Root::Player, PermissionDefault::Allow), (Root::Admin, PermissionDefault::Op(PermissionLevel::Two))] {
         let tree = bentobox.command_tree(root);
         for spec in tree.all() {
             let node = host_node(&bentobox.permission_node(spec.permission));
+            if !registered.insert(node.clone()) {
+                continue;
+            }
             let description = bentobox_core::text::to_plain(&bentobox.tr(DEFAULT_LANGUAGE, &format!("{}.description", spec.locale_key()), &[]));
             if let Err(e) = context.register_permission(&Permission { node: node.clone(), description, default, children: vec![] }) {
                 warn!("could not register permission {node}: {e}");

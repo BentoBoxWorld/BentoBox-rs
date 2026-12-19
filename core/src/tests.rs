@@ -951,6 +951,21 @@ fn admins_can_visit_islands_and_change_ranks_teams_and_settings() {
 }
 
 #[test]
+fn an_owner_can_name_the_island() {
+    let (bb, platform, alice, _bob, _) = two_islands();
+    assert_eq!(run(&bb, &platform, &alice, &["setname", "abc"]), "Too short. Minimum size is 4 characters.");
+    assert_eq!(run(&bb, &platform, &alice, &["setname", "a", "very", "long", "name", "for", "an", "island"]), "Too long. Maximum size is 20 characters.");
+    assert_eq!(run(&bb, &platform, &alice, &["setname", "Sky", "Garden"]), "Successfully set your island's name to Sky Garden.");
+    assert!(said(&bb, &platform, &alice, &["info"]).contains("Name: Sky Garden"));
+    let console = FakePlayer { id: "console", admin: true, console: true, ..Default::default() };
+    block_on(bb.command(&platform, &console, Root::Admin, &["resetname", "alice"]));
+    assert_eq!(console.last_message(), "Successfully reset alice's island name.");
+    assert!(!said(&bb, &platform, &alice, &["info"]).contains("Name:"));
+    run(&bb, &platform, &alice, &["setname", "Sky", "Garden"]);
+    assert_eq!(run(&bb, &platform, &alice, &["resetname"]), "Successfully reset your island name.");
+}
+
+#[test]
 fn json_file_storage_round_trips_and_rejects_bad_keys() {
     let dir = std::env::temp_dir().join(format!("bentobox-core-test-{}", std::process::id()));
     let s = JsonFileStorage::new(&dir);

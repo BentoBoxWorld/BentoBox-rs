@@ -49,6 +49,9 @@ pub enum Action {
     Unban,
     BanList,
     Expel,
+    SetName,
+    ResetName,
+    AdminResetName,
     Reset,
     Team,
     /// A command that changes one player's rank on the sender's island.
@@ -192,6 +195,8 @@ impl CommandSpec {
                 c("demote", "island.team.demote", true, Action::TeamRank(RankChange::Demote)).completing(&[Completes::TeamMembers]),
                 c("setowner", "island.team.setowner", true, Action::TeamRank(RankChange::SetOwner)).completing(&[Completes::TeamMembers]),
             ]),
+            c("setname", "island.name", true, Action::SetName).key("commands.island.setname"),
+            c("resetname", "island.name", true, Action::ResetName).key("commands.island.resetname"),
             c("ban", "island.ban", true, Action::Ban).completing(&[Completes::Players]),
             c("unban", "island.unban", true, Action::Unban).completing(&[Completes::Banned]),
             c("banlist", "island.banlist", true, Action::BanList),
@@ -209,6 +214,7 @@ impl CommandSpec {
             c("delete", "admin.delete", false, Action::AdminDelete).completing(&[Completes::Players]),
             c("setrange", "admin.setrange", false, Action::AdminSetRange).completing(&[Completes::Players]),
             c("tp", "admin.tp", true, Action::AdminTeleport).completing(&[Completes::Players]),
+            c("resetname", "admin.resetname", false, Action::AdminResetName).completing(&[Completes::Players]),
             c("getrank", "admin.getrank", false, Action::AdminGetRank).completing(&[Completes::Players, Completes::Players]),
             c("setrank", "admin.setrank", false, Action::AdminSetRank).completing(&[Completes::Players, Completes::Ranks, Completes::Players]),
             c("settings", "admin.settings", true, Action::AdminSettings).completing(&[Completes::Players]),
@@ -450,6 +456,9 @@ impl<G: GameMode> BentoBox<G> {
             Action::SetHome => self.set_home(call),
             Action::Homes => self.homes(call),
             Action::Ban => self.ban(call).await,
+            Action::SetName => self.set_name(call),
+            Action::ResetName => self.reset_name(call, false),
+            Action::AdminResetName => self.reset_name(call, true),
             Action::Unban => self.unban(call),
             Action::BanList => self.ban_list(call),
             Action::Expel => self.expel(call).await,
@@ -1023,6 +1032,49 @@ impl<G: GameMode> BentoBox<G> {
         Ok(())
     }
 
+    // ----- island names ----------------------------------------------------------------
+
+    /// `setname <name>`: the owner names the island. The name may be several words.
+    fn set_name<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let name = call.args.join(" ");
+        if name.is_empty() {
+            return Err(Fail::Usage);
+        }
+        let mut island = self.owned_island(&call.user.id())?;
+        let settings = self.game_mode.settings();
+        let key = |key: &str| format!("commands.island.setname.{key}");
+        let length = name.chars().count();
+        if length < settings.name_min_length {
+            return Err(Fail::key(&key("name-too-short"), &[("number", &settings.name_min_length.to_string())]));
+        }
+        if length > settings.name_max_length {
+            return Err(Fail::key(&key("name-too-long"), &[("number", &settings.name_max_length.to_string())]));
+        }
+        let taken = |other: &Island| {
+            other.unique_id != island.unique_id && other.game_mode == island.game_mode && other.name.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(&name))
+        };
+        if settings.name_uniqueness && self.islands.lock().unwrap().all().any(taken) {
+            return Err(Fail::key(&key("name-already-exists"), &[]));
+        }
+        island.name = Some(name.clone());
+        self.save_island(island)?;
+        self.tell(call.user, &key("success"), &[("name", &name)]);
+        Ok(())
+    }
+
+    /// `resetname` for the owner, and `resetname <player>` for admins.
+    fn reset_name<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>, admin: bool) -> Result<(), Fail> {
+        let (mut island, key, owner) = match (admin, call.args) {
+            (false, []) => (self.owned_island(&call.user.id())?, "commands.island.resetname.success", String::new()),
+            (true, [name]) => (self.island_of_named(name)?, "commands.admin.resetname.success", self.name_of(&self.id_of(name)?)),
+            _ => return Err(Fail::Usage),
+        };
+        island.name = None;
+        self.save_island(island)?;
+        self.tell(call.user, key, &[("name", &owner)]);
+        Ok(())
+    }
+
     // ----- keeping players off an island ---------------------------------------------
 
     fn banned(&self, island: &Island) -> Vec<PlayerId> {
@@ -1166,6 +1218,9 @@ impl<G: GameMode> BentoBox<G> {
         let island = self.island_named_or_here(&call)?;
         let send = |key: &str, vars: &[(&str, &str)]| self.tell(call.user, &format!("commands.admin.info.{key}"), vars);
         send("title", &[]);
+        if let Some(name) = &island.name {
+            send("island-name", &[("name", name)]);
+        }
         if admin {
             send("island-uuid", &[("uuid", &island.unique_id)]);
         }

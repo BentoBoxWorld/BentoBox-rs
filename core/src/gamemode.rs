@@ -34,6 +34,11 @@ pub struct WorldSettings {
     pub max_team_size: usize,
     /// The most homes an island can have, the default one included. At least 1.
     pub max_homes: usize,
+    /// The shortest and longest name an island may be given.
+    pub name_min_length: usize,
+    pub name_max_length: usize,
+    /// Whether every island's name must be different.
+    pub name_uniqueness: bool,
     /// The game mode players are put in when they start an island or join a team:
     /// SURVIVAL, CREATIVE, ADVENTURE or SPECTATOR.
     pub default_game_mode: String,
@@ -53,6 +58,9 @@ impl Default for WorldSettings {
             admin_command_aliases: vec!["bbox".into()],
             max_team_size: 4,
             max_homes: 1,
+            name_min_length: 4,
+            name_max_length: 20,
+            name_uniqueness: false,
             default_game_mode: "SURVIVAL".into(),
         }
     }
