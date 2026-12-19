@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
-    AddonSet,
-    BentoBox, BlockPos, BlockSpec, Button, ButtonTemplate, BossSpec, BreakOutcome, Click, CommandCall, CommandSpec, Completes, Effect, Env, Fail, GameMode,
-    HIDE_ACTION_BAR, HIDE_BAR, Island, IslandStatus, MobSpec, StatusBar, Panel, Platform, PlatformError, PlayerHandle, PlayerId, Replacement, Root, WorldAccess, WorldSettings,
+    AddonSet, BentoBox, BlockPos, BlockSpec, BossSpec, BreakOutcome, Button, ButtonTemplate, Click, CommandCall, CommandSpec, Completes, Effect, Env, Fail,
+    GameMode, HIDE_ACTION_BAR, HIDE_BAR, Island, IslandStatus, MobSpec, Panel, Platform, PlatformError, PlayerHandle, PlayerId, Replacement, Root, StatusBar,
+    WorldAccess, WorldSettings,
 };
 use phases::{Entry, Finale, Phase, Phases, Requirement};
 use serde::{Deserialize, Serialize};
@@ -123,7 +123,7 @@ fn sanity(phase: &Phase) -> Vec<String> {
     let total: u64 = phase.pool.iter().map(|(_, weight)| weight).sum();
     let mut lines = vec![format!("{} ({} blocks from {}): total weight {total}", phase.name, phase.length, phase.start)];
     let mut pool: Vec<&(Entry, u64)> = phase.pool.iter().collect();
-    pool.sort_by(|a, b| b.1.cmp(&a.1));
+    pool.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     for (entry, weight) in pool {
         let what = match entry {
             Entry::Block(block) => block.trim_start_matches("minecraft:").to_string(),
@@ -147,10 +147,37 @@ const MAX_LOOK_AHEAD: usize = 5;
 
 /// The hostile mobs Java AOneBlock warns about.
 const WARNING_MOBS: &[&str] = &[
-    "blaze", "cave_spider", "creeper", "drowned", "elder_guardian", "enderman", "endermite", "evoker", "ghast",
-    "guardian", "husk", "illusioner", "piglin", "piglin_brute", "zombified_piglin", "pillager", "ravager", "shulker",
-    "silverfish", "skeleton", "spider", "stray", "vex", "vindicator", "witch", "wither", "warden", "wither_skeleton",
-    "zoglin", "zombie", "zombie_villager",
+    "blaze",
+    "cave_spider",
+    "creeper",
+    "drowned",
+    "elder_guardian",
+    "enderman",
+    "endermite",
+    "evoker",
+    "ghast",
+    "guardian",
+    "husk",
+    "illusioner",
+    "piglin",
+    "piglin_brute",
+    "zombified_piglin",
+    "pillager",
+    "ravager",
+    "shulker",
+    "silverfish",
+    "skeleton",
+    "spider",
+    "stray",
+    "vex",
+    "vindicator",
+    "witch",
+    "wither",
+    "warden",
+    "wither_skeleton",
+    "zoglin",
+    "zombie",
+    "zombie_villager",
 ];
 
 /// The sound that warns of a mob, if it is one players are warned about.
@@ -239,7 +266,16 @@ impl<A: AddonSet> OneBlockWith<A> {
     pub fn new(config: Config, phases: Phases, storage: Arc<dyn Storage>, seed: u64) -> Result<Self, String> {
         let saved = storage::load_all::<OneBlockIsland>(&*storage, TABLE).map_err(|e| format!("loading {TABLE}: {e}"))?;
         let islands = saved.into_iter().map(|i| (i.unique_id.clone(), i)).collect();
-        Ok(Self { addons: std::marker::PhantomData, config, phases, storage, islands: Mutex::new(islands), queues: Default::default(), rng: Mutex::new(seed), set_counts: Default::default() })
+        Ok(Self {
+            addons: std::marker::PhantomData,
+            config,
+            phases,
+            storage,
+            islands: Mutex::new(islands),
+            queues: Default::default(),
+            rng: Mutex::new(seed),
+            set_counts: Default::default(),
+        })
     }
 
     pub fn phases(&self) -> &Phases {
@@ -261,9 +297,7 @@ impl<A: AddonSet> OneBlockWith<A> {
     pub fn set_count(&self, island_id: &str, block_number: u64, lifetime: Option<u64>) {
         let record = {
             let mut islands = self.islands.lock().unwrap();
-            let record = islands
-                .entry(island_id.to_string())
-                .or_insert_with(|| OneBlockIsland { unique_id: island_id.to_string(), ..Default::default() });
+            let record = islands.entry(island_id.to_string()).or_insert_with(|| OneBlockIsland { unique_id: island_id.to_string(), ..Default::default() });
             record.block_number = self.phases.wrap(block_number);
             record.lifetime = lifetime.unwrap_or(record.lifetime);
             record.phase_name = self.phases.locate(record.block_number).0.name.clone();
@@ -432,8 +466,7 @@ impl<A: AddonSet> OneBlockWith<A> {
 
     fn hologram(&self, center: BlockPos, text: &str) -> Option<Effect> {
         let ticks = (self.config.hologram_duration > 0).then(|| self.config.hologram_duration * 20);
-        (self.config.holograms && !text.trim().is_empty())
-            .then(|| Effect::Hologram { at: self.hologram_spot(center), text: text.to_string(), ticks })
+        (self.config.holograms && !text.trim().is_empty()).then(|| Effect::Hologram { at: self.hologram_spot(center), text: text.to_string(), ticks })
     }
 
     /// The commands to run when an island leaves the phase called `old` (if there is one)
@@ -612,19 +645,13 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
                 CommandSpec::game_mode("respawnblock", "respawn-block", true, "respawn-block", "aoneblock.commands.respawn-block"),
             ],
             Root::Admin => vec![
-                CommandSpec::game_mode("setcount", "admin.setcount", false, "setcount", "aoneblock.commands.admin.setcount")
-                    .completing(&[Completes::Players]),
+                CommandSpec::game_mode("setcount", "admin.setcount", false, "setcount", "aoneblock.commands.admin.setcount").completing(&[Completes::Players]),
                 CommandSpec::game_mode("sanity", "admin.sanity", false, "sanity", "aoneblock.commands.admin.sanity"),
             ],
         }
     }
 
-    async fn command<P: Platform, U: PlayerHandle>(
-        &self,
-        name: &'static str,
-        bentobox: &BentoBox<Self>,
-        call: &CommandCall<'_, P, U>,
-    ) -> Result<(), Fail> {
+    async fn command<P: Platform, U: PlayerHandle>(&self, name: &'static str, bentobox: &BentoBox<Self>, call: &CommandCall<'_, P, U>) -> Result<(), Fail> {
         let tell = |key: &str, vars: &[(&str, &str)]| bentobox.tell(call.user, &format!("aoneblock.commands.{key}"), vars);
         match (name, call.args) {
             ("count", []) => {
@@ -736,9 +763,7 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
                 Ok(())
             }
             ("setcount", [player, count, lifetime @ ..]) if lifetime.len() <= 1 => {
-                let number = |text: &str| {
-                    text.parse::<u64>().map_err(|_| Fail::key("general.errors.must-be-positive-number", &[("number", text)]))
-                };
+                let number = |text: &str| text.parse::<u64>().map_err(|_| Fail::key("general.errors.must-be-positive-number", &[("number", text)]));
                 let count = number(count)?;
                 let lifetime = lifetime.first().map(|l| number(l)).transpose()?;
                 let island = bentobox.island_of_named(player)?;
@@ -863,8 +888,7 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
         let Some(finale) = &phase.finale else { return Vec::new() };
         let center = island.center;
         let top = [f64::from(center.x) + 0.5, f64::from(center.y) + 1.0, f64::from(center.z) + 0.5];
-        let mut effects: Vec<Effect> =
-            finale.drops.iter().map(|(item, count)| Effect::Drop { at: top, item: item.clone(), count: *count }).collect();
+        let mut effects: Vec<Effect> = finale.drops.iter().map(|(item, count)| Effect::Drop { at: top, item: item.clone(), count: *count }).collect();
         effects.push(Effect::Sound { at: top, sound: "minecraft:ui.toast.challenge_complete".into(), volume: 2.0, pitch: 1.0 });
         effects.push(Effect::Particles { at: top, particle: "minecraft:totem_of_undying".into(), count: 80, spread: [0.5, 1.0, 0.5], speed: 0.4 });
         let mut run = |commands: &[String], what: String| {
@@ -894,9 +918,8 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
         let mut commands = Vec::new();
         let record = {
             let mut islands = self.islands.lock().unwrap();
-            let record = islands
-                .entry(island.unique_id.clone())
-                .or_insert_with(|| OneBlockIsland { unique_id: island.unique_id.clone(), ..Default::default() });
+            let record =
+                islands.entry(island.unique_id.clone()).or_insert_with(|| OneBlockIsland { unique_id: island.unique_id.clone(), ..Default::default() });
             record.block_number = self.phases.wrap(record.block_number + 1);
             record.lifetime += 1;
             let phase = self.phases.locate(record.block_number).0;
@@ -968,10 +991,7 @@ mod tests {
         let island = island();
         // Plains fixes positions 1 and 2 as grass and 3 to 5 as oak logs.
         let first: Vec<_> = (0..5).map(|_| broken(&ob, &island).block).collect();
-        assert_eq!(
-            first,
-            ["minecraft:grass_block", "minecraft:grass_block", "minecraft:oak_log", "minecraft:oak_log", "minecraft:oak_log"]
-        );
+        assert_eq!(first, ["minecraft:grass_block", "minecraft:grass_block", "minecraft:oak_log", "minecraft:oak_log", "minecraft:oak_log"]);
         let mut chests = 0;
         let mut mobs = 0;
         for _ in 5..699 {
@@ -1081,10 +1101,13 @@ mod tests {
 
         let commands = |first_time| {
             let effects = ob.phase_commands(&island, &first.name, &second, first_time);
-            effects.into_iter().map(|e| match e {
-                Effect::Commands { commands, .. } => commands.join("; "),
-                other => panic!("{other:?}"),
-            }).collect::<Vec<_>>()
+            effects
+                .into_iter()
+                .map(|e| match e {
+                    Effect::Commands { commands, .. } => commands.join("; "),
+                    other => panic!("{other:?}"),
+                })
+                .collect::<Vec<_>>()
         };
         let (end, start) = (format!("say {} done at {}", first.name, second.start), format!("say welcome to {}, level [level]", second.name));
         assert_eq!(commands(true), [end.clone(), "give [player] diamond".to_string(), start.clone()]);

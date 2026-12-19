@@ -22,12 +22,10 @@ jobs:
       - name: Install Rust (from rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      # Advisory until the code is formatted and lint-clean; then remove continue-on-error.
       - name: Format
         run: cargo fmt --all -- --check
-        continue-on-error: true
       - name: Lint
-        run: cargo clippy --workspace --all-targets --locked
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
 

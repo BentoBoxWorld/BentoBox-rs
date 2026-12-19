@@ -21,11 +21,7 @@ impl BlockSpec {
         };
         let name = name.trim().to_ascii_lowercase();
         let pair = |p: &str| p.split_once('=').map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_ascii_lowercase()));
-        Self {
-            name: if name.contains(':') { name } else { format!("minecraft:{name}") },
-            properties: properties.split(',').filter_map(pair).collect(),
-            nbt,
-        }
+        Self { name: if name.contains(':') { name } else { format!("minecraft:{name}") }, properties: properties.split(',').filter_map(pair).collect(), nbt }
     }
 
     /// The block without its NBT, as [`WorldAccess::set_block`](crate::WorldAccess::set_block) takes it.

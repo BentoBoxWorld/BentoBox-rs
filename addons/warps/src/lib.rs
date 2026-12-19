@@ -11,8 +11,8 @@ use bentobox_core::safety::safe_spot_near;
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::templates::ButtonTemplate;
 use bentobox_core::{
-    Addon, BentoBox, BlockPos, Button, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform, PlayerHandle,
-    PlayerId, Root, WorldAccess,
+    Addon, BentoBox, BlockPos, Button, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform, PlayerHandle, PlayerId, Root,
+    WorldAccess,
 };
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
@@ -99,13 +99,7 @@ fn plain(line: &str) -> String {
 impl Warps {
     pub fn new(config: Config, storage: Arc<dyn Storage>) -> Result<Self, String> {
         let saved = storage::load_all::<Warp>(&*storage, TABLE).map_err(|e| format!("loading {TABLE}: {e}"))?;
-        Ok(Self {
-            config,
-            enabled: true,
-            storage,
-            warps: Mutex::new(saved.into_iter().map(|w| (w.owner.clone(), w)).collect()),
-            warnings: Vec::new(),
-        })
+        Ok(Self { config, enabled: true, storage, warps: Mutex::new(saved.into_iter().map(|w| (w.owner.clone(), w)).collect()), warnings: Vec::new() })
     }
 
     pub fn config(&self) -> &Config {
@@ -124,9 +118,8 @@ impl Warps {
 
     /// The warps players can use, with their owners' names, in name order.
     pub fn listed<G: GameMode>(&self, bentobox: &BentoBox<G>) -> Vec<(String, Warp)> {
-        let mut all: Vec<(String, Warp)> =
-            self.warps.lock().unwrap().values().filter(|w| w.enabled).map(|w| (bentobox.name_of(&w.owner), w.clone())).collect();
-        all.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        let mut all: Vec<(String, Warp)> = self.warps.lock().unwrap().values().filter(|w| w.enabled).map(|w| (bentobox.name_of(&w.owner), w.clone())).collect();
+        all.sort_by_key(|a| a.0.to_lowercase());
         all
     }
 
@@ -476,7 +469,14 @@ mod tests {
     }
 
     /// Puts a sign on a block beside the island's centre and has the player write on it.
-    fn write_sign<G: GameMode>(bentobox: &Arc<BentoBox<G>>, platform: &FakePlatform, player: &FakePlayer, island: &Island, dx: i32, lines: [&str; 4]) -> (BlockPos, Option<Vec<String>>) {
+    fn write_sign<G: GameMode>(
+        bentobox: &Arc<BentoBox<G>>,
+        platform: &FakePlatform,
+        player: &FakePlayer,
+        island: &Island,
+        dx: i32,
+        lines: [&str; 4],
+    ) -> (BlockPos, Option<Vec<String>>) {
         let world = platform.world.as_ref().unwrap();
         let pos = BlockPos::new(island.center.x + dx, island.center.y + 1, island.center.z + 2);
         world.blocks.borrow_mut().insert(BlockPos::new(pos.x, pos.y - 1, pos.z), "minecraft:stone".into());

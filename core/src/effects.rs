@@ -245,14 +245,7 @@ impl<G: GameMode> BentoBox<G> {
     }
 
     /// Shows a hologram. See [`Effect::Hologram`].
-    pub async fn show_hologram<P: Platform>(
-        self: &Arc<Self>,
-        platform: &P,
-        world_name: &str,
-        at: [f64; 3],
-        text: &str,
-        ticks: Option<u64>,
-    ) {
+    pub async fn show_hologram<P: Platform>(self: &Arc<Self>, platform: &P, world_name: &str, at: [f64; 3], text: &str, ticks: Option<u64>) {
         let Some(world) = platform.world(world_name) else { return };
         world.remove_text(at);
         if text.trim().is_empty() || world.show_text(at, text).await.is_err() {

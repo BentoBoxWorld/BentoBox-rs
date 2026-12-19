@@ -375,10 +375,7 @@ fn homes_can_be_named_up_to_the_limit_gone_to_listed_and_deleted() {
 #[test]
 fn wrong_arguments_show_the_commands_help_line() {
     let (bb, platform, alice, _bob, _) = two_islands();
-    assert_eq!(
-        run(&bb, &platform, &alice, &["team", "invite"]),
-        "/island team invite <player>: invite a player to join your island"
-    );
+    assert_eq!(run(&bb, &platform, &alice, &["team", "invite"]), "/island team invite <player>: invite a player to join your island");
     assert!(run(&bb, &platform, &alice, &["nonsense"]).starts_with("/island: the main island command"));
     // The words of a home's name are one name.
     run(&bb, &platform, &alice, &["sethome", "sky", "dock"]);
@@ -771,7 +768,7 @@ fn ranks_are_given_and_taken_with_the_team_commands() {
     assert_eq!(rank("carol"), RanksManager::TRUSTED_RANK);
     assert_eq!(team(&alice, "trust", "carol"), "Player is already trusted!");
     assert_eq!(team(&alice, "coop", "carol"), "Player already has a rank!");
-    assert!(run(&bb, &platform, &alice, &["team"]).len() > 0);
+    assert!(!run(&bb, &platform, &alice, &["team"]).is_empty());
     assert!(alice.heard().contains("Members: 1/4"), "a trusted player is not a team member: {}", alice.heard());
     assert_eq!(team(&alice, "uncoop", "carol"), "Player is not cooped!");
     assert_eq!(team(&alice, "untrust", "carol"), "carol is no longer trusted on your island.");
@@ -1592,6 +1589,9 @@ fn admins_register_islands_switch_their_bypass_and_ask_why() {
     let _ = check(&bob, false);
     block_on(bb.ambient(&platform));
     let logs = platform.commands.borrow().clone();
-    assert_eq!(logs.iter().filter(|line| line.starts_with("LOG Why: ")).collect::<Vec<_>>(), [&format!("LOG Why: carol BREAK_BLOCKS - NOT_ALLOWED in test_world at {},{},{}", pos.x, pos.y, pos.z)]);
+    assert_eq!(
+        logs.iter().filter(|line| line.starts_with("LOG Why: ")).collect::<Vec<_>>(),
+        [&format!("LOG Why: carol BREAK_BLOCKS - NOT_ALLOWED in test_world at {},{},{}", pos.x, pos.y, pos.z)]
+    );
     assert_eq!(adm(&["why", "carol"]), "Turning off console debug for carol.");
 }

@@ -77,13 +77,7 @@ impl IslandsManager {
     }
 
     /// Makes and saves a new island for `owner` on the next free grid position.
-    pub fn create_island(
-        &mut self,
-        game_mode: &str,
-        settings: &WorldSettings,
-        owner: PlayerId,
-        now_ms: u64,
-    ) -> io::Result<Island> {
+    pub fn create_island(&mut self, game_mode: &str, settings: &WorldSettings, owner: PlayerId, now_ms: u64) -> io::Result<Island> {
         if !self.last.contains_key(game_mode) {
             let saved = storage::load::<GridState>(&*self.storage, GRIDS, game_mode)?;
             self.last.insert(game_mode.to_string(), saved.and_then(|g| g.last));
@@ -146,11 +140,11 @@ impl IslandsManager {
     /// built, and frees its grid position if no later island has been made.
     pub fn abandon_island(&mut self, island: &Island) -> io::Result<()> {
         let at = Some((island.center.x, island.center.z));
-        if let Some(before) = self.before.remove(&island.unique_id) {
-            if self.last.get(&island.game_mode) == Some(&at) {
-                self.last.insert(island.game_mode.clone(), before);
-                storage::save(&*self.storage, GRIDS, &island.game_mode, &GridState { last: before })?;
-            }
+        if let Some(before) = self.before.remove(&island.unique_id)
+            && self.last.get(&island.game_mode) == Some(&at)
+        {
+            self.last.insert(island.game_mode.clone(), before);
+            storage::save(&*self.storage, GRIDS, &island.game_mode, &GridState { last: before })?;
         }
         self.delete_island(&island.unique_id)
     }

@@ -6,8 +6,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-pub use bentobox_core::ChestItem;
 use bentobox_core::BlockSpec;
+pub use bentobox_core::ChestItem;
 use serde_yaml_ng::Value;
 
 /// Something the magic block can become.
@@ -33,8 +33,7 @@ pub enum Rarity {
 }
 
 impl Rarity {
-    const ALL: [(Rarity, u64); 4] =
-        [(Rarity::Common, 62), (Rarity::Uncommon, 25), (Rarity::Rare, 9), (Rarity::Epic, 4)];
+    const ALL: [(Rarity, u64); 4] = [(Rarity::Common, 62), (Rarity::Uncommon, 25), (Rarity::Rare, 9), (Rarity::Epic, 4)];
 
     fn parse(s: &str) -> Option<Self> {
         match s.to_ascii_uppercase().as_str() {
@@ -213,11 +212,7 @@ impl Loader<'_> {
             let weight = as_u64(value).or_else(|| value.get("weight").and_then(as_u64));
             match weight {
                 Some(w) if w > 0 => {
-                    let entry = if mob {
-                        Entry::Mob { entity: material_id(&name), underlying: "minecraft:stone".into() }
-                    } else {
-                        Self::block_entry(&name)
-                    };
+                    let entry = if mob { Entry::Mob { entity: material_id(&name), underlying: "minecraft:stone".into() } } else { Self::block_entry(&name) };
                     pool.push((entry, w));
                 }
                 _ => self.warn(file, format!("{name}: weight must be a whole number of 1 or more")),
@@ -480,13 +475,7 @@ impl Phases {
     /// Like [`select`](Self::select), but random picks are made `look_ahead` blocks early
     /// and wait in `queue`, as in Java AOneBlock, so that what is coming can be known (and
     /// warned about). The queue starts afresh with each phase. Fixed blocks do not use it.
-    pub fn select_ahead(
-        &self,
-        block_number: u64,
-        queue: &mut VecDeque<Entry>,
-        look_ahead: usize,
-        mut roll: impl FnMut() -> u64,
-    ) -> Selection<'_> {
+    pub fn select_ahead(&self, block_number: u64, queue: &mut VecDeque<Entry>, look_ahead: usize, mut roll: impl FnMut() -> u64) -> Selection<'_> {
         let (phase, position) = self.locate(block_number);
         if position == 0 {
             queue.clear();

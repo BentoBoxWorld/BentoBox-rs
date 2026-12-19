@@ -227,8 +227,7 @@ impl Flag {
             | Flag::Bookshelf
             | Flag::HurtAnimals
             | Flag::HurtVillagers => Mode::Advanced,
-            Flag::Lock
-            | Flag::ChangeSettings => Mode::TopRow,
+            Flag::Lock | Flag::ChangeSettings => Mode::TopRow,
             _ => Mode::Expert,
         }
     }
@@ -286,13 +285,9 @@ impl Flag {
     /// [`OFF`]. These are the values of Java OneBlock's config.
     pub fn default_rank(self) -> i32 {
         match self {
-            Flag::Gate
-            | Flag::NoteBlock
-            | Flag::CraftingTable
-            | Flag::Enchanting
-            | Flag::HurtMonsters
-            | Flag::ItemDrop
-            | Flag::Lock => RanksManager::VISITOR_RANK,
+            Flag::Gate | Flag::NoteBlock | Flag::CraftingTable | Flag::Enchanting | Flag::HurtMonsters | Flag::ItemDrop | Flag::Lock => {
+                RanksManager::VISITOR_RANK
+            }
             Flag::ChangeSettings => RanksManager::OWNER_RANK,
             Flag::PvpOverworld => OFF,
             Flag::IslandRespawn => ON,
@@ -366,16 +361,92 @@ impl Flag {
     pub fn for_hurting(entity: &str) -> Option<Flag> {
         let name = entity.strip_prefix("minecraft:").unwrap_or(entity);
         const ANIMALS: &[&str] = &[
-            "allay", "armadillo", "axolotl", "bat", "bee", "camel", "cat", "chicken", "cod", "cow", "dolphin", "donkey", "fox", "frog",
-            "glow_squid", "goat", "happy_ghast", "horse", "llama", "mooshroom", "mule", "ocelot", "panda", "parrot", "pig", "polar_bear",
-            "pufferfish", "rabbit", "salmon", "sheep", "skeleton_horse", "sniffer", "squid", "strider", "tadpole", "trader_llama",
-            "tropical_fish", "turtle", "wolf", "zombie_horse", "iron_golem", "snow_golem", "copper_golem",
+            "allay",
+            "armadillo",
+            "axolotl",
+            "bat",
+            "bee",
+            "camel",
+            "cat",
+            "chicken",
+            "cod",
+            "cow",
+            "dolphin",
+            "donkey",
+            "fox",
+            "frog",
+            "glow_squid",
+            "goat",
+            "happy_ghast",
+            "horse",
+            "llama",
+            "mooshroom",
+            "mule",
+            "ocelot",
+            "panda",
+            "parrot",
+            "pig",
+            "polar_bear",
+            "pufferfish",
+            "rabbit",
+            "salmon",
+            "sheep",
+            "skeleton_horse",
+            "sniffer",
+            "squid",
+            "strider",
+            "tadpole",
+            "trader_llama",
+            "tropical_fish",
+            "turtle",
+            "wolf",
+            "zombie_horse",
+            "iron_golem",
+            "snow_golem",
+            "copper_golem",
         ];
         const MONSTERS: &[&str] = &[
-            "blaze", "bogged", "breeze", "cave_spider", "creaking", "creeper", "drowned", "elder_guardian", "ender_dragon", "enderman",
-            "endermite", "evoker", "ghast", "giant", "guardian", "hoglin", "husk", "illusioner", "magma_cube", "parched", "phantom",
-            "piglin", "piglin_brute", "pillager", "ravager", "shulker", "silverfish", "skeleton", "slime", "spider", "stray", "vex",
-            "vindicator", "warden", "witch", "wither", "wither_skeleton", "zoglin", "zombie", "zombie_villager", "zombified_piglin",
+            "blaze",
+            "bogged",
+            "breeze",
+            "cave_spider",
+            "creaking",
+            "creeper",
+            "drowned",
+            "elder_guardian",
+            "ender_dragon",
+            "enderman",
+            "endermite",
+            "evoker",
+            "ghast",
+            "giant",
+            "guardian",
+            "hoglin",
+            "husk",
+            "illusioner",
+            "magma_cube",
+            "parched",
+            "phantom",
+            "piglin",
+            "piglin_brute",
+            "pillager",
+            "ravager",
+            "shulker",
+            "silverfish",
+            "skeleton",
+            "slime",
+            "spider",
+            "stray",
+            "vex",
+            "vindicator",
+            "warden",
+            "witch",
+            "wither",
+            "wither_skeleton",
+            "zoglin",
+            "zombie",
+            "zombie_villager",
+            "zombified_piglin",
         ];
         if name == "villager" || name == "wandering_trader" {
             Some(Flag::HurtVillagers)

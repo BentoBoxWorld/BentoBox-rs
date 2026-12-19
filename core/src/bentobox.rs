@@ -2,12 +2,12 @@ use crate::addons::AddonSet;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use crate::commands::{Root, CommandSpec, Invite, PLAYERS, Pending, PlayerRecord};
+use crate::commands::{CommandSpec, Invite, PLAYERS, Pending, PlayerRecord, Root};
 use crate::flags::Flag;
 use crate::gamemode::{BreakOutcome, Env, GameMode};
+use crate::island::Island;
 use crate::islands_manager::IslandsManager;
 use crate::locale::Locales;
-use crate::island::Island;
 use crate::platform::{Platform, PlayerHandle, WorldAccess};
 use crate::storage::Storage;
 use crate::types::{BlockPos, PlayerId};
@@ -68,10 +68,8 @@ pub struct BentoBox<G: GameMode> {
 /// Java BentoBox's locale files, unchanged.
 static CORE_LOCALES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales");
 /// The framework's panel templates, from Java BentoBox.
-static CORE_PANELS: [(&str, &str); 2] = [
-    ("settings_panel", include_str!("../panels/settings_panel.yml")),
-    ("admin_settings_panel", include_str!("../panels/admin_settings_panel.yml")),
-];
+static CORE_PANELS: [(&str, &str); 2] =
+    [("settings_panel", include_str!("../panels/settings_panel.yml")), ("admin_settings_panel", include_str!("../panels/admin_settings_panel.yml"))];
 /// Messages only BentoBox-rs has.
 static CORE_LOCALES_RS: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales-rs");
 
@@ -342,15 +340,7 @@ impl<G: GameMode> BentoBox<G> {
     ///
     /// Outside the game world everything is allowed. Inside it, players may only act within
     /// the protected area of an island where their rank is high enough.
-    pub fn check(
-        &self,
-        world: &str,
-        pos: BlockPos,
-        player: &PlayerId,
-        language: &str,
-        bypass: bool,
-        flag: Flag,
-    ) -> Result<(), String> {
+    pub fn check(&self, world: &str, pos: BlockPos, player: &PlayerId, language: &str, bypass: bool, flag: Flag) -> Result<(), String> {
         if world != self.game_mode.settings().world_name {
             return Ok(());
         }
@@ -363,7 +353,11 @@ impl<G: GameMode> BentoBox<G> {
         } else {
             match self.island_at(world, pos) {
                 Some(island) if island.on_island(pos.x, pos.z) => {
-                    if self.allowed(&island, player, flag) { (Ok(()), "RANK_ALLOWED") } else { (refusal("protection.protected"), "NOT_ALLOWED") }
+                    if self.allowed(&island, player, flag) {
+                        (Ok(()), "RANK_ALLOWED")
+                    } else {
+                        (refusal("protection.protected"), "NOT_ALLOWED")
+                    }
                 }
                 _ if self.world_flag(flag) => (Ok(()), "SETTING_ALLOWED_IN_WORLD"),
                 _ => (refusal("protection.world-protected"), "SETTING_NOT_ALLOWED_IN_WORLD"),

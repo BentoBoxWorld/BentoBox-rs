@@ -167,10 +167,8 @@ impl<G: GameMode> BentoBox<G> {
         }
         let plain = crate::text::to_plain(&spec.boss.name);
         let name = if plain.trim().is_empty() { spec.boss.kind.clone() } else { plain };
-        let effects = vec![
-            Effect::Lightning { at: spec.home },
-            Effect::Sound { at: spec.home, sound: "minecraft:event.raid.horn".into(), volume: 64.0, pitch: 1.0 },
-        ];
+        let effects =
+            vec![Effect::Lightning { at: spec.home }, Effect::Sound { at: spec.home, sound: "minecraft:event.raid.horn".into(), volume: 64.0, pitch: 1.0 }];
         self.apply(platform, &island.world, effects).await;
         let fighters = self.fighters(platform, island);
         self.tell_all(&fighters, &spec.start_message, &name);
@@ -191,13 +189,8 @@ impl<G: GameMode> BentoBox<G> {
     pub async fn tick_bosses<P: Platform>(self: &Arc<Self>, platform: &P) {
         let ids: Vec<String> = self.bosses.lock().unwrap().fights.keys().cloned().collect();
         for id in ids {
-            let Some((island, boss, title, void_respawn, home)) = self
-                .bosses
-                .lock()
-                .unwrap()
-                .fights
-                .get(&id)
-                .map(|f| (f.island.clone(), f.boss, f.spec.boss.name.clone(), f.spec.void_respawn, f.spec.home))
+            let Some((island, boss, title, void_respawn, home)) =
+                self.bosses.lock().unwrap().fights.get(&id).map(|f| (f.island.clone(), f.boss, f.spec.boss.name.clone(), f.spec.void_respawn, f.spec.home))
             else {
                 continue;
             };

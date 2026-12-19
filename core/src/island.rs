@@ -51,8 +51,7 @@ impl Island {
 
     /// True if the column is inside the protected area.
     pub fn on_island(&self, x: i32, z: i32) -> bool {
-        (x - self.center.x).abs() <= self.protection_range
-            && (z - self.center.z).abs() <= self.protection_range
+        (x - self.center.x).abs() <= self.protection_range && (z - self.center.z).abs() <= self.protection_range
     }
 
     /// The player's rank here. Players with no entry are visitors.

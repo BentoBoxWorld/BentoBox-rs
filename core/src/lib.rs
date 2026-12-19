@@ -35,9 +35,9 @@ pub mod testing;
 #[cfg(test)]
 mod tests;
 
+pub use addons::{Addon, AddonSet, NoAddon};
 pub use bentobox::BentoBox;
 pub use bosses::{BOSS_TICKS, BossSpec, Hurt, MobId, MobSpec, MobState};
-pub use addons::{Addon, AddonSet, NoAddon};
 pub use commands::{Action, CommandCall, CommandSpec, Completes, EXTRA_PERMISSIONS, Fail, RangeChange, RankChange, Root};
 pub use dialogs::{Dialog, DialogAction, DialogSettings};
 pub use effects::{Effect, set_biome_around};
@@ -51,6 +51,6 @@ pub use platform::{Platform, PlatformError, PlayerHandle, Task, WorldAccess};
 pub use prompts::PromptAction;
 pub use ranks::RanksManager;
 pub use status::{HIDE_ACTION_BAR, HIDE_BAR, IslandStatus, StatusBar};
-pub use templates::{Button, ButtonTemplate, PanelTemplate, Templates};
 pub use storage::{JsonFileStorage, MemoryStorage, Storage};
-pub use types::{BlockSpec, BlockPos, PlayerId};
+pub use templates::{Button, ButtonTemplate, PanelTemplate, Templates};
+pub use types::{BlockPos, BlockSpec, PlayerId};

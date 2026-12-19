@@ -22,7 +22,21 @@ pub fn is_passable(block: &str) -> bool {
 pub fn is_safe_ground(block: &str) -> bool {
     let block = bare(block);
     !is_passable(block)
-        && !matches!(block, "lava" | "water" | "fire" | "soul_fire" | "cactus" | "magma_block" | "campfire" | "soul_campfire" | "sweet_berry_bush" | "powder_snow" | "pointed_dripstone" | "wither_rose")
+        && !matches!(
+            block,
+            "lava"
+                | "water"
+                | "fire"
+                | "soul_fire"
+                | "cactus"
+                | "magma_block"
+                | "campfire"
+                | "soul_campfire"
+                | "sweet_berry_bush"
+                | "powder_snow"
+                | "pointed_dripstone"
+                | "wither_rose"
+        )
         && !block.ends_with("_trapdoor")
 }
 

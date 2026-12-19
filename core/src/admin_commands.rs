@@ -3,13 +3,13 @@
 
 use std::sync::Arc;
 
+use crate::BentoBox;
 use crate::commands::{CommandCall, Fail, RangeChange};
 use crate::gamemode::GameMode;
 use crate::island::Island;
 use crate::platform::{Platform, PlayerHandle};
 use crate::ranks::RanksManager;
 use crate::types::{BlockPos, PlayerId};
-use crate::BentoBox;
 
 impl<G: GameMode> BentoBox<G> {
     /// The most homes an island may have: the default home and the named ones.

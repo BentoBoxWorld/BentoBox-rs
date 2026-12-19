@@ -710,10 +710,8 @@ mod tests {
 
     #[test]
     fn points_respect_limits_and_unlisted_blocks() {
-        let values = BlockValues {
-            values: [("gold_block".to_string(), 150), ("netherrack".to_string(), 1)].into(),
-            limits: [("netherrack".to_string(), 10)].into(),
-        };
+        let values =
+            BlockValues { values: [("gold_block".to_string(), 150), ("netherrack".to_string(), 1)].into(), limits: [("netherrack".to_string(), 10)].into() };
         let counts: BTreeMap<String, u64> =
             [("minecraft:gold_block".to_string(), 2), ("minecraft:netherrack".to_string(), 500), ("minecraft:mystery".to_string(), 9)].into();
         assert_eq!(values.points(&counts), 310);

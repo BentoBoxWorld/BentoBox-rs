@@ -12,36 +12,34 @@ use std::rc::Rc;
 use bentobox_core::effects::AMBIENT_TICKS;
 use bentobox_core::locale::DEFAULT_LANGUAGE;
 use bentobox_core::{
-    BentoBox, BlockPos, BreakOutcome, ChestItem, CommandSpec, Completes, Env, Flag, Root, GameMode, JsonFileStorage, Platform, PlatformError, PlayerHandle, PlayerId,
-    Task, WorldAccess, BOSS_TICKS, Click, Hurt, MobId, MobSpec, MobState, Panel, PanelItem,
+    BOSS_TICKS, BentoBox, BlockPos, BreakOutcome, ChestItem, Click, CommandSpec, Completes, Env, Flag, GameMode, Hurt, JsonFileStorage, MobId, MobSpec,
+    MobState, Panel, PanelItem, Platform, PlatformError, PlayerHandle, PlayerId, Root, Task, WorldAccess,
 };
 use pumpkin_plugin_api::command::{
-    Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, CommandSuggestion, CommandSuggestions, ConsumedArgs,
-    StringType, SuggestionRequest,
+    Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, CommandSuggestion, CommandSuggestions, ConsumedArgs, StringType, SuggestionRequest,
 };
 use pumpkin_plugin_api::commands::{CommandHandler, CommandSuggestionHandler};
 use pumpkin_plugin_api::events::{
-    BlockBreakEvent, BlockDamageEvent, BlockExplodeEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent,
-    BlockPlaceEvent, EntityChangeBlockEvent, EntityExplodeEvent, EventHandler, EventPriority, EventRef,
-    PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
-    PlayerSpawnLocationEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, PlayerDeathEvent,
-    DialogClickActionEvent, PlayerChatEvent, InventoryClickEvent, InventoryCloseEvent, PlayerDropItemEvent, SignChangeEvent,
+    BlockBreakEvent, BlockDamageEvent, BlockExplodeEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent, BlockPlaceEvent,
+    DialogClickActionEvent, EntityChangeBlockEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, EntityExplodeEvent, EventHandler,
+    EventPriority, EventRef, InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChatEvent, PlayerDeathEvent,
+    PlayerDropItemEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerSpawnLocationEvent, SignChangeEvent,
 };
+use pumpkin_plugin_api::host::boss_bar::{BossBar, BossBarColor, BossBarDivision};
 use pumpkin_plugin_api::host::common::ClickType;
+use pumpkin_plugin_api::host::common::{BlockPos as HostPos, GameMode as GameModeKind, Hand, NbtEntry, NbtTag, NbtTree};
+use pumpkin_plugin_api::host::event::InteractAction;
 use pumpkin_plugin_api::host::gui::Gui;
 use pumpkin_plugin_api::host::inventory::Inventory;
-use pumpkin_plugin_api::host::screens::Screen;
-use pumpkin_plugin_api::host::boss_bar::{BossBar, BossBarColor, BossBarDivision};
-use pumpkin_plugin_api::host::world::{WorldDifficulty, resolve_block_state};
-use pumpkin_plugin_api::{Attribute, DamageType};
-use pumpkin_plugin_api::host::event::InteractAction;
 use pumpkin_plugin_api::host::permission::PermissionLevel;
-use pumpkin_plugin_api::host::common::{BlockPos as HostPos, GameMode as GameModeKind, Hand, NbtEntry, NbtTag, NbtTree};
 use pumpkin_plugin_api::host::permission::{Permission, PermissionDefault};
+use pumpkin_plugin_api::host::screens::Screen;
 use pumpkin_plugin_api::host::server::CommandSender as ServerCommandSender;
 use pumpkin_plugin_api::host::sounds::SoundCategory;
 use pumpkin_plugin_api::host::world::BlockFlags;
+use pumpkin_plugin_api::host::world::{WorldDifficulty, resolve_block_state};
 use pumpkin_plugin_api::worldgen::{ChunkGenerator, register_chunk_generator};
+use pumpkin_plugin_api::{Attribute, DamageType};
 use pumpkin_plugin_api::{BillboardMode, TextAlignment, TextDisplayEntity};
 use pumpkin_plugin_api::{Context, Dimension, Player, PluginMetadata, Server, World, scheduler, text::TextComponent};
 use tracing::{error, info, warn};
@@ -101,8 +99,7 @@ pub fn metadata() -> PluginMetadata {
 
 /// Rich text from a MiniMessage string.
 fn text(message: &str) -> TextComponent {
-    TextComponent::from_json(&bentobox_core::text::to_json(message))
-        .unwrap_or_else(|_| TextComponent::text(&bentobox_core::text::to_plain(message)))
+    TextComponent::from_json(&bentobox_core::text::to_json(message)).unwrap_or_else(|_| TextComponent::text(&bentobox_core::text::to_plain(message)))
 }
 
 fn host_pos(p: BlockPos) -> HostPos {
@@ -120,15 +117,9 @@ impl ChunkGenerator for VoidGenerator {}
 #[doc(hidden)]
 pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
     let data_dir = std::path::PathBuf::from(context.get_data_folder());
-    std::fs::create_dir_all(&data_dir).map_err(|e| {
-        format!("cannot use the data folder ({e}). Approve the fs.write.data permission for bentobox.")
-    })?;
+    std::fs::create_dir_all(&data_dir).map_err(|e| format!("cannot use the data folder ({e}). Approve the fs.write.data permission for bentobox."))?;
     let server = context.get_server();
-    let env = Env {
-        storage: Arc::new(JsonFileStorage::new(data_dir.join("database"))),
-        data_dir,
-        minecraft_version: server.get_minecraft_version(),
-    };
+    let env = Env { storage: Arc::new(JsonFileStorage::new(data_dir.join("database"))), data_dir, minecraft_version: server.get_minecraft_version() };
     let bentobox = Arc::new(BentoBox::<G>::load(&env)?);
     bentobox.resume_deletions(&PumpkinPlatform { server: context.get_server() });
     // Pumpkin shows players in a plugin world the main world's time of day while the
@@ -192,8 +183,9 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
             Root::Admin => &settings.admin_command_aliases,
         };
         let handler = || CommandRunner { bentobox: bentobox.clone(), root, path: Vec::new(), params: vec![ARGS.to_string()] };
-        let mut command = Command::new(aliases, &bentobox_core::text::to_plain(&bentobox.tr(DEFAULT_LANGUAGE, &format!("{}.description", tree.locale_key()), &[])))
-            .execute(handler());
+        let mut command =
+            Command::new(aliases, &bentobox_core::text::to_plain(&bentobox.tr(DEFAULT_LANGUAGE, &format!("{}.description", tree.locale_key()), &[])))
+                .execute(handler());
         for child in &tree.children {
             command = command.then(command_node(&bentobox, root, child, &[]));
         }
@@ -236,8 +228,16 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
         )*};
     }
     protect!(
-        EntityDamageByEntityEvent, PlayerDropItemEvent, BlockPlaceEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, BlockExplodeEvent,
-        EntityExplodeEvent, BlockPistonExtendEvent, BlockPistonRetractEvent
+        EntityDamageByEntityEvent,
+        PlayerDropItemEvent,
+        BlockPlaceEvent,
+        PlayerBucketEmptyEvent,
+        PlayerBucketFillEvent,
+        PlayerInteractEvent,
+        BlockExplodeEvent,
+        EntityExplodeEvent,
+        BlockPistonExtendEvent,
+        BlockPistonRetractEvent
     );
 
     // Spawn protection covers the middle of every overworld, the game world included,
@@ -459,9 +459,7 @@ impl Platform for PumpkinPlatform {
     }
 
     fn now_ms(&self) -> u64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64)
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
     }
 
     fn run_later(&self, ticks: u64, task: Task<Self>) {
@@ -522,8 +520,7 @@ fn screen(rows: u8) -> Screen {
 /// The item a panel shows in a slot.
 async fn panel_stack(item: &PanelItem) -> pumpkin_plugin_api::ItemStack {
     let line = |message: &String| {
-        TextComponent::from_json(&bentobox_core::text::to_item_json(message))
-            .unwrap_or_else(|_| TextComponent::text(&bentobox_core::text::to_plain(message)))
+        TextComponent::from_json(&bentobox_core::text::to_item_json(message)).unwrap_or_else(|_| TextComponent::text(&bentobox_core::text::to_plain(message)))
     };
     let stack = pumpkin_plugin_api::ItemStack::new(&item.icon, item.count.max(1));
     stack.set_custom_name(Some(line(&item.name))).await;
@@ -636,11 +633,7 @@ impl WorldAccess for PumpkinWorld {
 
     async fn set_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
         let flags = BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS;
-        if place_block(&self.world, host_pos(pos), block, flags).await {
-            Ok(())
-        } else {
-            Err(PlatformError(format!("unknown block {block}")))
-        }
+        if place_block(&self.world, host_pos(pos), block, flags).await { Ok(()) } else { Err(PlatformError(format!("unknown block {block}"))) }
     }
 
     async fn show_text(&self, at: [f64; 3], message: &str) -> Result<(), PlatformError> {
@@ -1182,9 +1175,28 @@ fn dealt_by_entity(kind: DamageType) -> bool {
     use DamageType::*;
     matches!(
         kind,
-        Arrow | Explosion | Fireball | Fireworks | IndirectMagic | MaceSmash | Magic | MobAttack | MobAttackNoAggro
-            | MobProjectile | PlayerAttack | PlayerExplosion | SonicBoom | Spear | Spit | Sting | Thorns | Thrown | Trident
-            | UnattributedFireball | WindCharge | WitherSkull
+        Arrow
+            | Explosion
+            | Fireball
+            | Fireworks
+            | IndirectMagic
+            | MaceSmash
+            | Magic
+            | MobAttack
+            | MobAttackNoAggro
+            | MobProjectile
+            | PlayerAttack
+            | PlayerExplosion
+            | SonicBoom
+            | Spear
+            | Spit
+            | Sting
+            | Thorns
+            | Thrown
+            | Trident
+            | UnattributedFireball
+            | WindCharge
+            | WitherSkull
     )
 }
 

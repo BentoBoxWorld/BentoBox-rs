@@ -183,9 +183,7 @@ impl Parser {
                     };
                     Open::Click(self.style.click.replace(click))
                 }
-                ("hover", [action, value]) if action.eq_ignore_ascii_case("show_text") => {
-                    Open::Hover(self.style.hover.replace(value.clone()))
-                }
+                ("hover", [action, value]) if action.eq_ignore_ascii_case("show_text") => Open::Hover(self.style.hover.replace(value.clone())),
                 ("reset", []) => {
                     self.reset();
                     return true;
@@ -404,13 +402,9 @@ fn span_json(span: &Span) -> serde_json::Value {
     if let Some(color) = &span.color {
         map.insert("color".into(), color.clone().into());
     }
-    for (on, key) in [
-        (span.bold, "bold"),
-        (span.italic, "italic"),
-        (span.underlined, "underlined"),
-        (span.strikethrough, "strikethrough"),
-        (span.obfuscated, "obfuscated"),
-    ] {
+    for (on, key) in
+        [(span.bold, "bold"), (span.italic, "italic"), (span.underlined, "underlined"), (span.strikethrough, "strikethrough"), (span.obfuscated, "obfuscated")]
+    {
         if on {
             map.insert(key.into(), true.into());
         }
@@ -492,11 +486,10 @@ mod tests {
 
     #[test]
     fn legacy_codes_still_work() {
-        assert_eq!(parse("&aGood &lLuck&r!"), [
-            styled("Good ", "green"),
-            Span { bold: true, ..styled("Luck", "green") },
-            Span { text: "!".into(), ..Default::default() }
-        ]);
+        assert_eq!(
+            parse("&aGood &lLuck&r!"),
+            [styled("Good ", "green"), Span { bold: true, ..styled("Luck", "green") }, Span { text: "!".into(), ..Default::default() }]
+        );
         assert_eq!(parse("§cred")[0], styled("red", "red"));
         assert_eq!(parse("&#55FF55hex")[0], styled("hex", "#55FF55"));
         // A legacy colour switches decorations off; an ampersand that is not a code is text.

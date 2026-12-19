@@ -314,8 +314,7 @@ impl CommandSpec {
 }
 
 /// The ranks the admin setrank command gives.
-const SETTABLE_RANKS: [i32; 4] =
-    [RanksManager::COOP_RANK, RanksManager::TRUSTED_RANK, RanksManager::MEMBER_RANK, RanksManager::SUB_OWNER_RANK];
+const SETTABLE_RANKS: [i32; 4] = [RanksManager::COOP_RANK, RanksManager::TRUSTED_RANK, RanksManager::MEMBER_RANK, RanksManager::SUB_OWNER_RANK];
 
 /// Permissions that belong to no command, with what each allows. They are for operators
 /// by default. Like command permissions they go through
@@ -692,8 +691,7 @@ impl<G: GameMode> BentoBox<G> {
     /// island's team logs off. `leaving` is the player on their way out.
     fn drop_coops_if_team_gone<P: Platform>(&self, platform: &P, leaving: &PlayerId) {
         let Some(mut island) = self.island_of(leaving) else { return };
-        let coops: Vec<PlayerId> =
-            island.members.iter().filter(|(_, rank)| **rank == RanksManager::COOP_RANK).map(|(p, _)| p.clone()).collect();
+        let coops: Vec<PlayerId> = island.members.iter().filter(|(_, rank)| **rank == RanksManager::COOP_RANK).map(|(p, _)| p.clone()).collect();
         if coops.is_empty() || island.team().any(|m| m != leaving && platform.player(m).is_some()) {
             return;
         }
@@ -807,7 +805,8 @@ impl<G: GameMode> BentoBox<G> {
                 let language = call.user.locale();
                 let default = self.tr(&language, "bentobox-rs.homes.default", &[]);
                 let names = std::iter::once("").chain(island.homes.keys().filter(|name| !name.is_empty()).map(String::as_str));
-                let buttons = names.map(|name| (if name.is_empty() { default.clone() } else { name.to_string() }, DialogAction::Home(name.to_string()))).collect();
+                let buttons =
+                    names.map(|name| (if name.is_empty() { default.clone() } else { name.to_string() }, DialogAction::Home(name.to_string()))).collect();
                 self.show_dialog(call.platform, &call.user.id(), self.tr(&language, "commands.island.go.picker.title", &[]), Vec::new(), buttons, true);
             }
             [] => self.island_command(call.platform, call.user),
@@ -1044,11 +1043,7 @@ impl<G: GameMode> BentoBox<G> {
         self.tell(
             call.user,
             "commands.island.team.info.header",
-            &[
-                ("total", &island.team().count().to_string()),
-                ("max", &self.game_mode.settings().max_team_size.to_string()),
-                ("online", &online.to_string()),
-            ],
+            &[("total", &island.team().count().to_string()), ("max", &self.game_mode.settings().max_team_size.to_string()), ("online", &online.to_string())],
         );
         // Members under a heading for each rank, highest rank first.
         let mut ranks: Vec<i32> = island.members.values().copied().filter(|rank| *rank > RanksManager::VISITOR_RANK).collect();
@@ -1630,11 +1625,17 @@ impl<G: GameMode> BentoBox<G> {
     fn admin_reset_flags<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let flag = match call.args {
             [] => None,
-            [flag] => Some(crate::Flag::ALL.into_iter().find(|f| f.id().eq_ignore_ascii_case(flag)).ok_or_else(|| Fail::key("commands.admin.settings.unknown-setting", &[]))?),
+            [flag] => Some(
+                crate::Flag::ALL
+                    .into_iter()
+                    .find(|f| f.id().eq_ignore_ascii_case(flag))
+                    .ok_or_else(|| Fail::key("commands.admin.settings.unknown-setting", &[]))?,
+            ),
             _ => return Err(Fail::Usage),
         };
         self.ask_confirmation(&call, Some("commands.admin.resetflags.confirm"))?;
-        let changed: Vec<Island> = self.islands.lock().unwrap().all().filter(|i| i.game_mode == self.game_mode.name() && !i.flags.is_empty()).cloned().collect();
+        let changed: Vec<Island> =
+            self.islands.lock().unwrap().all().filter(|i| i.game_mode == self.game_mode.name() && !i.flags.is_empty()).cloned().collect();
         for mut island in changed {
             match flag {
                 Some(flag) => drop(island.flags.remove(flag.id())),

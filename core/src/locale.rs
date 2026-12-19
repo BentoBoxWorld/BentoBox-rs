@@ -148,7 +148,11 @@ mod tests {
 
     fn locales() -> Locales {
         let mut l = Locales::default();
-        l.add("en-US", "prefixes:\n  island: island\n  Island: Island\ngeneral:\n  hi: '<green>Hi [name] on your [prefix_island]</green>'\n  only-english: English\n").unwrap();
+        l.add(
+            "en-US",
+            "prefixes:\n  island: island\n  Island: Island\ngeneral:\n  hi: '<green>Hi [name] on your [prefix_island]</green>'\n  only-english: English\n",
+        )
+        .unwrap();
         l.add("fr", "prefixes:\n  island: île\ngeneral:\n  hi: '<green>Salut [name] sur ton [prefix_island]</green>'\n").unwrap();
         l.add("pt-BR", "general:\n  hi: Oi\n").unwrap();
         l.add("pt", "general:\n  hi: Olá\n").unwrap();

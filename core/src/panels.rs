@@ -364,7 +364,13 @@ impl<G: GameMode> BentoBox<G> {
         let toggles = flag.kind() != FlagKind::Protection || tab == "WORLD_DEFAULTS";
         let old = match (&island, toggles) {
             (Some(island), _) => self.flag_value(island, flag),
-            (None, true) if flag.kind() != FlagKind::Setting => if self.world_flag(flag) { crate::flags::ON } else { crate::flags::OFF },
+            (None, true) if flag.kind() != FlagKind::Setting => {
+                if self.world_flag(flag) {
+                    crate::flags::ON
+                } else {
+                    crate::flags::OFF
+                }
+            }
             (None, _) => self.island_default(flag),
         };
         let new = if toggles {

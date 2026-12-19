@@ -17,8 +17,8 @@ use bentobox_core::ranks::RanksManager;
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::text::to_plain;
 use bentobox_core::{
-    Addon, BentoBox, BlockPos, Button, ButtonTemplate, ChestItem, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel,
-    Platform, PlayerHandle, PlayerId, Root, WorldAccess,
+    Addon, BentoBox, BlockPos, Button, ButtonTemplate, ChestItem, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform,
+    PlayerHandle, PlayerId, Root, WorldAccess,
 };
 use serde_yaml_ng::Value;
 
@@ -463,7 +463,8 @@ impl Challenges {
     fn duration<G: GameMode>(&self, bentobox: &BentoBox<G>, language: &str, ms: u64) -> String {
         let seconds = ms.div_ceil(1000);
         let parts = [("in-days", seconds / 86400), ("in-hours", seconds / 3600 % 24), ("in-minutes", seconds / 60 % 60), ("in-seconds", seconds % 60)];
-        let part = |(key, n): &(&str, u64)| bentobox.tr(language, &format!("challenges.gui.descriptions.challenge.cooldown.{key}"), &[("number", &n.to_string())]);
+        let part =
+            |(key, n): &(&str, u64)| bentobox.tr(language, &format!("challenges.gui.descriptions.challenge.cooldown.{key}"), &[("number", &n.to_string())]);
         parts.iter().filter(|(_, n)| *n > 0).map(part).collect::<String>().trim().to_string()
     }
 
@@ -472,13 +473,26 @@ impl Challenges {
         let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(language, &format!("challenges.gui.descriptions.{section}.{key}"), vars);
         let mut lines = Vec::new();
         for (item, count) in grouped(items) {
-            lines.push(if count > 1 { tr("items-value", &[("number", &count.to_string()), ("item", &pretty(&item))]) } else { tr("item-value", &[("item", &pretty(&item))]) });
+            lines.push(if count > 1 {
+                tr("items-value", &[("number", &count.to_string()), ("item", &pretty(&item))])
+            } else {
+                tr("item-value", &[("item", &pretty(&item))])
+            });
         }
         if lines.is_empty() { String::new() } else { format!("{}\n{}", tr(title, &[]), lines.join("\n")) }
     }
 
     /// A reward's lines: text, items, experience and commands.
-    fn reward_lines<G: GameMode>(&self, bentobox: &BentoBox<G>, language: &str, section: &str, text: &str, items: &[ChestItem], experience: i32, commands: &[String]) -> String {
+    fn reward_lines<G: GameMode>(
+        &self,
+        bentobox: &BentoBox<G>,
+        language: &str,
+        section: &str,
+        text: &str,
+        items: &[ChestItem],
+        experience: i32,
+        commands: &[String],
+    ) -> String {
         let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(language, &format!("challenges.gui.descriptions.{section}.{key}"), vars);
         let commands = if commands.is_empty() {
             String::new()
@@ -516,7 +530,10 @@ impl Challenges {
         let cooldown = if challenge.timeout > 0 {
             let waiting = progress.challenges_timestamp.get(&challenge.id).map(|last| last + challenge.timeout).filter(|until| *until > now);
             let wait = waiting.map(|until| tr("cooldown.wait-time", &[("time", &self.duration(bentobox, language, until - now))])).unwrap_or_default();
-            compose(&tr("cooldown.lore", &[]), &[("timeout", tr("cooldown.timeout", &[("time", &self.duration(bentobox, language, challenge.timeout))])), ("wait-time", wait)])
+            compose(
+                &tr("cooldown.lore", &[]),
+                &[("timeout", tr("cooldown.timeout", &[("time", &self.duration(bentobox, language, challenge.timeout))])), ("wait-time", wait)],
+            )
         } else {
             String::new()
         };
@@ -532,12 +549,25 @@ impl Challenges {
                 challenge.repeat_experience_reward,
                 &challenge.repeat_reward_commands,
             ),
-            (false, false) => {
-                self.reward_lines(bentobox, language, "challenge.rewards", &challenge.reward_text, &challenge.reward_items, challenge.reward_experience, &challenge.reward_commands)
-            }
+            (false, false) => self.reward_lines(
+                bentobox,
+                language,
+                "challenge.rewards",
+                &challenge.reward_text,
+                &challenge.reward_items,
+                challenge.reward_experience,
+                &challenge.reward_commands,
+            ),
         };
-        let vars = [("description", challenge.description.join("\n")), ("status", status), ("cooldown", cooldown), ("requirements", requirements), ("rewards", rewards)];
-        let button = Button::new(&challenge.icon, &challenge.friendly_name).describe(&compose(&tr("lore", &[]), &vars)).glowing(done && self.config.add_completed_glow);
+        let vars = [
+            ("description", challenge.description.join("\n")),
+            ("status", status),
+            ("cooldown", cooldown),
+            ("requirements", requirements),
+            ("rewards", rewards),
+        ];
+        let button =
+            Button::new(&challenge.icon, &challenge.friendly_name).describe(&compose(&tr("lore", &[]), &vars)).glowing(done && self.config.add_completed_glow);
         if all_done { button } else { button.id(&format!("challenge:{}", challenge.id)) }
     }
 
@@ -639,7 +669,8 @@ impl Challenges {
         let statuses = definitions.level_status(&progress);
         let mut parts = view.split('|');
         let wanted = parts.next().unwrap_or_default();
-        let (challenge_page, level_page) = (parts.next().and_then(|p| p.parse().ok()).unwrap_or(0usize), parts.next().and_then(|p| p.parse().ok()).unwrap_or(0usize));
+        let (challenge_page, level_page) =
+            (parts.next().and_then(|p| p.parse().ok()).unwrap_or(0usize), parts.next().and_then(|p| p.parse().ok()).unwrap_or(0usize));
         let has_free = !definitions.challenges_of("").is_empty();
         // With nothing asked for: the last level that is open, or the free challenges.
         let selected = match wanted {
@@ -665,7 +696,9 @@ impl Challenges {
             let (page, pages) = if levels { (level_page, level_pages) } else { (challenge_page, challenge_pages) };
             let to = if which == "previous" { page.checked_sub(1)? } else { Some(page + 1).filter(|to| *to < pages)? };
             let number = (to + 1).to_string();
-            let mut arrow = Button::new("minecraft:arrow", &tr(&format!("{which}.name"), &[])).var("number", &number).id(&format!("{}:{to}", if levels { "lpage" } else { "cpage" }));
+            let mut arrow = Button::new("minecraft:arrow", &tr(&format!("{which}.name"), &[]))
+                .var("number", &number)
+                .id(&format!("{}:{to}", if levels { "lpage" } else { "cpage" }));
             if button.data("indexing") == Some("true") {
                 arrow.count = u8::try_from(to + 1).unwrap_or(64).min(64);
             }
@@ -691,8 +724,14 @@ impl Challenges {
         bentobox.build_panel("multiple_panel", &Self::panel_name("multiple"), &context, language, &[], |button, _| {
             let step = button.data("value").and_then(|v| v.parse::<u32>().ok()).unwrap_or(1);
             match button.kind().as_str() {
-                "REDUCE" => Some(Button::new("minecraft:red_stained_glass_pane", &tr("reduce.name", &[])).var("number", &step.to_string()).id(&format!("reduce:{step}"))),
-                "INCREASE" => Some(Button::new("minecraft:blue_stained_glass_pane", &tr("increase.name", &[])).var("number", &step.to_string()).id(&format!("increase:{step}"))),
+                "REDUCE" => Some(
+                    Button::new("minecraft:red_stained_glass_pane", &tr("reduce.name", &[])).var("number", &step.to_string()).id(&format!("reduce:{step}")),
+                ),
+                "INCREASE" => Some(
+                    Button::new("minecraft:blue_stained_glass_pane", &tr("increase.name", &[]))
+                        .var("number", &step.to_string())
+                        .id(&format!("increase:{step}")),
+                ),
                 "ACCEPT" => {
                     let mut accept = Button::new("minecraft:green_stained_glass_pane", &tr("accept.name", &[])).var("number", &count.to_string()).id("accept");
                     accept.count = u8::try_from(count).unwrap_or(64).clamp(1, 64);
@@ -756,11 +795,12 @@ impl Addon for Challenges {
                     .completing(&[Completes::GameMode]),
             ])],
             Root::Admin => vec![CommandSpec::addon("challenges", "admin.challenges", false, "Challenges:admin", "challenges.commands.admin.main").with(vec![
-                CommandSpec::addon("complete", "admin.challenges", false, "Challenges:admin-complete", "challenges.commands.admin.complete").completing(players),
-                CommandSpec::addon("reset", "admin.challenges", false, "Challenges:admin-reset", "challenges.commands.admin.reset").completing(players),
-                CommandSpec::addon("show", "admin.challenges", false, "Challenges:admin-show", "challenges.commands.admin.show"),
-                CommandSpec::addon("reload", "admin.challenges", false, "Challenges:admin-reload", "challenges.commands.admin.reload"),
-            ])],
+                    CommandSpec::addon("complete", "admin.challenges", false, "Challenges:admin-complete", "challenges.commands.admin.complete")
+                        .completing(players),
+                    CommandSpec::addon("reset", "admin.challenges", false, "Challenges:admin-reset", "challenges.commands.admin.reset").completing(players),
+                    CommandSpec::addon("show", "admin.challenges", false, "Challenges:admin-show", "challenges.commands.admin.show"),
+                    CommandSpec::addon("reload", "admin.challenges", false, "Challenges:admin-reload", "challenges.commands.admin.reload"),
+                ])],
         }
     }
 
@@ -855,7 +895,8 @@ impl Addon for Challenges {
             }
             ("admin-reload", []) => {
                 let text = self.file.as_ref().and_then(|file| std::fs::read_to_string(file).ok()).unwrap_or_else(|| DEFAULTS.to_string());
-                let definitions = Definitions::parse(&text).map_err(|e| Fail::key("challenges.errors.no-load", &[("file", "default.json"), ("message", &e)]))?;
+                let definitions =
+                    Definitions::parse(&text).map_err(|e| Fail::key("challenges.errors.no-load", &[("file", "default.json"), ("message", &e)]))?;
                 for warning in &definitions.warnings {
                     call.platform.log(false, &format!("Challenges: {warning}"));
                 }
@@ -916,7 +957,8 @@ impl Addon for Challenges {
             Some(("lpage", page)) => format!("{level}|{challenge_page}|{page}"),
             Some(("challenge", challenge)) => {
                 // The template says what each click on a challenge does.
-                let action = bentobox.template("main_panel").and_then(|t| t.first("CHALLENGE")).and_then(|b| b.action_for(click)).unwrap_or("COMPLETE").to_string();
+                let action =
+                    bentobox.template("main_panel").and_then(|t| t.first("CHALLENGE")).and_then(|b| b.action_for(click)).unwrap_or("COMPLETE").to_string();
                 let repeatable = self.definitions().challenge(challenge).is_some_and(|c| c.repeatable);
                 let may_repeat = repeatable && player.has_permission(&bentobox.permission_node("challenges.multiple")).await;
                 match action.as_str() {
@@ -1035,7 +1077,10 @@ mod tests {
         let definitions = Definitions::parse(DEFAULTS).unwrap();
         assert_eq!((definitions.challenges.len(), definitions.levels.len()), (62, 5));
         let cobble = definitions.challenge("cobblecollector").unwrap();
-        assert_eq!((cobble.friendly_name.as_str(), cobble.icon.as_str(), cobble.repeatable, cobble.reward_experience), ("&f&l Cobble Stone Exchange", "minecraft:cobblestone", true, 50));
+        assert_eq!(
+            (cobble.friendly_name.as_str(), cobble.icon.as_str(), cobble.repeatable, cobble.reward_experience),
+            ("&f&l Cobble Stone Exchange", "minecraft:cobblestone", true, 50)
+        );
         match &cobble.requirements {
             Requirements::Inventory { items, take } => assert_eq!((items[0].item.as_str(), items[0].count, *take), ("minecraft:cobblestone", 64, true)),
             other => panic!("{other:?}"),
@@ -1119,7 +1164,14 @@ mod tests {
         // Mobs count by kind. Snow golems are `SNOWMAN` in Java's file.
         let challenges = bentobox.addon::<Challenges>().unwrap();
         let at = alice.at.borrow().clone().unwrap().1;
-        let mob = |kind: &str| FakeMob { spec: MobSpec { kind: kind.into(), ..Default::default() }, boss: false, pos: [at[0] + 2.0, at[1], at[2]], health: 1.0, alive: true, target: None };
+        let mob = |kind: &str| FakeMob {
+            spec: MobSpec { kind: kind.into(), ..Default::default() },
+            boss: false,
+            pos: [at[0] + 2.0, at[1], at[2]],
+            health: 1.0,
+            alive: true,
+            target: None,
+        };
         world.blocks.borrow_mut().insert(near(1, 2), "minecraft:snow".into());
         world.mobs.borrow_mut().push(mob("minecraft:snow_golem"));
         // The level it is in is still locked.

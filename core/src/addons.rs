@@ -190,7 +190,7 @@ pub trait AddonSet: Send + Sync + Sized + 'static {
 }
 
 /// The part of `Addon:name` after the colon, if the name is that addon's.
-fn own<'a, A: Addon>(name: &'a str) -> Option<&'a str> {
+fn own<A: Addon>(name: &str) -> Option<&str> {
     name.strip_prefix(A::NAME)?.strip_prefix(':')
 }
 
@@ -350,7 +350,14 @@ impl<G: GameMode> BentoBox<G> {
 
     /// A player wrote on a sign: see [`Addon::on_sign_change`]. Returns the lines to put
     /// on the sign in place of theirs, if an addon changes them.
-    pub async fn sign_changed<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player, world: &str, pos: BlockPos, lines: &[String]) -> Option<Vec<String>> {
+    pub async fn sign_changed<P: Platform>(
+        self: &Arc<Self>,
+        platform: &P,
+        player: &P::Player,
+        world: &str,
+        pos: BlockPos,
+        lines: &[String],
+    ) -> Option<Vec<String>> {
         if world != self.game_mode.settings().world_name {
             return None;
         }

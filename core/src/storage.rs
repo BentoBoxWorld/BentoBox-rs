@@ -56,9 +56,7 @@ impl JsonFileStorage {
     }
 
     fn path(&self, table: &str, id: &str) -> io::Result<PathBuf> {
-        let ok = |s: &str| {
-            !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && !s.starts_with('.')
-        };
+        let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && !s.starts_with('.');
         if !ok(table) || !ok(id) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("bad storage key {table}/{id}")));
         }

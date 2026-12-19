@@ -65,7 +65,15 @@ const ID: &str = "bentobox:dialog/";
 impl<G: GameMode> BentoBox<G> {
     /// Shows a dialog to a player a tick from now, when the server is done with whatever
     /// called this. The buttons are (text, what it does), left to right.
-    pub fn show_dialog<P: Platform>(&self, platform: &P, player: &PlayerId, title: String, body: Vec<String>, buttons: Vec<(String, DialogAction)>, closable: bool) {
+    pub fn show_dialog<P: Platform>(
+        &self,
+        platform: &P,
+        player: &PlayerId,
+        title: String,
+        body: Vec<String>,
+        buttons: Vec<(String, DialogAction)>,
+        closable: bool,
+    ) {
         let number = {
             let mut dialogs = self.dialogs.lock().unwrap();
             dialogs.1 += 1;

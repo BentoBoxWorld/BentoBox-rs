@@ -4,14 +4,14 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::island::Island;
-use crate::platform::{PlatformError, WorldAccess};
 use crate::bentobox::BentoBox;
-use crate::effects::Effect;
-use crate::panels::{Click, Panel};
-use crate::status::IslandStatus;
 use crate::commands::{CommandCall, CommandSpec, Fail, Root};
+use crate::effects::Effect;
+use crate::island::Island;
+use crate::panels::{Click, Panel};
 use crate::platform::{Platform, PlayerHandle};
+use crate::platform::{PlatformError, WorldAccess};
+use crate::status::IslandStatus;
 use crate::storage::Storage;
 use crate::types::{BlockPos, PlayerId};
 
@@ -181,12 +181,7 @@ pub trait GameMode: Send + Sync + Sized + 'static {
     }
 
     /// Runs one of the commands from [`commands`](Self::commands).
-    async fn command<P: Platform, U: PlayerHandle>(
-        &self,
-        _name: &'static str,
-        _bentobox: &BentoBox<Self>,
-        _call: &CommandCall<'_, P, U>,
-    ) -> Result<(), Fail> {
+    async fn command<P: Platform, U: PlayerHandle>(&self, _name: &'static str, _bentobox: &BentoBox<Self>, _call: &CommandCall<'_, P, U>) -> Result<(), Fail> {
         Err(Fail::Usage)
     }
 
@@ -235,15 +230,7 @@ pub trait GameMode: Send + Sync + Sized + 'static {
 
     /// Called when a player clicks an item with an `id` in a panel this game mode opened
     /// with [`BentoBox::open_panel`].
-    async fn on_panel_click<P: Platform>(
-        &self,
-        _bentobox: &Arc<BentoBox<Self>>,
-        _platform: &P,
-        _player: &P::Player,
-        _panel: &Panel,
-        _id: &str,
-        _click: Click,
-    ) {
+    async fn on_panel_click<P: Platform>(&self, _bentobox: &Arc<BentoBox<Self>>, _platform: &P, _player: &P::Player, _panel: &Panel, _id: &str, _click: Click) {
     }
 
     /// Called when the boss of a fight started with [`BentoBox::start_boss`] has been

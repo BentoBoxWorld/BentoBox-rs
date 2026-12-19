@@ -28,15 +28,10 @@ pipeline {
       }
     }
     stage('Format') {
-      steps {
-        // Advisory until the code is formatted; then drop catchError.
-        catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {
-          sh 'cargo fmt --all -- --check'
-        }
-      }
+      steps { sh 'cargo fmt --all -- --check' }
     }
     stage('Lint') {
-      steps { sh 'cargo clippy --workspace --all-targets --locked' }
+      steps { sh 'cargo clippy --workspace --all-targets --locked -- -D warnings' }
     }
     stage('Test') {
       steps { sh 'cargo test --workspace --locked' }
