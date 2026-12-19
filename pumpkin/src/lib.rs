@@ -1006,7 +1006,9 @@ impl PlayerHandle for PumpkinPlayer {
     }
 
     async fn take_item(&self, item: &str, count: u32) -> u32 {
-        self.player.get_inventory().as_inventory().remove_by_id(bare_id(item).to_string(), count).await
+        // Pumpkin answers with how many it could not remove.
+        let left = self.player.get_inventory().as_inventory().remove_by_id(bare_id(item).to_string(), count).await;
+        count.saturating_sub(left)
     }
 
     async fn give_item(&self, item: &ChestItem) {

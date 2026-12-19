@@ -434,17 +434,6 @@ async fn challenge_is_completed_with_items() {
     // With the panel closed, what the bot counts is what it carries.
     panel.close();
     bot.pause(1000).await;
-    // KNOWN BUG, to be fixed in the plugin and not here: the adapter's `take_item`
-    // (pumpkin/src/lib.rs) takes what Pumpkin's `remove_by_id` returns for the number
-    // removed, when it is the number that could NOT be removed. So the apples are taken,
-    // the challenge is refused and no reward is given. Until that is fixed this scenario
-    // only shows the bug; with it fixed, the assertions below are what is checked.
-    if said.contains("Some items cannot be removed") {
-        println!("  KNOWN BUG: items were taken ({} apples left) but the challenge was refused: {said}", bot.count_of("Apple"));
-        assert_eq!(bot.count_of("SpruceSapling"), 0, "the known bug gives no reward");
-        bot.leave();
-        return;
-    }
     assert!(said.contains("You completed the") && said.contains("Apple Picker"), "the challenge is completed and named: {said}");
     // The apples are taken and the reward given.
     assert_eq!(bot.count_of("Apple"), 0, "the apples are taken");
