@@ -438,6 +438,13 @@ pub fn to_json(message: &str) -> String {
     serde_json::json!({ "text": "", "extra": spans }).to_string()
 }
 
+/// The message as a JSON chat component for an item's name or description. The game
+/// shows those in italics unless told otherwise, so this tells it otherwise.
+pub fn to_item_json(message: &str) -> String {
+    let spans: Vec<_> = parse(message).iter().map(span_json).collect();
+    serde_json::json!({ "text": "", "italic": false, "extra": spans }).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

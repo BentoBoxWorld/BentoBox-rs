@@ -33,6 +33,8 @@ pub struct BentoBox<G: GameMode> {
     /// the last number given out.
     pub(crate) holograms: Mutex<(HashMap<String, u64>, u64)>,
     pub(crate) bosses: Mutex<crate::bosses::Bosses>,
+    /// The panel each player is looking at.
+    pub(crate) panels: Mutex<HashMap<PlayerId, crate::panels::Panel>>,
     pub(crate) player_commands: CommandSpec,
     pub(crate) admin_commands: CommandSpec,
 }
@@ -104,6 +106,7 @@ impl<G: GameMode> BentoBox<G> {
             deleting: Default::default(),
             holograms: Default::default(),
             bosses: Default::default(),
+            panels: Default::default(),
             storage: storage.clone(),
             players: Mutex::new(players),
             invites: Mutex::new(HashMap::new()),

@@ -8,6 +8,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::bosses::{MobId, MobSpec, MobState};
+use crate::panels::Panel;
 use crate::types::{BlockPos, PlayerId};
 
 /// An error reported by the server side.
@@ -178,6 +179,13 @@ pub trait Platform: Sized + 'static {
     async fn show_bar(&self, _key: &str, _title: &str, _progress: f32, _viewers: &[PlayerId]) {}
 
     async fn remove_bar(&self, _key: &str) {}
+
+    /// Shows a panel to a player as a chest menu whose items cannot be taken. If the
+    /// player is looking at a menu with the same title and size, only its items change.
+    async fn show_panel(&self, _player: &Self::Player, _panel: &Panel) {}
+
+    /// Closes the menu a player has open.
+    async fn close_panel(&self, _player: &Self::Player) {}
 
     /// Milliseconds since the Unix epoch.
     fn now_ms(&self) -> u64;

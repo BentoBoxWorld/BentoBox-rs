@@ -791,6 +791,52 @@ fn ranks_are_given_and_taken_with_the_team_commands() {
 }
 
 #[test]
+fn the_settings_panel_shows_each_flag_and_a_click_changes_its_rank() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    run(&bb, &platform, &alice, &["settings"]);
+    let shown = || platform.panels.borrow()[&alice.id()].clone();
+    let item = |name: &str| shown().items.into_iter().find(|i| text::to_plain(&i.name) == name).unwrap();
+    let lore = |name: &str| item(name).lore.iter().map(|l| text::to_plain(l)).collect::<Vec<_>>().join("|");
+    assert_eq!(text::to_plain(&shown().title), "Protection");
+    assert_eq!(shown().items.len(), Flag::ALL.len());
+    // In the order of their names.
+    assert_eq!(text::to_plain(&shown().items[0].name), "All containers");
+    assert_eq!(item("Break blocks").icon, "minecraft:stone_pickaxe");
+    assert!(lore("Break blocks").ends_with("Allowed for:|- Visitor|- Coop|- Trusted|- Member|- Sub-Owner|- Owner"), "{}", lore("Break blocks"));
+    let has = |line: &str| item("Break blocks").lore.contains(&line.to_string());
+    assert!(has("<dark_aqua>- </dark_aqua><red>Visitor</red>"), "ranks below the flag's are shown blocked");
+    assert!(has("<dark_aqua>- </dark_aqua><dark_green>Member</dark_green>") && has("<dark_aqua>- </dark_aqua><green>Owner</green>"));
+
+    // A left click lets the next rank up only; a right click goes back down.
+    let click = |player: &FakePlayer, name: &str, click: Click| {
+        let slot = item(name).slot;
+        assert!(bb.panel_click(&platform, &player.id(), slot, click));
+        platform.run_ticks();
+    };
+    let rank = || bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().flags.get("BREAK_BLOCKS").copied();
+    click(&alice, "Break blocks", Click::Left);
+    assert_eq!(rank(), Some(RanksManager::SUB_OWNER_RANK));
+    assert!(has("<dark_aqua>- </dark_aqua><red>Member</red>"), "the panel is redrawn");
+    click(&alice, "Break blocks", Click::Right);
+    click(&alice, "Break blocks", Click::Right);
+    assert_eq!(rank(), Some(RanksManager::TRUSTED_RANK));
+    // The flag now lets a trusted player break blocks.
+    run(&bb, &platform, &alice, &["team", "trust", "bob"]);
+    assert!(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", false, Flag::BreakBlocks).is_ok());
+
+    // Only the owner changes settings: Bob looking at Alice's panel cannot.
+    let panel = shown();
+    block_on(bb.open_panel(&platform, &bob, panel));
+    assert!(bb.panel_click(&platform, &bob.id(), item("Break blocks").slot, Click::Left));
+    platform.run_ticks();
+    assert_eq!(rank(), Some(RanksManager::TRUSTED_RANK));
+    assert_eq!(bob.last_message(), "Your rank is not high enough to do that! (Trusted)");
+    // With no panel open a click is nobody's business.
+    bb.panel_closed(&bob.id());
+    assert!(!bb.panel_click(&platform, &bob.id(), 0, Click::Left));
+}
+
+#[test]
 fn json_file_storage_round_trips_and_rejects_bad_keys() {
     let dir = std::env::temp_dir().join(format!("bentobox-core-test-{}", std::process::id()));
     let s = JsonFileStorage::new(&dir);

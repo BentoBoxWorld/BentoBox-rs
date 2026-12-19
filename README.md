@@ -18,7 +18,7 @@ commands do not exist yet.
   and names on their items), version gating, and the
   jump back at the end. Shipped phase files are written to the plugin's data folder on
   first run and can be edited there.
-- Player commands: `/ob go [home]`, `sethome [home]`, `homes`, `deletehome`, `reset`, `info`, `help`, and teams (`team`, `team invite`,
+- Player commands: `/ob go [home]`, `sethome [home]`, `homes`, `deletehome`, `reset`, `settings`, `info`, `help`, and teams (`team`, `team invite`,
   `accept`, `reject`, `leave`, `kick`, `trust`, `untrust`, `coop`, `uncoop`, `promote`,
   `demote`, `setowner`).
 - Admin commands: `/oba info`, `delete`, `setrange`, `help`. They also work from the console.
@@ -31,6 +31,8 @@ commands do not exist yet.
 - Islands are stored as JSON, one file per island.
 
 - The magic block is marked by glyphs drifting into it and sparks when it is hit.
+- The settings menu (`/ob settings`): each protection flag as an item; a click changes
+  the lowest rank allowed. `/ob phases` is a menu too.
 - Phase requirements: permission and cooldown.
 - Phase finales: the boss that must be beaten before the next phase, with its health bar,
   minions, drops and commands, and the heartbeat and bell that warn of it.
@@ -43,7 +45,7 @@ commands do not exist yet.
 ## Not done yet
 
 MythicMobs bosses in finales; a finale boss can still change blocks (creepers, withers); the level, bank and economy phase requirements; the
-settings panel;
+the settings menu's other tabs (island and world settings);
 most admin commands.
 
 ## Commands
@@ -80,6 +82,9 @@ What it needs is offered by the framework, the same way for every game mode:
   `Lightning`) and the framework carries them out.
   The same services can be called directly: `bentobox.show_hologram(..)`,
   `set_biome_around(..)`.
+- **Menus**: build a `Panel` of `PanelItem`s and show it with `bentobox.open_panel(..)`;
+  clicks on items that have an `id` arrive in `on_panel_click`. Showing a panel with the
+  same title and size again changes the items in place.
 - **Refusing a break**: `may_break` can stop a block being broken and say why, after asking
   the player's permissions or starting something.
 - **Boss fights**: `bentobox.start_boss(..)` with a `BossSpec` runs a fight on an island: the

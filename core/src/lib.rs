@@ -14,6 +14,7 @@ pub mod grid;
 pub mod island;
 pub mod islands_manager;
 pub mod locale;
+pub mod panels;
 pub mod platform;
 pub mod ranks;
 pub mod storage;
@@ -34,6 +35,7 @@ pub use gamemode::{BreakOutcome, ChestItem, Env, GameMode, Replacement, WorldSet
 pub use island::Island;
 pub use islands_manager::IslandsManager;
 pub use locale::{Locale, Locales};
+pub use panels::{Click, Panel, PanelItem};
 pub use platform::{Platform, PlatformError, PlayerHandle, Task, WorldAccess};
 pub use ranks::RanksManager;
 pub use storage::{JsonFileStorage, MemoryStorage, Storage};

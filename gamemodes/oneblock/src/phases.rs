@@ -58,6 +58,8 @@ pub struct Phase {
     /// Hologram text by position within the phase. Read but not shown yet.
     pub holograms: BTreeMap<u64, String>,
     pub biome: Option<String>,
+    /// The item that stands for the phase in menus.
+    pub icon: Option<String>,
     /// The weighted pool: blocks, mobs and chests together.
     pub pool: Vec<(Entry, u64)>,
     pub chests: Vec<(Rarity, Vec<ChestItem>)>,
@@ -246,6 +248,7 @@ impl Loader<'_> {
             phase.name = n;
         }
         phase.first_block = body.get("firstBlock").and_then(as_str).map(|b| Self::block_entry(&b));
+        phase.icon = body.get("icon").and_then(as_str).map(|i| material_id(&i));
         phase.biome = body.get("biome").and_then(as_str).map(|b| material_id(&b));
         if let Some(Value::Mapping(map)) = body.get("fixedBlocks") {
             for (key, value) in map {

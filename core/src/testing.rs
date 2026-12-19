@@ -217,6 +217,8 @@ pub struct FakePlatform {
     pub commands: Rc<RefCell<Vec<String>>>,
     /// Bars on show, by key: title, progress and who sees them.
     pub bars: Rc<RefCell<HashMap<String, (String, f32, Vec<PlayerId>)>>>,
+    /// The panel each player has on screen.
+    pub panels: Rc<RefCell<HashMap<PlayerId, Panel>>>,
 }
 
 impl FakePlatform {
@@ -269,6 +271,12 @@ impl Platform for FakePlatform {
     }
     async fn remove_bar(&self, key: &str) {
         self.bars.borrow_mut().remove(key);
+    }
+    async fn show_panel(&self, player: &FakePlayer, panel: &Panel) {
+        self.panels.borrow_mut().insert(player.id(), panel.clone());
+    }
+    async fn close_panel(&self, player: &FakePlayer) {
+        self.panels.borrow_mut().remove(&player.id());
     }
     async fn run_command(&self, by: Option<&FakePlayer>, command: &str) -> bool {
         self.commands.borrow_mut().push(format!("{}: {command}", by.map_or("console", |p| p.id)));

@@ -13,7 +13,7 @@ use bentobox_core::effects::AMBIENT_TICKS;
 use bentobox_core::locale::DEFAULT_LANGUAGE;
 use bentobox_core::{
     BentoBox, BlockPos, BreakOutcome, ChestItem, CommandSpec, Completes, Env, Flag, Root, GameMode, JsonFileStorage, Platform, PlatformError, PlayerHandle, PlayerId,
-    Task, WorldAccess, BOSS_TICKS, Hurt, MobId, MobSpec, MobState,
+    Task, WorldAccess, BOSS_TICKS, Click, Hurt, MobId, MobSpec, MobState, Panel, PanelItem,
 };
 use pumpkin_plugin_api::command::{
     Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, CommandSuggestion, CommandSuggestions, ConsumedArgs,
@@ -25,7 +25,12 @@ use pumpkin_plugin_api::events::{
     BlockPlaceEvent, EntityChangeBlockEvent, EntityExplodeEvent, EventHandler, EventPriority, EventRef,
     PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
     PlayerSpawnLocationEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, PlayerDeathEvent,
+    InventoryClickEvent, InventoryCloseEvent,
 };
+use pumpkin_plugin_api::host::common::ClickType;
+use pumpkin_plugin_api::host::gui::Gui;
+use pumpkin_plugin_api::host::inventory::Inventory;
+use pumpkin_plugin_api::host::screens::Screen;
 use pumpkin_plugin_api::host::boss_bar::{BossBar, BossBarColor, BossBarDivision};
 use pumpkin_plugin_api::host::world::WorldDifficulty;
 use pumpkin_plugin_api::{Attribute, DamageType};
@@ -194,6 +199,8 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
         let bentobox = ambient.clone();
         async move { bentobox.ambient(&PumpkinPlatform { server }).await }
     });
+    context.register_event_handler::<InventoryClickEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler::<InventoryCloseEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     let bosses = bentobox.clone();
     scheduler::schedule_repeating_task(BOSS_TICKS, BOSS_TICKS, move |server| {
         let bentobox = bosses.clone();
@@ -286,6 +293,39 @@ impl Platform for PumpkinPlatform {
         BARS.with(|bars| bars.borrow_mut().insert(key.to_string(), (bar, viewers.to_vec())));
     }
 
+    async fn show_panel(&self, player: &PumpkinPlayer, panel: &Panel) {
+        let rows = panel.rows.clamp(1, 6);
+        let slots = u32::from(rows) * 9;
+        let id = player.id();
+        // Change the items of a menu that is already up; open one otherwise.
+        let open = MENUS.with(|menus| menus.borrow().get(&id).cloned());
+        let open = open.filter(|(_, title, size)| *title == panel.title && *size == rows && player.player.has_open_inventory());
+        if let Some((inventory, ..)) = open {
+            for slot in 0..slots {
+                let stack = match panel.items.iter().find(|item| item.slot == slot) {
+                    Some(item) => Some(panel_stack(item).await),
+                    None => None,
+                };
+                inventory.set_item(slot, stack).await;
+            }
+            return;
+        }
+        let gui = Gui::new(screen(rows), text(&panel.title));
+        gui.set_allow_grab_items(false).await;
+        gui.set_allow_put_items(false).await;
+        for item in panel.items.iter().filter(|item| item.slot < slots) {
+            gui.set_item(item.slot, panel_stack(item).await).await;
+        }
+        let inventory = Rc::new(gui.get_inventory().await);
+        // Opening closes whatever menu was up, which forgets it; remember this one after.
+        player.player.open_gui(gui).await;
+        MENUS.with(|menus| menus.borrow_mut().insert(id, (inventory, panel.title.clone(), rows)));
+    }
+
+    async fn close_panel(&self, player: &PumpkinPlayer) {
+        player.player.close_inventory().await;
+    }
+
     async fn remove_bar(&self, key: &str) {
         if let Some((bar, _)) = BARS.with(|bars| bars.borrow_mut().remove(key)) {
             bar.remove_all().await;
@@ -323,6 +363,40 @@ impl Platform for PumpkinPlatform {
 thread_local! {
     /// The bars on show, by key, with who sees each.
     static BARS: RefCell<HashMap<String, (Rc<BossBar>, Vec<PlayerId>)>> = RefCell::new(HashMap::new());
+}
+
+thread_local! {
+    /// The menu each player has open: its items, title and rows.
+    static MENUS: RefCell<HashMap<PlayerId, (Rc<Inventory>, String, u8)>> = RefCell::new(HashMap::new());
+}
+
+/// The chest menu with this many rows.
+fn screen(rows: u8) -> Screen {
+    match rows {
+        0 | 1 => Screen::Generic9x1,
+        2 => Screen::Generic9x2,
+        3 => Screen::Generic9x3,
+        4 => Screen::Generic9x4,
+        5 => Screen::Generic9x5,
+        _ => Screen::Generic9x6,
+    }
+}
+
+/// The item a panel shows in a slot.
+async fn panel_stack(item: &PanelItem) -> pumpkin_plugin_api::ItemStack {
+    let line = |message: &String| {
+        TextComponent::from_json(&bentobox_core::text::to_item_json(message))
+            .unwrap_or_else(|_| TextComponent::text(&bentobox_core::text::to_plain(message)))
+    };
+    let stack = pumpkin_plugin_api::ItemStack::new(&item.icon, item.count.max(1));
+    stack.set_custom_name(Some(line(&item.name))).await;
+    if !item.lore.is_empty() {
+        stack.set_lore(item.lore.iter().map(line).collect()).await;
+    }
+    if item.glow {
+        stack.set_enchantment_glint_override(Some(true)).await;
+    }
+    stack
 }
 
 /// Marks the mobs this plugin made for a fight, so that leftovers can be found.
@@ -763,6 +837,46 @@ impl PlayerHandle for PumpkinUser {
 
     fn world(&self) -> String {
         self.sender.world().map(|w| w.get_name()).unwrap_or_default()
+    }
+}
+
+/// Passes clicks in panels to the framework.
+struct Menus<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+}
+
+impl<G: GameMode> EventHandler<InventoryClickEvent> for Menus<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, InventoryClickEvent>) {
+        let Ok(data) = event.get() else { return };
+        let id = PlayerId(data.player.get_id().to_string());
+        let Some(panel) = self.bentobox.panel_of(&id) else { return };
+        // A click in any other menu means the panel is no longer what the player sees.
+        if data.window_type != Some(screen(panel.rows)) {
+            self.bentobox.panel_closed(&id);
+            MENUS.with(|menus| menus.borrow_mut().remove(&id));
+            return;
+        }
+        let _ = event.update(|e| e.cancelled = true);
+        let click = match data.click_type {
+            ClickType::Left => Click::Left,
+            ClickType::Right => Click::Right,
+            ClickType::ShiftLeft => Click::ShiftLeft,
+            ClickType::ShiftRight => Click::ShiftRight,
+            _ => Click::Other,
+        };
+        if let Ok(slot) = u32::try_from(data.raw_slot) {
+            self.bentobox.panel_click(&PumpkinPlatform { server }, &id, slot, click);
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<InventoryCloseEvent> for Menus<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, InventoryCloseEvent>) {
+        if let Ok(data) = event.get() {
+            let id = PlayerId(data.player.get_id().to_string());
+            self.bentobox.panel_closed(&id);
+            MENUS.with(|menus| menus.borrow_mut().remove(&id));
+        }
     }
 }
 

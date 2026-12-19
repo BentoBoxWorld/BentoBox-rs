@@ -44,6 +44,7 @@ pub enum Action {
     SetHome,
     Homes,
     DeleteHome,
+    Settings,
     Reset,
     Team,
     /// A command that changes one player's rank on the sender's island.
@@ -158,6 +159,7 @@ impl CommandSpec {
             c("homes", "island.homes", true, Action::Homes),
             c("deletehome", "island.deletehome", true, Action::DeleteHome).completing(&[Completes::Homes]),
             c("reset", "island.reset", true, Action::Reset),
+            c("settings", "island.settings", true, Action::Settings),
             c("team", "island.team", true, Action::Team).with(vec![
                 c("invite", "island.team.invite", true, Action::TeamInvite).completing(&[Completes::Players]),
                 c("accept", "island.team.accept", true, Action::TeamAccept).key("commands.island.team.invite.accept"),
@@ -392,6 +394,19 @@ impl<G: GameMode> BentoBox<G> {
             Action::Go => self.go(call),
             Action::SetHome => self.set_home(call),
             Action::Homes => self.homes(call),
+            Action::Settings => {
+                if !call.args.is_empty() {
+                    return Err(Fail::Usage);
+                }
+                match (self.own_island(&call.user.id()), call.platform.player(&call.user.id())) {
+                    (Ok(island), Some(player)) => {
+                        self.open_settings(call.platform, &player, &island).await;
+                        Ok(())
+                    }
+                    (Err(fail), _) => Err(fail),
+                    (_, None) => Ok(()),
+                }
+            }
             Action::DeleteHome => self.delete_home(call),
             Action::Reset => self.reset(call).await,
             Action::Team => self.team_info(call),
@@ -482,6 +497,7 @@ impl<G: GameMode> BentoBox<G> {
     /// stand is saved so that [`player_joined`](Self::player_joined) can put them back.
     pub fn player_left<P: Platform>(&self, platform: &P, player: &P::Player) {
         self.remember(player);
+        self.panel_closed(&player.id());
         self.drop_coops_if_team_gone(platform, &player.id());
         let here = (player.world() == self.game_mode.settings().world_name).then(|| player.position());
         let mut players = self.players.lock().unwrap();

@@ -8,6 +8,7 @@ use crate::island::Island;
 use crate::platform::{PlatformError, WorldAccess};
 use crate::bentobox::BentoBox;
 use crate::effects::Effect;
+use crate::panels::{Click, Panel};
 use crate::commands::{CommandCall, CommandSpec, Fail, Root};
 use crate::platform::{Platform, PlayerHandle};
 use crate::storage::Storage;
@@ -194,6 +195,19 @@ pub trait GameMode: Send + Sync + Sized + 'static {
         _player: Option<&U>,
     ) -> Result<(), String> {
         Ok(())
+    }
+
+    /// Called when a player clicks an item with an `id` in a panel this game mode opened
+    /// with [`BentoBox::open_panel`].
+    async fn on_panel_click<P: Platform>(
+        &self,
+        _bentobox: &Arc<BentoBox<Self>>,
+        _platform: &P,
+        _player: &P::Player,
+        _panel: &Panel,
+        _id: &str,
+        _click: Click,
+    ) {
     }
 
     /// Called when the boss of a fight started with [`BentoBox::start_boss`] has been
