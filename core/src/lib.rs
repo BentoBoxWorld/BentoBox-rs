@@ -5,6 +5,7 @@
 
 pub mod bentobox;
 pub mod commands;
+pub mod deletion;
 pub mod flags;
 pub mod gamemode;
 pub mod grid;

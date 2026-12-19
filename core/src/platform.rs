@@ -43,6 +43,13 @@ pub trait WorldAccess {
     /// The name of the block at `pos`.
     fn get_block(&self, pos: BlockPos) -> String;
 
+    /// Deletes a chunk's saved contents so that it is generated afresh when next needed.
+    /// Returns false if that cannot be done now because the chunk is in use; a chunk that
+    /// was never generated counts as deleted. Platforms without it do nothing.
+    async fn delete_chunk(&self, _x: i32, _z: i32) -> bool {
+        true
+    }
+
     /// Sets the time of day in ticks (1000 is morning). Platforms without it do nothing.
     fn set_time_of_day(&self, _ticks: u64) {}
 }

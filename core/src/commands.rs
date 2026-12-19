@@ -438,13 +438,15 @@ impl<G: GameMode> BentoBox<G> {
         saved.map_err(|e| Fail::key("general.errors.general", &[("error", &e.to_string())]))
     }
 
-    /// Removes an island for good: its blocks (as far as the game mode can), then its record.
-    async fn remove_island<P: Platform>(&self, platform: &P, island: &Island) -> Result<(), Fail> {
+    /// Removes an island for good: the game mode's part, its record, then everything built on it.
+    async fn remove_island<P: Platform>(self: &Arc<Self>, platform: &P, island: &Island) -> Result<(), Fail> {
         if let Some(world) = platform.world(&island.world) {
             self.game_mode.remove_island(&world, island).await;
         }
         let deleted = self.islands.lock().unwrap().delete_island(&island.unique_id);
-        deleted.map_err(|e| Fail::key("general.errors.general", &[("error", &e.to_string())]))
+        deleted.map_err(|e| Fail::key("general.errors.general", &[("error", &e.to_string())]))?;
+        self.delete_chunks_of(platform, island);
+        Ok(())
     }
 
     // ----- player commands -------------------------------------------------------------
@@ -685,7 +687,7 @@ impl<G: GameMode> BentoBox<G> {
         Ok(())
     }
 
-    async fn admin_delete<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+    async fn admin_delete<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let [name] = call.args else { return Err(Fail::Usage) };
         let island = self.island_of_named(name)?;
         self.ask_confirmation(&call, None)?;

@@ -25,6 +25,10 @@ pub struct BentoBox<G: GameMode> {
     pub(crate) invites: Mutex<HashMap<PlayerId, Invite>>,
     /// Commands waiting to be confirmed, by sender.
     pub(crate) pending: Mutex<HashMap<PlayerId, Pending>>,
+    /// Removed islands whose chunks are still being deleted.
+    pub(crate) deletions: Mutex<std::collections::VecDeque<crate::deletion::Job>>,
+    /// True while deletion work is scheduled.
+    pub(crate) deleting: std::sync::atomic::AtomicBool,
     pub(crate) player_commands: CommandSpec,
     pub(crate) admin_commands: CommandSpec,
 }
@@ -87,7 +91,11 @@ impl<G: GameMode> BentoBox<G> {
             locales.add_dir(&core_dir)?;
             locales.add_dir(&gm_dir)?;
         }
+        let deletions = crate::storage::load_all::<crate::deletion::Deletion>(&*storage, crate::deletion::DELETIONS)
+            .map_err(|e| format!("loading island deletions: {e}"))?;
         Ok(Self {
+            deletions: Mutex::new(deletions.into_iter().map(Into::into).collect()),
+            deleting: Default::default(),
             storage: storage.clone(),
             players: Mutex::new(players),
             invites: Mutex::new(HashMap::new()),

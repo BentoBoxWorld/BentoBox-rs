@@ -111,6 +111,7 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
         minecraft_version: server.get_minecraft_version(),
     };
     let bentobox = Arc::new(BentoBox::<G>::load(&env)?);
+    bentobox.resume_deletions(&PumpkinPlatform { server: context.get_server() });
     let gm = bentobox.game_mode.name().to_string();
     let settings = bentobox.game_mode.settings().clone();
 
@@ -254,6 +255,13 @@ impl WorldAccess for PumpkinWorld {
         } else {
             Err(PlatformError(format!("unknown block {block}")))
         }
+    }
+
+    async fn delete_chunk(&self, x: i32, z: i32) -> bool {
+        if self.world.is_chunk_loaded(x, z) {
+            return false;
+        }
+        !self.world.is_chunk_generated(x, z).await || self.world.delete_chunk(x, z).await
     }
 
     fn get_block(&self, pos: BlockPos) -> String {

@@ -46,6 +46,13 @@ impl WorldAccess for FakeWorld {
         self.blocks.borrow_mut().insert(pos, block.to_string());
         Ok(())
     }
+    async fn delete_chunk(&self, x: i32, z: i32) -> bool {
+        if self.loaded.borrow().contains(&(x, z)) {
+            return false;
+        }
+        self.blocks.borrow_mut().retain(|pos, _| (pos.x >> 4, pos.z >> 4) != (x, z));
+        true
+    }
     fn get_block(&self, pos: BlockPos) -> String {
         self.blocks.borrow().get(&pos).cloned().unwrap_or_else(|| "minecraft:air".into())
     }
@@ -163,8 +170,11 @@ impl Platform for FakePlatform {
     fn now_ms(&self) -> u64 {
         1_800_000_000_000
     }
-    fn run_later(&self, _ticks: u64, task: Task<Self>) {
-        self.tasks.borrow_mut().push(task);
+    fn run_later(&self, ticks: u64, task: Task<Self>) {
+        // Long waits (retrying something seconds later) are outside what a test plays through.
+        if ticks < 100 {
+            self.tasks.borrow_mut().push(task);
+        }
     }
 }
 
@@ -668,6 +678,37 @@ fn players_who_log_out_in_the_game_world_are_put_back_when_they_join() {
     bb.player_joined(&platform, &alice);
     platform.run_ticks();
     assert_eq!(alice.at.borrow().as_ref().unwrap().0, "world");
+}
+
+#[test]
+fn deleting_an_island_removes_what_was_built_on_it_even_across_a_restart() {
+    let (bb, platform, _alice, _bob, storage) = two_islands();
+    let world = platform.world.clone().unwrap();
+    let island = |name: &str| bb.islands.lock().unwrap().island_of("Test", &PlayerId(name.into())).unwrap().clone();
+    let (a, b) = (island("alice").center, island("bob").center);
+    // Each player has built far from the centre.
+    let (a_build, b_build) = (BlockPos::new(a.x + 37, 90, a.z - 21), BlockPos::new(b.x + 37, 90, b.z - 21));
+    for pos in [a_build, b_build] {
+        world.blocks.borrow_mut().insert(pos, "minecraft:cobblestone".into());
+    }
+    // Someone is still standing on Alice's island: its chunk is in use.
+    let in_use = (a_build.x >> 4, a_build.z >> 4);
+    world.loaded.borrow_mut().push(in_use);
+
+    let console = FakePlayer { id: "console", admin: true, console: true, ..Default::default() };
+    admin(&bb, &platform, &console, &["delete", "alice"]);
+    admin(&bb, &platform, &console, &["delete", "alice"]);
+    // The server stops before the work is done.
+    assert_eq!(world.get_block(a_build), "minecraft:cobblestone");
+
+    let bb = bentobox(storage.clone());
+    world.loaded.borrow_mut().retain(|c| *c != in_use);
+    platform.tasks.borrow_mut().clear();
+    bb.resume_deletions(&platform);
+    platform.run_ticks();
+    assert_eq!(world.get_block(a_build), "minecraft:air");
+    assert_eq!(world.get_block(b_build), "minecraft:cobblestone", "other islands are untouched");
+    assert!(storage.list("IslandDeletion").unwrap().is_empty(), "the finished work is forgotten");
 }
 
 #[test]
