@@ -142,6 +142,8 @@ struct FakePlatform {
     world: Option<FakeWorld>,
     online: Rc<RefCell<Vec<FakePlayer>>>,
     tasks: Rc<RefCell<Vec<Task<FakePlatform>>>>,
+    /// Server commands run, as `who: command`, and errors logged.
+    commands: Rc<RefCell<Vec<String>>>,
 }
 
 impl FakePlatform {
@@ -188,6 +190,13 @@ impl Platform for FakePlatform {
     }
     fn player_by_name(&self, name: &str) -> Option<FakePlayer> {
         self.online.borrow().iter().find(|p| p.id.eq_ignore_ascii_case(name)).cloned()
+    }
+    async fn run_command(&self, by: Option<&FakePlayer>, command: &str) -> bool {
+        self.commands.borrow_mut().push(format!("{}: {command}", by.map_or("console", |p| p.id)));
+        !command.contains("nonsense")
+    }
+    fn log(&self, error: bool, message: &str) {
+        self.commands.borrow_mut().push(format!("{} {message}", if error { "ERROR" } else { "LOG" }));
     }
     fn online_players(&self) -> Vec<FakePlayer> {
         self.online.borrow().clone()
@@ -863,6 +872,40 @@ fn ambient_effects_show_once_on_each_island_that_has_a_player_and_is_loaded() {
     *alice.at.borrow_mut() = Some(("world".into(), [f64::from(a.x), 121.0, f64::from(a.z)]));
     block_on(bb.ambient(&platform));
     assert!(world.particles.borrow().is_empty());
+}
+
+#[test]
+fn commands_run_as_console_or_player_with_names_filled_in() {
+    let (bb, platform, _alice, bob, _) = two_islands();
+    let commands = vec!["give [player] stone".to_string(), "[SUDO]say hi [owner]".to_string(), "nonsense".to_string()];
+    let effect = Effect::Commands { owner: Some(PlayerId("alice".into())), commands, what: "test".into() };
+    // Bob caused it on Alice's island.
+    block_on(bb.apply_for(&platform, "test_world", Some(&bob.id()), vec![effect.clone()]));
+    let ran = std::mem::take(&mut *platform.commands.borrow_mut());
+    assert_eq!(ran, ["console: give bob stone", "bob: say hi alice", "console: nonsense", "ERROR Could not execute test command: nonsense"]);
+
+    // Nobody caused it: the owner stands in. If they are offline, their own commands cannot run.
+    platform.online.borrow_mut().retain(|p| p.id != "alice");
+    block_on(bb.apply(&platform, "test_world", vec![effect]));
+    let ran = std::mem::take(&mut *platform.commands.borrow_mut());
+    assert_eq!(
+        ran,
+        [
+            "console: give alice stone",
+            "console: nonsense",
+            "ERROR Could not execute test command: [SUDO]say hi alice",
+            "ERROR Could not execute test command: nonsense"
+        ]
+    );
+
+    // This game mode's own commands are run directly, never through the server.
+    platform.online.borrow_mut().push(FakePlayer { id: "alice", ..Default::default() });
+    let own = vec!["bbox setrange bob 10".to_string(), "[SUDO]/island sethome".to_string()];
+    let effect = Effect::Commands { owner: Some(PlayerId("alice".into())), commands: own, what: "test".into() };
+    block_on(bb.apply_for(&platform, "test_world", Some(&bob.id()), vec![effect]));
+    assert_eq!(*platform.commands.borrow(), ["LOG Island range updated to 10."]);
+    assert_eq!(bb.islands.lock().unwrap().island_of("Test", &bob.id()).unwrap().protection_range, 10);
+    assert!(bob.heard().contains("home"), "{}", bob.heard());
 }
 
 #[test]

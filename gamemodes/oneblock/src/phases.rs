@@ -63,6 +63,8 @@ pub struct Phase {
     pub chests: Vec<(Rarity, Vec<ChestItem>)>,
     pub start_commands: Vec<String>,
     pub end_commands: Vec<String>,
+    /// Run only the first time an island completes the phase.
+    pub end_commands_first_time: Vec<String>,
 }
 
 impl Phase {
@@ -223,10 +225,11 @@ impl Loader<'_> {
         };
         phase.start_commands = commands("start-commands");
         phase.end_commands = commands("end-commands");
+        phase.end_commands_first_time = commands("end-commands-first-time");
         self.weighted(file, body.get("blocks"), false, &mut phase.pool);
         self.weighted(file, body.get("mobs"), true, &mut phase.pool);
         self.custom(file, body.get("custom-blocks"), &mut phase.pool);
-        for key in ["finale", "requirements", "end-commands-first-time"] {
+        for key in ["finale", "requirements"] {
             if body.get(key).is_some() {
                 self.warn(file, format!("'{key}' is not supported yet; ignored"));
             }

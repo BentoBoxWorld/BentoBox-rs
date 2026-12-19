@@ -121,6 +121,13 @@ pub trait Platform: Sized + 'static {
 
     async fn teleport(&self, player: &Self::Player, world: &str, pos: [f64; 3]) -> Result<(), PlatformError>;
 
+    /// Writes to the server log, as an error or as information.
+    fn log(&self, _error: bool, _message: &str) {}
+
+    /// Runs a server command, as the console or as a player. Returns false if it could
+    /// not be run.
+    async fn run_command(&self, by: Option<&Self::Player>, command: &str) -> bool;
+
     /// The players who are online.
     fn online_players(&self) -> Vec<Self::Player>;
 

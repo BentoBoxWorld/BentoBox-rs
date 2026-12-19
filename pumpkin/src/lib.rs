@@ -26,6 +26,7 @@ use pumpkin_plugin_api::host::event::InteractAction;
 use pumpkin_plugin_api::host::permission::PermissionLevel;
 use pumpkin_plugin_api::host::common::{BlockPos as HostPos, GameMode as GameModeKind, Hand, NbtEntry, NbtTag, NbtTree};
 use pumpkin_plugin_api::host::permission::{Permission, PermissionDefault};
+use pumpkin_plugin_api::host::server::CommandSender as ServerCommandSender;
 use pumpkin_plugin_api::host::sounds::SoundCategory;
 use pumpkin_plugin_api::host::world::BlockFlags;
 use pumpkin_plugin_api::worldgen::{ChunkGenerator, register_chunk_generator};
@@ -232,6 +233,24 @@ impl Platform for PumpkinPlatform {
     fn player(&self, id: &PlayerId) -> Option<PumpkinPlayer> {
         let uuid = pumpkin_plugin_api::uuid::parse(&id.0)?;
         self.server.get_player_by_uuid(uuid).map(|player| PumpkinPlayer { player })
+    }
+
+    async fn run_command(&self, by: Option<&PumpkinPlayer>, command: &str) -> bool {
+        match by {
+            Some(player) => player.player.perform_command(command.to_string()).await,
+            None => {
+                self.server.execute_command(command.to_string(), ServerCommandSender::Console).await;
+                true
+            }
+        }
+    }
+
+    fn log(&self, is_error: bool, message: &str) {
+        if is_error {
+            error!("{message}");
+        } else {
+            info!("{message}");
+        }
     }
 
     fn online_players(&self) -> Vec<PumpkinPlayer> {
@@ -679,7 +698,8 @@ impl<G: GameMode> EventHandler<BlockBreakEvent> for BreakHandler<G> {
                 if let Some(player) = &data.player {
                     player.damage_held_item(1).await;
                 }
-                self.bentobox.apply(&PumpkinPlatform { server }, &world_name, new.effects.clone()).await;
+                let by = data.player.as_ref().map(|p| PlayerId(p.get_id().to_string()));
+                self.bentobox.apply_for(&PumpkinPlatform { server }, &world_name, by.as_ref(), new.effects.clone()).await;
                 // Drop the items a tick later, well above the block and moving up. Dropped in
                 // the same tick they often ended up under the new block on the client.
                 let exp = data.exp;

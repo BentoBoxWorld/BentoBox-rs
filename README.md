@@ -30,6 +30,7 @@ commands do not exist yet.
 - Islands are stored as JSON, one file per island.
 
 - The magic block is marked by glyphs drifting into it and sparks when it is hit.
+- Phase start and end commands, with Java's placeholders and `[SUDO]`.
 - Phase holograms and biomes, a welcome hologram on a new island, and warning sounds
   before hostile mobs appear.
 - Reset and delete remove everything built on the old island.
@@ -37,7 +38,7 @@ commands do not exist yet.
 
 ## Not done yet
 
-Phase finales, requirements and start/end commands; team ranks beyond member (trust, coop, promote); the
+Phase finales and requirements; team ranks beyond member (trust, coop, promote); the
 settings panel;
 most admin commands.
 
@@ -71,7 +72,7 @@ What it needs is offered by the framework, the same way for every game mode:
   `bentobox.tell(user, key, vars)`. MiniMessage, per-player language.
 - **World effects**: hooks such as `on_block_break`, `on_block_damage`, `on_island_created`
   and `on_island_ambient` return
-  `Effect`s (`Hologram`, `RemoveHologram`, `Sound`, `Particles`, `Biome`) and the framework carries them out.
+  `Effect`s (`Hologram`, `RemoveHologram`, `Sound`, `Particles`, `Biome`, `Commands`) and the framework carries them out.
   The same services can be called directly: `bentobox.show_hologram(..)`,
   `set_biome_around(..)`.
 - **Storage**: `storage::save/load` keep any serde type as JSON by table and id.

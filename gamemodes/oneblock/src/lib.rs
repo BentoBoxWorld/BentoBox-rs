@@ -11,7 +11,7 @@ use bentobox_core::storage::{self, Storage};
 use bentobox_core::{Completes, Effect, 
     BentoBox, CommandCall, CommandSpec, Fail, Platform, PlayerHandle, Root, BlockPos, BreakOutcome, Env, GameMode, Island, PlatformError, Replacement, WorldAccess, WorldSettings,
 };
-use phases::{Entry, Phases};
+use phases::{Entry, Phase, Phases};
 use serde::{Deserialize, Serialize};
 
 const TABLE: &str = "OneBlockIslands";
@@ -195,6 +195,35 @@ impl OneBlock {
             .then(|| Effect::Hologram { at: self.hologram_spot(center), text: text.to_string(), ticks })
     }
 
+    /// The commands to run when an island leaves the phase called `old` (if there is one)
+    /// for `new`, with the placeholders OneBlock knows filled in. The framework fills in
+    /// `[player]` and `[owner]`.
+    fn phase_commands(&self, island: &Island, old: &str, new: &Phase, first_time: bool) -> Vec<Effect> {
+        let fill = |commands: &[String], phase: &str| -> Vec<String> {
+            let fill = |c: &String| {
+                c.replace("[island]", island.name.as_deref().unwrap_or(""))
+                    .replace("[phase]", phase)
+                    .replace("[blocks]", &new.start.to_string())
+                    // No Level, Bank or economy to ask yet.
+                    .replace("[level]", "0")
+                    .replace("[bank-balance]", "0.0")
+                    .replace("[eco-balance]", "0.0")
+            };
+            commands.iter().map(fill).collect()
+        };
+        let effect = |commands: Vec<String>, what: String| Effect::Commands { owner: island.owner.clone(), commands, what };
+        let mut effects = Vec::new();
+        if let Some(old) = self.phases.phases.iter().find(|p| p.name == old) {
+            effects.push(effect(fill(&old.end_commands, &old.name), format!("end of {}", old.name)));
+            if first_time {
+                effects.push(effect(fill(&old.end_commands_first_time, &old.name), format!("first time completing {}", old.name)));
+            }
+        }
+        effects.push(effect(fill(&new.start_commands, &new.name), format!("start of {}", new.name)));
+        effects.retain(|e| !matches!(e, Effect::Commands { commands, .. } if commands.is_empty()));
+        effects
+    }
+
     fn replacement(&self, island: &Island, block_number: u64) -> Replacement {
         let center = island.center;
         let mut queues = self.queues.lock().unwrap();
@@ -375,6 +404,7 @@ impl GameMode for OneBlock {
         if pos != island.center {
             return BreakOutcome::Allow;
         }
+        let mut commands = Vec::new();
         let record = {
             let mut islands = self.islands.lock().unwrap();
             let record = islands
@@ -382,12 +412,20 @@ impl GameMode for OneBlock {
                 .or_insert_with(|| OneBlockIsland { unique_id: island.unique_id.clone(), ..Default::default() });
             record.block_number = self.phases.wrap(record.block_number + 1);
             record.lifetime += 1;
-            record.phase_name = self.phases.locate(record.block_number).0.name.clone();
+            let phase = self.phases.locate(record.block_number).0;
+            if record.phase_name != phase.name {
+                // Only the first time round does the count keep up with the lifetime count.
+                let first_time = record.block_number >= record.lifetime;
+                commands = self.phase_commands(island, &record.phase_name, phase, first_time);
+                record.phase_name = phase.name.clone();
+            }
             record.clone()
         };
         // A failed save only loses the count for this one block; the game goes on.
         let _ = storage::save(&*self.storage, TABLE, &record.unique_id, &record);
-        BreakOutcome::Replace(self.replacement(island, record.block_number))
+        let mut replacement = self.replacement(island, record.block_number);
+        replacement.effects.extend(commands);
+        BreakOutcome::Replace(replacement)
     }
 }
 
@@ -535,6 +573,32 @@ mod tests {
         // Blocks with neither leave the world alone.
         let plain = (1..50).map(|n| ob.replacement(&island, phase.start + n)).find(|r| r.effects.is_empty());
         assert!(plain.is_some());
+    }
+
+    #[test]
+    fn changing_phase_runs_the_old_phases_end_commands_then_the_new_ones_start_commands() {
+        let ob = oneblock(Arc::new(MemoryStorage::default()));
+        let island = island();
+        let mut phases = ob.phases.phases.clone();
+        phases[0].end_commands = vec!["say [phase] done at [blocks]".into()];
+        phases[0].end_commands_first_time = vec!["give [player] diamond".into()];
+        phases[1].start_commands = vec!["say welcome to [phase], level [level]".into()];
+        let ob = OneBlock { phases: Phases { phases, ..ob.phases }, ..ob };
+        let (first, second) = (ob.phases.phases[0].clone(), ob.phases.phases[1].clone());
+
+        let commands = |first_time| {
+            let effects = ob.phase_commands(&island, &first.name, &second, first_time);
+            effects.into_iter().map(|e| match e {
+                Effect::Commands { commands, .. } => commands.join("; "),
+                other => panic!("{other:?}"),
+            }).collect::<Vec<_>>()
+        };
+        let (end, start) = (format!("say {} done at {}", first.name, second.start), format!("say welcome to {}, level 0", second.name));
+        assert_eq!(commands(true), [end.clone(), "give [player] diamond".to_string(), start.clone()]);
+        assert_eq!(commands(false), [end, start.clone()]);
+        // A new island has no phase to end.
+        let fresh = ob.phase_commands(&island, "", &second, true);
+        assert_eq!(fresh.len(), 1);
     }
 
     #[test]

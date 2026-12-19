@@ -8,9 +8,10 @@
 use std::sync::Arc;
 
 use crate::bentobox::BentoBox;
+use crate::commands::Root;
 use crate::gamemode::GameMode;
 use crate::platform::{Platform, PlayerHandle, WorldAccess};
-use crate::types::BlockPos;
+use crate::types::{BlockPos, PlayerId};
 
 /// One thing to do in a world.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,8 +28,42 @@ pub enum Effect {
     /// from a spot in each direction. Particles that need extra data (dust, block) are
     /// not supported.
     Particles { at: [f64; 3], particle: String, count: u32, spread: [f64; 3], speed: f32 },
+    /// Runs server commands, as Java BentoBox's `Util.runCommands` does: by the console,
+    /// or by the player if the command starts with `[SUDO]`. `[player]` becomes the name
+    /// of the player who caused the effect and `[owner]` the island owner's name; with no
+    /// player, the owner stands in. `what` describes the commands in the log if one fails.
+    Commands { owner: Option<PlayerId>, commands: Vec<String>, what: String },
     /// Sets the biome in the cube reaching `radius` blocks from `center` in every direction.
     Biome { center: BlockPos, radius: i32, biome: String },
+}
+
+/// The server console as the sender of a command. What it is told goes to the log.
+struct Console<'a, P: Platform> {
+    platform: &'a P,
+}
+
+impl<P: Platform> PlayerHandle for Console<'_, P> {
+    fn is_player(&self) -> bool {
+        false
+    }
+    async fn has_permission(&self, _node: &str) -> bool {
+        true
+    }
+    fn id(&self) -> PlayerId {
+        PlayerId("console".into())
+    }
+    fn name(&self) -> String {
+        "console".into()
+    }
+    fn send_message(&self, message: &str) {
+        self.platform.log(false, &crate::text::to_plain(message));
+    }
+    fn position(&self) -> [f64; 3] {
+        [0.0; 3]
+    }
+    fn world(&self) -> String {
+        String::new()
+    }
 }
 
 /// How often [`BentoBox::ambient`] is meant to be called: every two seconds.
@@ -45,8 +80,18 @@ fn hologram_key(world: &str, at: [f64; 3]) -> String {
 impl<G: GameMode> BentoBox<G> {
     /// Carries out effects in a world. The chunks concerned must be loaded.
     pub async fn apply<P: Platform>(self: &Arc<Self>, platform: &P, world: &str, effects: Vec<Effect>) {
+        self.apply_for(platform, world, None, effects).await;
+    }
+
+    /// Carries out effects that `player` caused, for the effects that involve a player.
+    pub async fn apply_for<P: Platform>(self: &Arc<Self>, platform: &P, world: &str, player: Option<&PlayerId>, effects: Vec<Effect>) {
         for effect in effects {
             match effect {
+                Effect::Commands { owner, commands, what } => {
+                    for failed in self.run_commands(platform, player.or(owner.as_ref()), owner.as_ref(), &commands).await {
+                        platform.log(true, &format!("Could not execute {what} command: {failed}"));
+                    }
+                }
                 Effect::Hologram { at, text, ticks } => self.show_hologram(platform, world, at, &text, ticks).await,
                 Effect::RemoveHologram { at } => self.remove_hologram(platform, world, at),
                 Effect::Sound { at, sound, volume, pitch } => {
@@ -92,6 +137,58 @@ impl<G: GameMode> BentoBox<G> {
     /// What a game mode wants shown when a player starts to break a block.
     pub fn block_damage(&self, world: &str, pos: BlockPos) -> Vec<Effect> {
         self.island_at(world, pos).map(|island| self.game_mode.on_block_damage(&island, pos)).unwrap_or_default()
+    }
+
+    /// Runs commands for a player. See [`Effect::Commands`]. Returns the ones that failed.
+    pub async fn run_commands<P: Platform>(
+        self: &Arc<Self>,
+        platform: &P,
+        player: Option<&PlayerId>,
+        owner: Option<&PlayerId>,
+        commands: &[String],
+    ) -> Vec<String> {
+        let name = |id: Option<&PlayerId>| id.map(|id| self.name_of(id)).unwrap_or_default();
+        let (player_name, owner_name) = (name(player), name(owner.or(player)));
+        let online = player.and_then(|id| platform.player(id));
+        let mut failed = Vec::new();
+        for command in commands {
+            let command = command.replace("[player]", &player_name).replace("[owner]", &owner_name);
+            let ran = match command.strip_prefix("[SUDO]") {
+                Some(as_player) => match &online {
+                    Some(player) => self.dispatch(platform, Some(player), as_player).await,
+                    None => false,
+                },
+                None => self.dispatch(platform, None, &command).await,
+            };
+            if !ran {
+                failed.push(command);
+            }
+        }
+        failed
+    }
+
+    /// Runs one command, as a player or as the console. This game mode's own commands are
+    /// run here directly: the server cannot call back into the plugin while the plugin is
+    /// waiting for it.
+    async fn dispatch<P: Platform>(self: &Arc<Self>, platform: &P, by: Option<&P::Player>, command: &str) -> bool {
+        let command = command.trim().trim_start_matches('/');
+        let mut words = command.split_whitespace();
+        let Some(first) = words.next() else { return false };
+        let settings = self.game_mode.settings();
+        let is = |aliases: &[String]| aliases.iter().any(|a| a.eq_ignore_ascii_case(first));
+        let root = if is(&settings.player_command_aliases) {
+            Root::Player
+        } else if is(&settings.admin_command_aliases) {
+            Root::Admin
+        } else {
+            return platform.run_command(by, command).await;
+        };
+        let words: Vec<&str> = words.collect();
+        match by {
+            Some(player) => Box::pin(self.command(platform, player, root, &words)).await,
+            None => Box::pin(self.command(platform, &Console { platform }, root, &words)).await,
+        }
+        true
     }
 
     /// Shows a hologram. See [`Effect::Hologram`].
