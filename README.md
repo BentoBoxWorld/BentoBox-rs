@@ -94,6 +94,10 @@ What it needs is offered by the framework, the same way for every game mode:
 - **Menus**: build a `Panel` of `PanelItem`s and show it with `bentobox.open_panel(..)`;
   clicks on items that have an `id` arrive in `on_panel_click`. Showing a panel with the
   same title and size again changes the items in place.
+- **Panel templates**: panels are laid out by YAML files in Java BentoBox's format, in
+  `panels/` (framework) and `<game mode>/panels/` (game mode) in the data folder, so
+  admins can move, restyle or remove buttons. A game mode ships its templates from
+  `panels()` and gives each button type its meaning in `bentobox.build_panel`.
 - **Island status**: return an `IslandStatus` from `island_status` and the framework keeps
   a bar and an action bar line up to date for the players on each island.
 - **Player settings**: `bentobox.player_meta` / `set_player_meta` keep small things per

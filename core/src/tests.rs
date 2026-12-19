@@ -802,9 +802,17 @@ fn the_settings_panel_shows_each_flag_and_a_click_changes_its_rank() {
     let item = |name: &str| shown().items.into_iter().find(|i| text::to_plain(&i.name) == name).unwrap();
     let lore = |name: &str| item(name).lore.iter().map(|l| text::to_plain(l)).collect::<Vec<_>>().join("|");
     assert_eq!(text::to_plain(&shown().title), "Protection");
-    assert_eq!(shown().items.len(), Flag::ALL.len());
-    // In the order of their names.
-    assert_eq!(text::to_plain(&shown().items[0].name), "All containers");
+    // Laid out as Java BentoBox's template says: tabs and reset on the top row, the
+    // flags from the second row in the order of their names, the rest background.
+    let at = |slot: u32| shown().items.into_iter().find(|i| i.slot == slot).unwrap();
+    assert_eq!((shown().rows, shown().items.len()), (6, 54));
+    assert_eq!((at(1).icon.as_str(), text::to_plain(&at(1).name), at(1).glow), ("minecraft:shield", "Protection".to_string(), true));
+    assert_eq!((at(8).icon.as_str(), at(8).id.as_str()), ("minecraft:tnt", "reset"));
+    assert_eq!(text::to_plain(&at(9).name), "All containers");
+    assert_eq!(shown().items.iter().filter(|i| Flag::ALL.iter().any(|f| f.id() == i.id)).count(), Flag::ALL.len());
+    assert_eq!((at(0).icon.as_str(), at(0).name.as_str(), at(0).id.as_str()), ("minecraft:light_blue_stained_glass_pane", " ", ""));
+    // Nothing this framework lacks is shown: the settings tab, the mode switch, paging.
+    assert!([2, 4, 5, 7, 46, 52].iter().all(|slot| at(*slot).id.is_empty() && at(*slot).icon.ends_with("glass_pane")));
     assert_eq!(item("Break blocks").icon, "minecraft:stone_pickaxe");
     assert!(lore("Break blocks").ends_with("Allowed for:|- Visitor|- Coop|- Trusted|- Member|- Sub-Owner|- Owner"), "{}", lore("Break blocks"));
     let has = |line: &str| item("Break blocks").lore.contains(&line.to_string());
@@ -940,7 +948,7 @@ fn admins_can_visit_islands_and_change_ranks_teams_and_settings() {
 
     // Settings: an admin opens and changes any island's, and can put them all back.
     adm(&["settings", "bob"]);
-    let slot = platform.panels.borrow()[&admin.id()].items.iter().find(|i| !i.id.is_empty()).map(|i| i.slot).unwrap();
+    let slot = platform.panels.borrow()[&admin.id()].items.iter().find(|i| i.id == "BREAK_BLOCKS").map(|i| i.slot).unwrap();
     assert!(bb.panel_click(&platform, &admin.id(), slot, Click::Left));
     platform.run_ticks();
     assert_eq!(island_of(&bob).unwrap().flags.len(), 1);
@@ -967,6 +975,93 @@ fn an_owner_can_name_the_island() {
     assert!(!said(&bb, &platform, &alice, &["info"]).contains("Name:"));
     run(&bb, &platform, &alice, &["setname", "Sky", "Garden"]);
     assert_eq!(run(&bb, &platform, &alice, &["resetname"]), "Successfully reset your island name.");
+}
+
+#[test]
+fn the_reset_button_puts_an_islands_settings_back() {
+    let (bb, platform, alice, _bob, _) = two_islands();
+    run(&bb, &platform, &alice, &["settings"]);
+    let slot = |id: &str| platform.panels.borrow()[&alice.id()].items.iter().find(|i| i.id == id).map(|i| i.slot).unwrap();
+    let flags = || bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().flags.len();
+    assert!(bb.panel_click(&platform, &alice.id(), slot("BREAK_BLOCKS"), Click::Left));
+    platform.run_ticks();
+    assert_eq!(flags(), 1);
+    assert!(bb.panel_click(&platform, &alice.id(), slot("reset"), Click::Right));
+    platform.run_ticks();
+    assert_eq!(flags(), 0);
+}
+
+#[test]
+fn a_panel_template_places_styles_and_pages_buttons() {
+    use crate::templates::{Button, PanelTemplate, Templates};
+    let yaml = r#"
+my_panel:
+  title: "Things [page]"
+  type: INVENTORY
+  background:
+    icon: GRAY_STAINED_GLASS_PANE
+    title: "&b&r"
+  border:
+    icon: BLACK_STAINED_GLASS_PANE
+    title: "&b&r"
+  force-shown: []
+  content:
+    2:
+      2: thing
+      3: thing
+      4:
+        icon: BARRIER
+        title: general.success
+        description: "Costs [price]"
+        data:
+          type: SPECIAL
+        actions:
+          buy:
+            click-type: RIGHT
+            tooltip: "Right click to buy"
+      5:
+        data:
+          type: MISSING
+        fallback:
+          icon: paper[custom_data={a:1}]
+          data:
+            type: NOTE
+  reusable:
+    thing:
+      data:
+        type: THING
+      actions:
+        pick:
+          click-type: LEFT
+"#;
+    let template = PanelTemplate::parse(yaml).unwrap();
+    assert_eq!((template.count("THING"), template.border.is_some(), template.content.len()), (2, true, 4));
+    assert!(PanelTemplate::parse("p:\n  content:\n    9:\n      1: x\n").unwrap_err().contains("rows are numbered"));
+    assert!(PanelTemplate::parse("p:\n  content:\n    1:\n      1: nothing\n").unwrap_err().contains("no reusable button"));
+
+    let mut bb = Arc::try_unwrap(bentobox(Arc::new(MemoryStorage::default()))).ok().unwrap();
+    let mut templates = Templates::default();
+    templates.add(None, &[("my_panel", yaml)]);
+    bb.templates = templates;
+    let panel = bb.build_panel("my_panel", "mine", "ctx", "en_us", &[("page", "1")], |button, nth| match button.kind().as_str() {
+        "THING" => (nth == 0).then(|| Button::new("minecraft:apple", "Apple").describe("Tasty").id("apple")),
+        "SPECIAL" => Some(Button::new("minecraft:stone", "ignored").var("price", "5").id("buy")),
+        "NOTE" => Some(Button::new("minecraft:stone", "Note")),
+        _ => None,
+    });
+    let at = |slot: u32| panel.items.iter().find(|i| i.slot == slot).unwrap().clone();
+    // A border adds a row above and below: three rows, every slot filled.
+    assert_eq!((panel.title.as_str(), panel.rows, panel.items.len(), panel.context.as_str()), ("Things 1", 3, 27, "ctx"));
+    assert_eq!((at(0).icon.as_str(), at(14).icon.as_str()), ("minecraft:black_stained_glass_pane", "minecraft:gray_stained_glass_pane"));
+    // The first THING is made by code; the second was left out, so background shows.
+    assert_eq!((at(10).icon.as_str(), at(10).lore.clone(), at(10).clicks.clone()), ("minecraft:apple", vec!["Tasty".to_string()], vec![Click::Left]));
+    assert_eq!(at(11).icon, "minecraft:gray_stained_glass_pane");
+    // The template's icon, title and description win, with the button's values filled in.
+    let special = panel.items.iter().find(|i| i.id == "buy").unwrap();
+    assert_eq!((special.slot, special.icon.as_str(), text::to_plain(&special.name)), (12, "minecraft:barrier", "Success!".to_string()));
+    assert_eq!(special.lore, vec!["Costs 5".to_string(), " ".to_string(), "Right click to buy".to_string()]);
+    // A button that is not available gives way to its fallback.
+    assert_eq!((at(13).icon.as_str(), at(13).name.as_str()), ("minecraft:paper", "Note"));
 }
 
 #[test]

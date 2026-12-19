@@ -19,6 +19,7 @@ pub mod platform;
 pub mod ranks;
 pub mod status;
 pub mod storage;
+pub mod templates;
 pub mod text;
 pub mod types;
 
@@ -40,5 +41,6 @@ pub use panels::{Click, Panel, PanelItem};
 pub use platform::{Platform, PlatformError, PlayerHandle, Task, WorldAccess};
 pub use ranks::RanksManager;
 pub use status::{HIDE_ACTION_BAR, HIDE_BAR, IslandStatus, StatusBar};
+pub use templates::{Button, ButtonTemplate, PanelTemplate, Templates};
 pub use storage::{JsonFileStorage, MemoryStorage, Storage};
 pub use types::{BlockSpec, BlockPos, PlayerId};

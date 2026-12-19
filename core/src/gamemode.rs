@@ -180,6 +180,11 @@ pub trait GameMode: Send + Sync + Sized + 'static {
         Vec::new()
     }
 
+    /// The game mode's panel templates, as `(name, YAML)`: see [`crate::templates`].
+    fn panels(&self) -> Vec<(&'static str, &'static str)> {
+        Vec::new()
+    }
+
     /// Problems found while loading that an admin should see in the log.
     fn load_warnings(&self) -> Vec<String> {
         Vec::new()

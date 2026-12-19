@@ -35,6 +35,8 @@ pub struct BentoBox<G: GameMode> {
     pub(crate) bosses: Mutex<crate::bosses::Bosses>,
     /// The islands whose status bar is on show.
     pub(crate) status_bars: Mutex<std::collections::HashSet<String>>,
+    /// The layouts of panels.
+    pub(crate) templates: crate::templates::Templates,
     /// The panel each player is looking at.
     pub(crate) panels: Mutex<HashMap<PlayerId, crate::panels::Panel>>,
     pub(crate) player_commands: CommandSpec,
@@ -43,6 +45,8 @@ pub struct BentoBox<G: GameMode> {
 
 /// Java BentoBox's locale files, unchanged.
 static CORE_LOCALES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales");
+/// The framework's panel templates, from Java BentoBox.
+static CORE_PANELS: [(&str, &str); 1] = [("settings_panel", include_str!("../panels/settings_panel.yml"))];
 /// Messages only BentoBox-rs has.
 static CORE_LOCALES_RS: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales-rs");
 
@@ -101,6 +105,10 @@ impl<G: GameMode> BentoBox<G> {
             locales.add_dir(&core_dir)?;
             locales.add_dir(&gm_dir)?;
         }
+        let mut templates = crate::templates::Templates::default();
+        let on_disk = env.data_dir.is_dir();
+        templates.add(on_disk.then(|| env.data_dir.join("panels")).as_deref(), &CORE_PANELS);
+        templates.add(on_disk.then(|| env.data_dir.join(game_mode.name().to_lowercase()).join("panels")).as_deref(), &game_mode.panels());
         let deletions = crate::storage::load_all::<crate::deletion::Deletion>(&*storage, crate::deletion::DELETIONS)
             .map_err(|e| format!("loading island deletions: {e}"))?;
         Ok(Self {
@@ -109,6 +117,7 @@ impl<G: GameMode> BentoBox<G> {
             holograms: Default::default(),
             bosses: Default::default(),
             panels: Default::default(),
+            templates,
             status_bars: Default::default(),
             storage: storage.clone(),
             players: Mutex::new(players),

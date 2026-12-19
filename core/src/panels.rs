@@ -16,6 +16,7 @@ use crate::gamemode::GameMode;
 use crate::island::Island;
 use crate::platform::{Platform, PlayerHandle, WorldAccess};
 use crate::ranks::RanksManager;
+use crate::templates::Button;
 use crate::types::PlayerId;
 
 /// A menu of items.
@@ -48,6 +49,8 @@ pub struct PanelItem {
     pub glow: bool,
     /// What a click on it means to the panel's maker. Empty if clicking does nothing.
     pub id: String,
+    /// The kinds of click it takes. Empty means any.
+    pub clicks: Vec<Click>,
 }
 
 impl PanelItem {
@@ -84,6 +87,8 @@ pub enum Click {
 
 /// The settings panel's name.
 const SETTINGS: &str = "bentobox:settings";
+/// The template that lays it out.
+const SETTINGS_TEMPLATE: &str = "settings_panel";
 
 /// The ranks a protection flag can be set to, lowest first.
 const FLAG_RANKS: [i32; 6] = [
@@ -142,7 +147,7 @@ impl<G: GameMode> BentoBox<G> {
     /// happens a tick later, when the server is done with the click itself.
     pub fn panel_click<P: Platform>(self: &Arc<Self>, platform: &P, player: &PlayerId, slot: u32, click: Click) -> bool {
         let Some(panel) = self.panel_of(player) else { return false };
-        if let Some(item) = panel.items.iter().find(|i| i.slot == slot && !i.id.is_empty()).cloned() {
+        if let Some(item) = panel.items.iter().find(|i| i.slot == slot && !i.id.is_empty() && (i.clicks.is_empty() || i.clicks.contains(&click))).cloned() {
             let (this, player) = (self.clone(), player.clone());
             platform.run_later(
                 1,
@@ -174,23 +179,25 @@ impl<G: GameMode> BentoBox<G> {
     /// Shows the protection settings of an island: one item for each flag, saying which
     /// ranks may do what it guards. A click changes the lowest rank allowed.
     pub async fn open_settings<P: Platform>(&self, platform: &P, player: &P::Player, island: &Island) {
-        let panel = self.settings_panel(&player.locale(), island);
+        let panel = self.settings_panel(&player.locale(), island, 0);
         self.open_panel(platform, player, panel).await;
     }
 
-    fn settings_panel(&self, language: &str, island: &Island) -> Panel {
+    /// The settings panel, laid out by the `settings_panel` template. Its button types
+    /// are `TAB` (only the protection tab exists so far), `FLAG` (one named flag, or the
+    /// next flag of the page when none is named), `RESET`, `PREVIOUS` and `NEXT`; `MODE`
+    /// and the flags and tabs this framework does not have are left out.
+    fn settings_panel(&self, language: &str, island: &Island, page: usize) -> Panel {
         let tr = |key: &str, vars: &[(&str, &str)]| self.tr(language, key, vars);
         // In the order of their names, as Java BentoBox shows them.
         let mut flags: Vec<(String, Flag)> =
             Flag::ALL.iter().map(|f| (tr(&format!("protection.flags.{}.name", f.id()), &[]), *f)).collect();
         flags.sort_by_key(|(name, _)| crate::text::to_plain(name).to_lowercase());
-        let items = flags.into_iter().enumerate().map(|(slot, (name, flag))| {
+        let flag_button = |name: &str, flag: Flag| {
             let needed = island.flags.get(flag.id()).copied().unwrap_or_else(|| flag.default_rank());
             let description = tr(&format!("protection.flags.{}.description", flag.id()), &[]);
             let layout = tr("protection.panel.flag-item.description-layout", &[("description", description.trim_end())]);
-            let mut item = PanelItem::new(slot as u32, flag_icon(flag), &tr("protection.panel.flag-item.name-layout", &[("name", &name)]))
-                .lore(&layout)
-                .id(flag.id());
+            let mut button = Button::new(flag_icon(flag), &tr("protection.panel.flag-item.name-layout", &[("name", name)])).describe(&layout).id(flag.id());
             for rank in FLAG_RANKS {
                 let line = match rank.cmp(&needed) {
                     std::cmp::Ordering::Less => "blocked-rank",
@@ -198,22 +205,43 @@ impl<G: GameMode> BentoBox<G> {
                     std::cmp::Ordering::Greater => "allowed-rank",
                 };
                 let rank = tr(&format!("ranks.{}", RanksManager::name(rank)), &[]);
-                item = item.lore(&tr(&format!("protection.panel.flag-item.{line}"), &[("rank", &rank)]));
+                button = button.detail(&tr(&format!("protection.panel.flag-item.{line}"), &[("rank", &rank)]));
             }
-            item
-        });
-        Panel {
-            name: SETTINGS.into(),
-            context: island.unique_id.clone(),
-            title: tr("protection.panel.PROTECTION.title", &[]),
-            rows: 3,
-            items: items.collect(),
-        }
+            button
+        };
+        let per_page = self.template(SETTINGS_TEMPLATE).map_or(0, |t| t.content.values().filter(|b| b.kind() == "FLAG" && b.data("flag").is_none()).count()).max(1);
+        let pages = flags.len().div_ceil(per_page).max(1);
+        let page = page.min(pages - 1);
+        let mut next_flag = page * per_page;
+        let tab = tr("protection.panel.PROTECTION.title", &[]);
+        let turn = |which: &str, to: usize| Button::new("minecraft:arrow", &tr(&format!("protection.panel.{which}"), &[])).id(&format!("page:{to}"));
+        self.build_panel(SETTINGS_TEMPLATE, SETTINGS, &format!("{}|{page}", island.unique_id), language, &[("tab", &tab)], |button, _| {
+            match button.kind().as_str() {
+                "TAB" if button.data("tab") == Some("PROTECTION") => Some(Button::new("minecraft:shield", &tab).glowing(true)),
+                "FLAG" => match button.data("flag") {
+                    Some(id) => flags.iter().find(|(_, f)| f.id().eq_ignore_ascii_case(id)).map(|(name, flag)| flag_button(name, *flag)),
+                    None => {
+                        let flag = flags.get(next_flag);
+                        next_flag += 1;
+                        flag.map(|(name, flag)| flag_button(name, *flag))
+                    }
+                },
+                "RESET" => Some(
+                    Button::new("minecraft:tnt", &tr("protection.panel.reset-to-default.name", &[]))
+                        .describe(&tr("protection.panel.reset-to-default.description", &[]))
+                        .id("reset"),
+                ),
+                "PREVIOUS" if page > 0 => Some(turn("previous", page - 1)),
+                "NEXT" if page + 1 < pages => Some(turn("next", page + 1)),
+                _ => None,
+            }
+        })
     }
 
     async fn settings_click<P: Platform>(&self, platform: &P, player: &P::Player, panel: &Panel, id: &str, click: Click) {
-        let Some(flag) = Flag::ALL.into_iter().find(|f| f.id() == id) else { return };
-        let island = self.islands.lock().unwrap().get(&panel.context).cloned();
+        let (island_id, page) = panel.context.split_once('|').unwrap_or((panel.context.as_str(), "0"));
+        let page: usize = page.parse().unwrap_or(0);
+        let island = self.islands.lock().unwrap().get(island_id).cloned();
         let Some(mut island) = island else {
             self.tell(player, "general.errors.not-on-island", &[]);
             return;
@@ -231,6 +259,20 @@ impl<G: GameMode> BentoBox<G> {
             sound("minecraft:block.metal.hit");
             return;
         }
+        if let Some(to) = id.strip_prefix("page:") {
+            let panel = self.settings_panel(&player.locale(), &island, to.parse().unwrap_or(0));
+            return self.open_panel(platform, player, panel).await;
+        }
+        if id == "reset" {
+            island.flags.clear();
+            if let Err(error) = self.islands.lock().unwrap().save(island.clone()) {
+                return self.tell(player, "general.errors.general", &[("error", &error.to_string())]);
+            }
+            sound("minecraft:entity.tnt.primed");
+            let panel = self.settings_panel(&player.locale(), &island, page);
+            return self.open_panel(platform, player, panel).await;
+        }
+        let Some(flag) = Flag::ALL.into_iter().find(|f| f.id() == id) else { return };
         let needed = island.flags.get(flag.id()).copied().unwrap_or_else(|| flag.default_rank());
         let at_rank = FLAG_RANKS.iter().position(|r| *r >= needed).unwrap_or(FLAG_RANKS.len() - 1);
         let new = match click {
@@ -247,6 +289,7 @@ impl<G: GameMode> BentoBox<G> {
             return;
         }
         sound(if click == Click::Left { "minecraft:block.stone_button.click_off" } else { "minecraft:block.stone_button.click_on" });
-        self.open_settings(platform, player, &island).await;
+        let panel = self.settings_panel(&player.locale(), &island, page);
+        self.open_panel(platform, player, panel).await;
     }
 }

@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
-    BentoBox, BlockPos, BlockSpec, BossSpec, BreakOutcome, Click, CommandCall, CommandSpec, Completes, Effect, Env, Fail, GameMode,
-    HIDE_ACTION_BAR, HIDE_BAR, Island, IslandStatus, MobSpec, StatusBar, Panel, PanelItem, Platform, PlatformError, PlayerHandle, PlayerId, Replacement, Root, WorldAccess, WorldSettings,
+    BentoBox, BlockPos, BlockSpec, Button, ButtonTemplate, BossSpec, BreakOutcome, Click, CommandCall, CommandSpec, Completes, Effect, Env, Fail, GameMode,
+    HIDE_ACTION_BAR, HIDE_BAR, Island, IslandStatus, MobSpec, StatusBar, Panel, Platform, PlatformError, PlayerHandle, PlayerId, Replacement, Root, WorldAccess, WorldSettings,
 };
 use phases::{Entry, Finale, Phase, Phases, Requirement};
 use serde::{Deserialize, Serialize};
@@ -338,13 +338,14 @@ impl OneBlock {
         commands.iter().map(fill).collect()
     }
 
-    /// The menu of phases, as Java AOneBlock lays it out: three rows of seven phases
-    /// inside a border, with arrows at the sides when there are more pages. The phase the
-    /// player's island is in shimmers.
+    /// The menu of phases, laid out by the `phases_panel` template, which is Java
+    /// AOneBlock's: three rows of seven phases inside a border, with arrows at the sides
+    /// when there are more pages. Its button types are `PHASE`, `PREVIOUS` and `NEXT`. The
+    /// phase the player's island is in shimmers.
     /// `can_set` is whether the player may use the setcount command, which is what a
     /// click on a phase runs.
     fn phases_panel(&self, bentobox: &BentoBox<Self>, language: &str, player: &PlayerId, can_set: bool, page: usize) -> Panel {
-        const PER_PAGE: usize = 21;
+        let per_page = bentobox.template("phases_panel").map_or(0, |t| t.count("PHASE")).max(1);
         let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(language, &format!("aoneblock.gui.{key}"), vars);
         let island = bentobox.own_island(player).ok();
         let current = island.as_ref().map(|island| self.phases.locate(self.block_number(&island.unique_id)).0.name.clone());
@@ -354,25 +355,23 @@ impl OneBlock {
             .filter(|island| can_set && island.owner.as_ref() == Some(player))
             .and_then(|island| self.islands.lock().unwrap().get(&island.unique_id).map(|r| r.lifetime));
         let phases = &self.phases.phases;
-        let pages = phases.len().div_ceil(PER_PAGE).max(1);
+        let pages = phases.len().div_ceil(per_page).max(1);
         let page = page.min(pages - 1);
-        let mut items: Vec<PanelItem> = (0..45).map(|slot| PanelItem::new(slot, "minecraft:black_stained_glass_pane", " ")).collect();
-        for (index, phase) in phases.iter().enumerate().skip(page * PER_PAGE).take(PER_PAGE) {
-            let place = index - page * PER_PAGE;
-            let slot = 10 + (place / 7) * 9 + place % 7;
+        let phase_button = |phase: &Phase| {
             let icon = phase.icon.clone().or_else(|| match &phase.first_block {
                 Some(Entry::Block(block)) => Some(BlockSpec::parse(block).name),
                 _ => None,
             });
-            let mut item = PanelItem::new(slot as u32, icon.as_deref().unwrap_or("minecraft:grass_block"), &tr("buttons.phase.name", &[("phase", &phase.name)]))
-                .lore(&tr("buttons.phase.starting-block", &[("number", &phase.start.to_string())]))
+            let mut item = Button::new(icon.as_deref().unwrap_or("minecraft:grass_block"), &tr("buttons.phase.name", &[("phase", &phase.name)]))
+                .describe(&tr("buttons.phase.starting-block", &[("number", &phase.start.to_string())]))
+                .var("phase", &phase.name)
                 .glowing(current.as_deref() == Some(phase.name.as_str()));
             if let Some(biome) = &phase.biome {
-                item = item.lore(&tr("buttons.phase.biome", &[("biome", &pretty(biome))]));
+                item = item.describe(&tr("buttons.phase.biome", &[("biome", &pretty(biome))]));
             }
             for requirement in &phase.requirements {
                 if let Requirement::Permission(permission) = requirement {
-                    item = item.lore(&tr("buttons.phase.permission", &[("permission", permission)]));
+                    item = item.describe(&tr("buttons.phase.permission", &[("permission", permission)]));
                 }
             }
             // The blocks of the phase, wrapped to lines of about the width Java uses.
@@ -389,34 +388,39 @@ impl OneBlock {
                 let piece = if last { piece.replacen(", ", "", 1) } else { piece };
                 let piece_width = name.chars().count() + 2;
                 if width + piece_width > wrap_at && width > 0 {
-                    item = item.lore(&line);
+                    item = item.describe(&line);
                     (line, width) = (String::new(), 0);
                 }
                 line.push_str(&piece);
                 width += piece_width;
             }
             if !blocks.is_empty() {
-                item = item.lore(&line);
+                item = item.describe(&line);
             }
+            // The template's tooltip says what a click does.
             if reached.is_some_and(|lifetime| lifetime > phase.start) && current.as_deref() != Some(phase.name.as_str()) {
-                item = item.lore(" ").lore(&tr("tips.click-to-change", &[])).id(&format!("phase:{}", phase.start));
+                item = item.id(&format!("phase:{}", phase.start));
             }
-            items[slot] = item;
-        }
-        let arrow = |slot: u32, which: &str, to: usize| {
-            PanelItem::new(slot, "minecraft:arrow", &tr(&format!("buttons.{which}.name"), &[]))
-                .lore(&tr(&format!("buttons.{which}.description"), &[("number", &(to + 1).to_string())]))
-                .lore(" ")
-                .lore(&tr(&format!("tips.click-to-{which}"), &[]))
-                .id(&format!("page:{to}"))
+            item
         };
-        if page > 0 {
-            items[18] = arrow(18, "previous", page - 1);
-        }
-        if page + 1 < pages {
-            items[26] = arrow(26, "next", page + 1);
-        }
-        Panel { name: "phases".into(), context: page.to_string(), title: tr("titles.phases", &[]), rows: 5, items }
+        let turn = |button: &ButtonTemplate, which: &str, to: usize| {
+            let number = (to + 1).to_string();
+            let mut arrow = Button::new("minecraft:arrow", &tr(&format!("buttons.{which}.name"), &[]))
+                .describe(&tr(&format!("buttons.{which}.description"), &[("number", &number)]))
+                .var("number", &number)
+                .id(&format!("page:{to}"));
+            // `indexing` shows the page it leads to as the size of the stack.
+            if button.data("indexing") == Some("true") {
+                arrow.count = u8::try_from(to + 1).unwrap_or(64).min(64);
+            }
+            arrow
+        };
+        bentobox.build_panel("phases_panel", "phases", &page.to_string(), language, &[], |button, nth| match button.kind().as_str() {
+            "PHASE" => phases.get(page * per_page + nth).map(&phase_button),
+            "PREVIOUS" if page > 0 => Some(turn(button, "previous", page - 1)),
+            "NEXT" if page + 1 < pages => Some(turn(button, "next", page + 1)),
+            _ => None,
+        })
     }
 
     fn hologram(&self, center: BlockPos, text: &str) -> Option<Effect> {
@@ -743,6 +747,10 @@ impl GameMode for OneBlock {
     fn locales(&self) -> Vec<(&'static str, &'static str)> {
         let files = LOCALES.files().filter(|f| f.path().extension().is_some_and(|e| e == "yml"));
         files.filter_map(|f| Some((f.path().file_stem()?.to_str()?, f.contents_utf8()?))).collect()
+    }
+
+    fn panels(&self) -> Vec<(&'static str, &'static str)> {
+        vec![("phases_panel", include_str!("../panels/phases_panel.yml"))]
     }
 
     fn load_warnings(&self) -> Vec<String> {
@@ -1243,12 +1251,16 @@ mod tests {
         let first = ob.phases_panel(&bb, "en_us", &alice.id(), false, 0);
         assert_eq!(first.items[18].icon, "minecraft:black_stained_glass_pane", "no page before the first");
         assert_eq!((plain(&first.items[26].name), first.items[26].id.as_str()), ("Next Page".to_string(), "page:1"));
+        // The arrow is the template's, with the page it leads to as its count and the
+        // template's tooltip under its description.
+        assert_eq!((first.items[26].icon.as_str(), first.items[26].count), ("minecraft:tipped_arrow", 2));
+        assert_eq!(plain(first.items[26].lore.last().unwrap()), "Click to view next page.");
         block_on(ob.on_panel_click(&bb, &platform, &alice, &first, "page:1", Click::Left));
         let second = shown();
         assert_eq!(second.context, "1");
         assert_eq!((plain(&second.items[18].name), second.items[18].id.as_str()), ("Previous Page".to_string(), "page:0"));
         assert_eq!(second.items[26].icon, "minecraft:black_stained_glass_pane", "no page after the last");
-        let phases_on = |panel: &Panel| panel.items.iter().filter(|i| i.icon != "minecraft:black_stained_glass_pane" && i.icon != "minecraft:arrow").count();
+        let phases_on = |panel: &Panel| panel.items.iter().filter(|i| i.icon != "minecraft:black_stained_glass_pane" && !i.icon.ends_with("arrow")).count();
         assert_eq!((phases_on(&first), phases_on(&second)), (21, total - 21));
     }
 
