@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
-    BentoBox, BlockPos, BossSpec, BreakOutcome, Click, CommandCall, CommandSpec, Completes, Effect, Env, Fail, GameMode,
+    BentoBox, BlockPos, BlockSpec, BossSpec, BreakOutcome, Click, CommandCall, CommandSpec, Completes, Effect, Env, Fail, GameMode,
     HIDE_ACTION_BAR, HIDE_BAR, Island, IslandStatus, MobSpec, StatusBar, Panel, PanelItem, Platform, PlatformError, PlayerHandle, PlayerId, Replacement, Root, WorldAccess, WorldSettings,
 };
 use phases::{Entry, Finale, Phase, Phases, Requirement};
@@ -107,6 +107,7 @@ const BELL_AT: u64 = 5;
 
 /// `minecraft:grass_block` as `Grass Block`.
 fn pretty(id: &str) -> String {
+    let id = id.split('[').next().unwrap_or(id);
     let name = id.rsplit(':').next().unwrap_or(id);
     let word = |w: &str| w.chars().take(1).flat_map(char::to_uppercase).chain(w.chars().skip(1)).collect::<String>();
     name.split('_').map(word).collect::<Vec<_>>().join(" ")
@@ -330,7 +331,7 @@ impl OneBlock {
             let place = index - page * PER_PAGE;
             let slot = 10 + (place / 7) * 9 + place % 7;
             let icon = phase.icon.clone().or_else(|| match &phase.first_block {
-                Some(Entry::Block(block)) => Some(block.clone()),
+                Some(Entry::Block(block)) => Some(BlockSpec::parse(block).name),
                 _ => None,
             });
             let mut item = PanelItem::new(slot as u32, icon.as_deref().unwrap_or("minecraft:grass_block"), &tr("buttons.phase.name", &[("phase", &phase.name)]))

@@ -32,7 +32,7 @@ use pumpkin_plugin_api::host::gui::Gui;
 use pumpkin_plugin_api::host::inventory::Inventory;
 use pumpkin_plugin_api::host::screens::Screen;
 use pumpkin_plugin_api::host::boss_bar::{BossBar, BossBarColor, BossBarDivision};
-use pumpkin_plugin_api::host::world::WorldDifficulty;
+use pumpkin_plugin_api::host::world::{WorldDifficulty, resolve_block_state};
 use pumpkin_plugin_api::{Attribute, DamageType};
 use pumpkin_plugin_api::host::event::InteractAction;
 use pumpkin_plugin_api::host::permission::PermissionLevel;
@@ -526,6 +526,14 @@ impl WorldAccess for PumpkinWorld {
 
     async fn set_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
         let flags = BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS;
+        if block.contains('[') {
+            let spec = bentobox_core::BlockSpec::parse(block);
+            let Some(state) = resolve_block_state(&spec.name, &spec.properties) else {
+                return Err(PlatformError(format!("unknown block {block}")));
+            };
+            self.world.set_block_state(host_pos(pos), state, flags).await;
+            return Ok(());
+        }
         if self.world.set_block_by_name(host_pos(pos), block.to_string(), flags).await {
             Ok(())
         } else {

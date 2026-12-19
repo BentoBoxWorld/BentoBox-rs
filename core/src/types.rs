@@ -1,3 +1,43 @@
+/// A block as written in commands and data files, `name[key=value,...]{nbt}`, taken apart.
+/// The name is lower case and has a namespace. `nbt` is the text in braces, if any.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlockSpec {
+    pub name: String,
+    pub properties: Vec<(String, String)>,
+    pub nbt: Option<String>,
+}
+
+impl BlockSpec {
+    /// Reads `minecraft:bee_nest[honey_level=0,facing=north]{...}`, `STONE` and the like.
+    pub fn parse(data: &str) -> Self {
+        let data = data.trim();
+        let (rest, nbt) = match data.find('{') {
+            Some(at) => (&data[..at], Some(data[at..].to_string())),
+            None => (data, None),
+        };
+        let (name, properties) = match rest.split_once('[') {
+            Some((name, list)) => (name, list.trim_end().trim_end_matches(']')),
+            None => (rest, ""),
+        };
+        let name = name.trim().to_ascii_lowercase();
+        let pair = |p: &str| p.split_once('=').map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_ascii_lowercase()));
+        Self {
+            name: if name.contains(':') { name } else { format!("minecraft:{name}") },
+            properties: properties.split(',').filter_map(pair).collect(),
+            nbt,
+        }
+    }
+
+    /// The block without its NBT, as [`WorldAccess::set_block`](crate::WorldAccess::set_block) takes it.
+    pub fn id(&self) -> String {
+        if self.properties.is_empty() {
+            return self.name.clone();
+        }
+        let properties: Vec<String> = self.properties.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        format!("{}[{}]", self.name, properties.join(","))
+    }
+}
+
 use serde::{Deserialize, Serialize};
 
 /// A block position in a world.

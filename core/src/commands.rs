@@ -250,8 +250,7 @@ const SETTABLE_RANKS: [i32; 4] =
 /// Permissions that belong to no command, with what each allows. They are for operators
 /// by default. Like command permissions they go through
 /// [`BentoBox::permission_node`].
-pub const EXTRA_PERMISSIONS: [(&str, &str); 4] = [
-    ("admin.settings", "change the settings of any island"),
+pub const EXTRA_PERMISSIONS: [(&str, &str); 3] = [
     ("admin.noban", "cannot be banned from islands"),
     ("admin.noexpel", "cannot be expelled from islands"),
     ("mod.bypassban", "may be on islands they are banned from"),

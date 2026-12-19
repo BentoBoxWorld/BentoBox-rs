@@ -41,4 +41,4 @@ pub use platform::{Platform, PlatformError, PlayerHandle, Task, WorldAccess};
 pub use ranks::RanksManager;
 pub use status::{HIDE_ACTION_BAR, HIDE_BAR, IslandStatus, StatusBar};
 pub use storage::{JsonFileStorage, MemoryStorage, Storage};
-pub use types::{BlockPos, PlayerId};
+pub use types::{BlockSpec, BlockPos, PlayerId};

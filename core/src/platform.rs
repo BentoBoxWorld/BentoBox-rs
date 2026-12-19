@@ -39,7 +39,9 @@ pub trait WorldAccess {
     /// Lets chunks held by [`request_chunks`](Self::request_chunks) unload again.
     fn release_chunks(&self, min: (i32, i32), max: (i32, i32));
 
-    /// Sets a block by name, e.g. `minecraft:grass_block`, in its default state.
+    /// Sets a block by name, e.g. `minecraft:grass_block`, in its default state, or in the
+    /// state its properties give, e.g. `minecraft:bee_nest[honey_level=5]`. See
+    /// [`BlockSpec`](crate::BlockSpec).
     async fn set_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError>;
 
     /// The name of the block at `pos`.

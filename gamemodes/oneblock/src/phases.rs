@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 pub use bentobox_core::ChestItem;
+use bentobox_core::BlockSpec;
 use serde_yaml_ng::Value;
 
 /// Something the magic block can become.
@@ -225,7 +226,7 @@ impl Loader<'_> {
         }
     }
 
-    /// `custom-blocks:`. Only plain mobs are supported so far.
+    /// `custom-blocks:`: mobs, and blocks in a given state. A block's NBT is not used.
     fn custom(&mut self, file: &str, section: Option<&Value>, pool: &mut Vec<(Entry, u64)>) {
         let Some(Value::Sequence(list)) = section else { return };
         for item in list {
@@ -237,6 +238,16 @@ impl Loader<'_> {
                     let underlying = item.get("underlying-block").and_then(as_str).unwrap_or_else(|| "STONE".into());
                     pool.push((Entry::Mob { entity: material_id(&mob), underlying: material_id(&underlying) }, weight));
                 }
+                ("block" | "block-data", _) if weight > 0 => match item.get("data").and_then(as_str) {
+                    Some(data) => {
+                        let block = BlockSpec::parse(&data);
+                        if block.nbt.is_some() {
+                            self.warn(file, format!("custom block {}: its NBT data is not supported and is left out", block.name));
+                        }
+                        pool.push((Entry::Block(block.id()), weight));
+                    }
+                    None => self.warn(file, "a custom-blocks entry of type 'block' has no data; skipped"),
+                },
                 _ => self.warn(file, format!("custom-blocks entry of type '{kind}' is not supported yet; skipped")),
             }
         }
@@ -673,6 +684,9 @@ gotoAtEnd: 10
     - type: mythic-mob
       mob: Knight
       probability: 2
+    - type: block
+      data: 'minecraft:bee_nest[honey_level=0,facing=north]{bees:[{min_ticks_in_hive:600}]}'
+      probability: 2
   finale:
     boss: GIANT
     mythic-boss: SkeletonKing
@@ -779,6 +793,7 @@ gotoAtEnd: 10
                 (Entry::Chest, 1),
                 (Entry::Mob { entity: "minecraft:cow".into(), underlying: "minecraft:stone".into() }, 1),
                 (Entry::Mob { entity: "minecraft:breeze".into(), underlying: "minecraft:cobblestone".into() }, 1),
+                (Entry::Block("minecraft:bee_nest[honey_level=0,facing=north]".into()), 2),
             ]
         );
         assert_eq!(plains.biome.as_deref(), Some("minecraft:plains"));
@@ -786,6 +801,10 @@ gotoAtEnd: 10
         let warnings = p.warnings.join("\n");
         assert!(warnings.contains("BROKEN: weight must be"), "{warnings}");
         assert!(warnings.contains("'mythic-mob' is not supported"), "{warnings}");
+        // A custom block keeps its state but not its NBT.
+        let nest = Entry::Block("minecraft:bee_nest[honey_level=0,facing=north]".into());
+        assert!(plains.pool.contains(&(nest, 2)), "{:?}", plains.pool);
+        assert!(warnings.contains("custom block minecraft:bee_nest: its NBT data is not supported"), "{warnings}");
         assert!(warnings.contains("MythicMobs mobs are not supported"), "{warnings}");
         let finale = plains.finale.as_ref().unwrap();
         assert_eq!((finale.boss.as_str(), finale.name.as_str()), ("minecraft:giant", "<dark_green>The Colossus"));
@@ -822,14 +841,15 @@ gotoAtEnd: 10
     #[test]
     fn the_pool_is_chosen_by_weight() {
         let p = load();
-        // Pool weights: dirt 3, chest 1, cow 1, breeze 1 (total 6).
+        // Pool weights: dirt 3, chest 1, cow 1, breeze 1, bee nest 2 (total 8).
         let pick = |n: u64| p.select(1, || n).entry;
         assert_eq!(pick(0), Entry::Block("minecraft:dirt".into()));
         assert_eq!(pick(2), Entry::Block("minecraft:dirt".into()));
         assert_eq!(pick(3), Entry::Chest);
         assert!(matches!(pick(4), Entry::Mob { ref entity, .. } if entity == "minecraft:cow"));
         assert!(matches!(pick(5), Entry::Mob { ref entity, .. } if entity == "minecraft:breeze"));
-        assert_eq!(pick(6), Entry::Block("minecraft:dirt".into()));
+        assert_eq!(pick(7), Entry::Block("minecraft:bee_nest[honey_level=0,facing=north]".into()));
+        assert_eq!(pick(8), Entry::Block("minecraft:dirt".into()));
     }
 
     #[test]
@@ -887,7 +907,7 @@ gotoAtEnd: 10
         assert_eq!(p.select(0, || 0).entry, Entry::Block("minecraft:grass_block".into()));
         // Every warning is one of the known unsupported features, not a parse problem.
         for w in &p.warnings {
-            assert!(w.contains("not supported yet"), "unexpected warning: {w}");
+            assert!(w.contains("not supported"), "unexpected warning: {w}");
         }
     }
 }
