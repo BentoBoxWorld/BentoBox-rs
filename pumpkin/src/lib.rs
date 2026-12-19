@@ -347,24 +347,22 @@ impl Platform for PumpkinPlatform {
         let id = player.id();
         // Change the items of a menu that is already up; open one otherwise.
         let open = MENUS.with(|menus| menus.borrow().get(&id).cloned());
-        let showing = player.player.has_open_inventory();
-        if let Some((_, title, size)) = &open
-            && !(*title == panel.title && *size == rows && showing)
-        {
-            warn!("menu reopened: title same {}, rows same {}, showing {showing}", *title == panel.title, *size == rows);
-        }
-        if open.is_none() {
-            warn!("menu opened: none was remembered for this player");
-        }
-        let open = open.filter(|(_, title, size)| *title == panel.title && *size == rows && showing);
-        if let Some((inventory, ..)) = open {
+        let open = open.filter(|(_, title, size, _)| *title == panel.title && *size == rows && player.player.has_open_inventory());
+        if let Some((inventory, _, _, shown)) = open {
+            // Only the items that differ, so that what the player points at is left alone
+            // unless it is what changed.
             for slot in 0..slots {
-                let stack = match panel.items.iter().find(|item| item.slot == slot) {
+                let item = panel.items.iter().find(|item| item.slot == slot);
+                if item == shown.iter().find(|item| item.slot == slot) {
+                    continue;
+                }
+                let stack = match item {
                     Some(item) => Some(panel_stack(item).await),
                     None => None,
                 };
                 inventory.set_item(slot, stack).await;
             }
+            MENUS.with(|menus| menus.borrow_mut().insert(id, (inventory, panel.title.clone(), rows, panel.items.clone())));
             return;
         }
         let gui = Gui::new(screen(rows), text(&panel.title));
@@ -376,7 +374,7 @@ impl Platform for PumpkinPlatform {
         let inventory = Rc::new(gui.get_inventory().await);
         // Opening closes whatever menu was up, which forgets it; remember this one after.
         player.player.open_gui(gui).await;
-        MENUS.with(|menus| menus.borrow_mut().insert(id, (inventory, panel.title.clone(), rows)));
+        MENUS.with(|menus| menus.borrow_mut().insert(id, (inventory, panel.title.clone(), rows, panel.items.clone())));
     }
 
     async fn close_panel(&self, player: &PumpkinPlayer) {
@@ -423,8 +421,8 @@ thread_local! {
 }
 
 thread_local! {
-    /// The menu each player has open: its items, title and rows.
-    static MENUS: RefCell<HashMap<PlayerId, (Rc<Inventory>, String, u8)>> = RefCell::new(HashMap::new());
+    /// The menu each player has open: its inventory, title, rows and the items shown.
+    static MENUS: RefCell<HashMap<PlayerId, (Rc<Inventory>, String, u8, Vec<PanelItem>)>> = RefCell::new(HashMap::new());
 }
 
 /// The chest menu with this many rows.
@@ -514,6 +512,22 @@ fn main_world(server: &Server, game_world: &str) -> Option<World> {
     server.get_all_worlds().into_iter().find(|w| w.get_dimension() == "minecraft:overworld" && w.get_name() != game_world)
 }
 
+/// Sets a block by name, in the state its `[key=value]` properties give if it has any.
+/// False if there is no such block or state.
+async fn place_block(world: &World, pos: HostPos, block: &str, flags: BlockFlags) -> bool {
+    if !block.contains('[') {
+        return world.set_block_by_name(pos, block.to_string(), flags).await;
+    }
+    let spec = bentobox_core::BlockSpec::parse(block);
+    match resolve_block_state(&spec.name, &spec.properties) {
+        Some(state) => {
+            world.set_block_state(pos, state, flags).await;
+            true
+        }
+        None => false,
+    }
+}
+
 fn chunk_range(min: (i32, i32), max: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
     (min.0..=max.0).flat_map(move |x| (min.1..=max.1).map(move |z| (x, z)))
 }
@@ -540,15 +554,7 @@ impl WorldAccess for PumpkinWorld {
 
     async fn set_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
         let flags = BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS;
-        if block.contains('[') {
-            let spec = bentobox_core::BlockSpec::parse(block);
-            let Some(state) = resolve_block_state(&spec.name, &spec.properties) else {
-                return Err(PlatformError(format!("unknown block {block}")));
-            };
-            self.world.set_block_state(host_pos(pos), state, flags).await;
-            return Ok(());
-        }
-        if self.world.set_block_by_name(host_pos(pos), block.to_string(), flags).await {
+        if place_block(&self.world, host_pos(pos), block, flags).await {
             Ok(())
         } else {
             Err(PlatformError(format!("unknown block {block}")))
@@ -1088,7 +1094,7 @@ impl<G: GameMode> EventHandler<BlockBreakEvent> for BreakHandler<G> {
                 }
                 let _ = event.update(|e| e.cancelled = true);
                 let flags = BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS | BlockFlags::FORCE_STATE;
-                if !world.set_block_by_name(data.block_pos, new.block.clone(), flags).await {
+                if !place_block(world, data.block_pos, &new.block, flags).await {
                     error!("unknown magic block {}", new.block);
                 }
                 if !new.contents.is_empty() {
