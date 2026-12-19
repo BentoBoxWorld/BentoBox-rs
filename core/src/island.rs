@@ -52,12 +52,6 @@ impl Island {
         self.members.get(player).copied().unwrap_or(RanksManager::VISITOR_RANK)
     }
 
-    /// True if `player` may do what `flag` guards here.
-    pub fn is_allowed(&self, player: &PlayerId, flag: crate::flags::Flag) -> bool {
-        let needed = self.flags.get(flag.id()).copied().unwrap_or_else(|| flag.default_rank());
-        self.rank_of(player) >= needed
-    }
-
     /// The team: the owner and everyone of member rank and above. Trusted and coop
     /// players have a rank here but are not in the team.
     pub fn team(&self) -> impl Iterator<Item = &PlayerId> {

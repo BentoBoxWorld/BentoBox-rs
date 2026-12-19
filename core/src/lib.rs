@@ -25,6 +25,7 @@ pub mod storage;
 pub mod templates;
 pub mod text;
 pub mod types;
+pub mod world_flags;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -36,7 +37,7 @@ pub use bosses::{BOSS_TICKS, BossSpec, Hurt, MobId, MobSpec, MobState};
 pub use addons::{Addon, AddonSet, NoAddon};
 pub use commands::{Action, CommandCall, CommandSpec, Completes, EXTRA_PERMISSIONS, Fail, RankChange, Root};
 pub use effects::{Effect, set_biome_around};
-pub use flags::Flag;
+pub use flags::{Flag, FlagKind, Mode};
 pub use gamemode::{BreakOutcome, ChestItem, Env, GameMode, Replacement, WorldSettings};
 pub use island::Island;
 pub use islands_manager::IslandsManager;

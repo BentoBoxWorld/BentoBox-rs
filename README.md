@@ -25,16 +25,23 @@ commands do not exist yet.
   `resetflags`, `resetname`, `version`, `team add|kick|setowner|disband`, `help`. All but `tp` and
   `settings` also work from the console.
 - OneBlock commands: `/ob count`, `/ob phases`, `/oba setcount`.
-- Protection: break, place, bucket and block-use flags by rank inside the island's
-  protected area; the magic block cannot fall, be pushed by pistons or be blown up.
+- Protection: 40 of Java BentoBox's protection flags by rank inside the island's
+  protected area (breaking, placing, buckets, containers and work blocks, doors, redstone,
+  hurting animals, monsters and villagers, dropping items), PVP as an island setting,
+  and island locking; the magic block cannot fall, be pushed by pistons or be blown up.
 - Players who die in the game world respawn on their island.
 - Locales: Java BentoBox's and AOneBlock's YAML locale files, in MiniMessage, for every
   language they ship. Each player gets their client's language, falling back to en-US.
 - Islands are stored as JSON, one file per island.
 
 - The magic block is marked by glyphs drifting into it and sparks when it is hit.
-- The settings menu (`/ob settings`): each protection flag as an item; a click changes
-  the lowest rank allowed. `/ob phases` is a menu too.
+- The settings menu (`/ob settings`), laid out by Java's `settings_panel.yml`: protection
+  and settings tabs, basic, advanced and expert modes, the lock, and who may change
+  settings. A click changes the lowest rank allowed or turns a setting on or off; an
+  admin's shift-click hides a flag from players. `/oba settings` is the world's panel
+  (`admin_settings_panel.yml`): world settings, what is allowed outside islands, and the
+  defaults for islands. The config's `flags`, `default-island-flags`,
+  `default-island-settings` and `hidden-flags` give the starting values. `/ob phases` is a menu too.
 - Progress through the phase in a bar across the top of the screen and above the hotbar
   (`/ob bossbar` and `/ob actionbar` turn them off for a player), and `/ob setcount` to go
   back to a count the island has reached, also by clicking a phase in `/ob phases`.
@@ -84,7 +91,7 @@ money, removing blocks and mobs, biome and advancement requirements, statistics 
 item or mob, and the history log; Warps' `PLACE_WARP` flag (team members may place signs), warps in other worlds and on
 maps, and turning an old sign red when a new one replaces it; Level's top ten by day, week and month, its detail, donation and value panels, death
 penalties, underwater multiplier, chest contents, nether and end, and custom formulas; the
-the settings menu's other tabs (island and world settings);
+most of the 150 flags (see the roadmap), command ranks;
 most admin commands.
 
 ## Commands

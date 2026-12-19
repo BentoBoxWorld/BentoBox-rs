@@ -260,7 +260,20 @@ fn blocks_map_to_the_flag_that_guards_their_use() {
     let ids: std::collections::HashSet<_> = Flag::ALL.iter().map(|f| f.id()).collect();
     assert_eq!(ids.len(), Flag::ALL.len());
     let bb = bentobox(Arc::new(MemoryStorage::default()));
+    assert_eq!(flag("minecraft:enchanting_table"), Some(Flag::Enchanting));
+    assert_eq!(flag("minecraft:red_candle"), Some(Flag::Candles));
+    assert_eq!(flag("minecraft:candle_cake"), Some(Flag::Cake));
+    assert_eq!(flag("minecraft:potted_poppy"), Some(Flag::FlowerPot));
+    assert_eq!(flag("minecraft:oak_hanging_sign"), Some(Flag::SignEditing));
+    assert_eq!(Flag::for_hurting("minecraft:cow"), Some(Flag::HurtAnimals));
+    assert_eq!(Flag::for_hurting("zombie"), Some(Flag::HurtMonsters));
+    assert_eq!(Flag::for_hurting("minecraft:villager"), Some(Flag::HurtVillagers));
+    assert_eq!(Flag::for_hurting("minecraft:armor_stand"), None);
     for f in Flag::ALL {
+        assert!(bb.locales.has(&format!("protection.flags.{}.name", f.id())), "{} has no name", f.id());
+        if f.kind() != crate::FlagKind::Protection || f.mode() == crate::Mode::TopRow {
+            continue;
+        }
         assert!(bb.locales.has(&format!("protection.flags.{}.hint", f.id())), "{} has no hint", f.id());
     }
 }
@@ -811,10 +824,17 @@ fn the_settings_panel_shows_each_flag_and_a_click_changes_its_rank() {
     assert_eq!((at(1).icon.as_str(), text::to_plain(&at(1).name), at(1).glow), ("minecraft:shield", "Protection".to_string(), true));
     assert_eq!((at(8).icon.as_str(), at(8).id.as_str()), ("minecraft:tnt", "reset"));
     assert_eq!(text::to_plain(&at(9).name), "All containers");
-    assert_eq!(shown().items.iter().filter(|i| Flag::ALL.iter().any(|f| f.id() == i.id)).count(), Flag::ALL.len());
     assert_eq!((at(0).icon.as_str(), at(0).name.as_str(), at(0).id.as_str()), ("minecraft:light_blue_stained_glass_pane", " ", ""));
-    // Nothing this framework lacks is shown: the settings tab, the mode switch, paging.
-    assert!([2, 4, 5, 7, 46, 52].iter().all(|slot| at(*slot).id.is_empty() && at(*slot).icon.ends_with("glass_pane")));
+    // The top row: the settings tab, who may change settings, the lock, and the mode.
+    assert_eq!((text::to_plain(&at(2).name), at(2).id.as_str(), at(2).glow), ("Settings".to_string(), "tab:SETTING", false));
+    assert_eq!((at(4).id.as_str(), at(5).id.as_str()), ("CHANGE_SETTINGS", "LOCK"));
+    assert_eq!((at(7).icon.as_str(), text::to_plain(&at(7).name), at(7).id.as_str()), ("minecraft:iron_ingot", "Basic Settings".to_string(), "mode"));
+    assert!(text::to_plain(at(7).lore.last().unwrap()).contains("Click to switch to the Advanced Settings"), "{:?}", at(7).lore);
+    // Basic mode shows the basic flags, on one page.
+    let listed = || shown().items.iter().filter(|i| i.slot >= 9 && Flag::by_id(&i.id).is_some()).count();
+    let of_mode = |mode: Mode| Flag::ALL.iter().filter(|f| f.kind() == FlagKind::Protection && f.mode() <= mode).count();
+    assert_eq!(listed(), of_mode(Mode::Basic));
+    assert!([46, 52].iter().all(|slot| at(*slot).id.is_empty() && at(*slot).icon.ends_with("glass_pane")));
     assert_eq!(item("Break blocks").icon, "minecraft:stone_pickaxe");
     assert!(lore("Break blocks").ends_with("Allowed for:|- Visitor|- Coop|- Trusted|- Member|- Sub-Owner|- Owner"), "{}", lore("Break blocks"));
     let has = |line: &str| item("Break blocks").lore.contains(&line.to_string());
@@ -840,11 +860,31 @@ fn the_settings_panel_shows_each_flag_and_a_click_changes_its_rank() {
 
     // Only the owner changes settings: Bob looking at Alice's panel cannot.
     let panel = shown();
-    block_on(bb.open_panel(&platform, &bob, panel));
+    block_on(bb.open_panel(&platform, &bob, panel.clone()));
     assert!(bb.panel_click(&platform, &bob.id(), item("Break blocks").slot, Click::Left));
     platform.run_ticks();
     assert_eq!(rank(), Some(RanksManager::TRUSTED_RANK));
     assert_eq!(bob.last_message(), "Your rank is not high enough to do that! (Trusted)");
+    // Unless the island lets his rank: the owner sets who may change settings, from
+    // member up, and only the owner.
+    let lore = |name: &str| item(name).lore.iter().map(|l| text::to_plain(l)).collect::<Vec<_>>().join("|");
+    assert!(lore("Change Settings").ends_with("- Member|- Sub-Owner|- Owner"), "{}", lore("Change Settings"));
+    run(&bb, &platform, &alice, &["team", "untrust", "bob"]);
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    click(&alice, "Change Settings", Click::Right);
+    click(&alice, "Change Settings", Click::Right);
+    let island = || bb.islands.lock().unwrap().island_of("Test", &alice.id()).cloned().unwrap();
+    assert_eq!(island().flags.get("CHANGE_SETTINGS"), Some(&RanksManager::MEMBER_RANK));
+    block_on(bb.open_panel(&platform, &bob, panel.clone()));
+    assert!(bb.panel_click(&platform, &bob.id(), item("Break blocks").slot, Click::Left));
+    platform.run_ticks();
+    assert_eq!(rank(), Some(RanksManager::MEMBER_RANK));
+    assert!(bb.panel_click(&platform, &bob.id(), item("Change Settings").slot, Click::Left));
+    platform.run_ticks();
+    assert_eq!(bob.last_message(), "Your rank is not high enough to do that! (Member)");
+    assert_eq!(island().flags.get("CHANGE_SETTINGS"), Some(&RanksManager::MEMBER_RANK));
     // With no panel open a click is nobody's business.
     bb.panel_closed(&bob.id());
     assert!(!bb.panel_click(&platform, &bob.id(), 0, Click::Left));
@@ -1108,4 +1148,193 @@ fn every_shipped_language_loads_and_players_hear_their_own() {
         }
     }
     assert_eq!(bad, known_bad);
+}
+
+#[test]
+fn the_settings_panel_has_modes_tabs_and_settings() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    run(&bb, &platform, &alice, &["settings"]);
+    let shown = || platform.panels.borrow()[&alice.id()].clone();
+    let click = |id: &str, click: Click| {
+        let slot = shown().items.iter().find(|i| i.id == id).unwrap_or_else(|| panic!("no {id}")).slot;
+        assert!(bb.panel_click(&platform, &alice.id(), slot, click));
+        platform.run_ticks();
+    };
+    let listed = || shown().items.iter().filter(|i| i.slot >= 9 && Flag::by_id(&i.id).is_some()).count();
+    let has = |id: &str| shown().items.iter().any(|i| i.id == id);
+    let protection = |mode: Mode| Flag::ALL.iter().filter(|f| f.kind() == FlagKind::Protection && f.mode() <= mode).count();
+
+    // Each click on the mode shows more: basic, advanced, expert, and round again.
+    assert!(has("BREAK_BLOCKS") && !has("LEVER") && !has("BED"));
+    click("mode", Click::Left);
+    assert!(has("LEVER") && !has("BED"));
+    assert_eq!(listed(), protection(Mode::Advanced));
+    click("mode", Click::Right);
+    // Expert has more flags than a page holds: the rest are a page on.
+    assert_eq!((listed(), shown().context.ends_with("|PROTECTION|0")), (36, true));
+    click("page:1", Click::Left);
+    assert_eq!(listed(), protection(Mode::Expert) - 36);
+    assert!(shown().context.ends_with("|PROTECTION|1") && has("page:0") && !has("page:2"));
+    click("mode", Click::Left);
+    assert_eq!(listed(), protection(Mode::Basic));
+
+    // The settings tab has what is on or off for the island.
+    click("tab:SETTING", Click::Left);
+    assert_eq!((text::to_plain(&shown().title), listed()), ("Settings".to_string(), 1));
+    let pvp = || shown().items.into_iter().find(|i| i.id == "PVP_OVERWORLD").unwrap();
+    let lore = || pvp().lore.iter().map(|l| text::to_plain(l)).collect::<Vec<_>>().join("|");
+    assert_eq!((pvp().icon.as_str(), text::to_plain(&pvp().name)), ("minecraft:arrow", "Overworld PVP".to_string()));
+    assert!(lore().ends_with("Click to toggle.||Current setting: Disabled"), "{}", lore());
+    // Fighting is off until the island turns it on, and everyone there is told.
+    let on = BlockPos::new(1, 121, 0);
+    assert_eq!(bb.check_hurt("test_world", on, &bob.id(), "en_us", true, "minecraft:player").unwrap_err(), "<red>PVP disabled in the Overworld</red>");
+    *bob.at.borrow_mut() = Some(("test_world".into(), [3.5, 121.0, 0.5]));
+    click("PVP_OVERWORLD", Click::Left);
+    assert!(lore().ends_with("Current setting: Active"), "{}", lore());
+    assert!(bob.heard().contains("The PVP in the Overworld has been enabled."), "{}", bob.heard());
+    assert_eq!(bb.check_hurt("test_world", on, &bob.id(), "en_us", false, "player"), Ok(()));
+    assert_eq!(bb.check_hurt("world", on, &bob.id(), "en_us", false, "player"), Ok(()), "other worlds are not our business");
+    // It cannot be turned straight off again.
+    click("PVP_OVERWORLD", Click::Left);
+    assert_eq!(alice.last_message(), "Setting is on cooldown");
+    assert!(bb.check_hurt("test_world", on, &bob.id(), "en_us", false, "player").is_ok());
+
+    // Mobs: visitors may fight monsters, and animals and villagers are the team's.
+    assert_eq!(bb.check_hurt("test_world", on, &bob.id(), "en_us", false, "minecraft:zombie"), Ok(()));
+    assert!(bb.check_hurt("test_world", on, &bob.id(), "en_us", false, "minecraft:cow").unwrap_err().contains("Island protected"));
+    assert_eq!(bb.check_hurt("test_world", on, &alice.id(), "en_us", false, "minecraft:cow"), Ok(()));
+    assert_eq!(bb.check_hurt("test_world", on, &bob.id(), "en_us", true, "minecraft:villager"), Ok(()), "operators may");
+    assert_eq!(bb.check("test_world", on, &bob.id(), "en_us", false, Flag::ItemDrop), Ok(()));
+
+    // The reset button puts everything back.
+    click("reset", Click::Left);
+    assert!(bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().flags.is_empty());
+}
+
+#[test]
+fn a_locked_island_sends_visitors_away() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let visit = |player: &FakePlayer| *player.at.borrow_mut() = Some(("test_world".into(), [3.5, 121.0, 0.5]));
+    let on_alices = |player: &FakePlayer| {
+        let (_, at) = player.at.borrow().clone().unwrap();
+        bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().on_island(at[0].floor() as i32, at[2].floor() as i32)
+    };
+    visit(&bob);
+    block_on(bb.ambient(&platform));
+    platform.run_ticks();
+    assert!(on_alices(&bob), "visitors are welcome until the island is locked");
+
+    // The lock goes from visitors up to members, and back round.
+    run(&bb, &platform, &alice, &["settings"]);
+    let shown = || platform.panels.borrow()[&alice.id()].clone();
+    let lock = || shown().items.into_iter().find(|i| i.id == "LOCK").unwrap();
+    let lore = || lock().lore.iter().map(|l| text::to_plain(l)).collect::<Vec<_>>().join("|");
+    assert_eq!((lock().icon.as_str(), text::to_plain(&lock().name)), ("minecraft:tripwire_hook", "Lock island".to_string()));
+    assert!(lore().ends_with("- Visitor|- Coop|- Trusted|- Member"), "{}", lore());
+    for _ in 0..3 {
+        assert!(bb.panel_click(&platform, &alice.id(), lock().slot, Click::Left));
+        platform.run_ticks();
+    }
+    let island = || bb.islands.lock().unwrap().island_of("Test", &alice.id()).cloned().unwrap();
+    assert_eq!(island().flags.get("LOCK"), Some(&RanksManager::MEMBER_RANK));
+    assert!(bb.locked_out(&island(), &bob.id()) && !bb.locked_out(&island(), &alice.id()));
+    block_on(bb.ambient(&platform));
+    platform.run_ticks();
+    assert!(bob.heard().contains("This island is locked!"), "{}", bob.heard());
+    assert!(!on_alices(&bob), "sent home");
+    // The owner stays, and so does someone allowed to be on locked islands.
+    visit(&alice);
+    let admin = platform.join_admin("admin");
+    visit(&admin);
+    block_on(bb.ambient(&platform));
+    block_on(bb.ambient(&platform));
+    platform.run_ticks();
+    assert!(on_alices(&alice) && on_alices(&admin));
+    assert_eq!(admin.heard().matches("This island is locked, but you have permission to bypass.").count(), 1, "{}", admin.heard());
+    // One more click and it is open again.
+    assert!(bb.panel_click(&platform, &alice.id(), lock().slot, Click::Left));
+    platform.run_ticks();
+    assert_eq!(island().flags.get("LOCK"), Some(&RanksManager::VISITOR_RANK));
+    assert!(!bb.locked_out(&island(), &bob.id()));
+}
+
+#[test]
+fn admins_hide_flags_and_set_the_worlds_settings() {
+    let (bb, platform, alice, bob, storage) = two_islands();
+    let boss = platform.join_admin("boss");
+    let shown = |player: &FakePlayer| platform.panels.borrow()[&player.id()].clone();
+    let click = |player: &FakePlayer, id: &str, click: Click| {
+        let slot = shown(player).items.iter().find(|i| i.id == id).unwrap_or_else(|| panic!("no {id}")).slot;
+        assert!(bb.panel_click(&platform, &player.id(), slot, click));
+        platform.run_ticks();
+    };
+    let has = |player: &FakePlayer, id: &str| shown(player).items.iter().any(|i| i.id == id);
+
+    // A shift-click by an admin hides a flag from players. Players' shift-clicks do nothing.
+    run(&bb, &platform, &alice, &["settings"]);
+    click(&alice, "ANVIL", Click::ShiftLeft);
+    assert!(!bb.is_hidden(Flag::Anvil));
+    admin(&bb, &platform, &boss, &["settings", "alice"]);
+    click(&boss, "ANVIL", Click::ShiftLeft);
+    assert!(bb.is_hidden(Flag::Anvil));
+    let anvil = shown(&boss).items.into_iter().find(|i| i.id == "ANVIL").unwrap();
+    assert!(anvil.glow && anvil.lore.iter().any(|l| text::to_plain(l) == "Curse of Vanishing"), "admins still see it, marked");
+    run(&bb, &platform, &alice, &["settings"]);
+    assert!(!has(&alice, "ANVIL") && has(&alice, "BREAK_BLOCKS"));
+    // The flag still works, and what was hidden stays hidden after a restart.
+    assert!(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", false, Flag::Anvil).is_err());
+    assert!(bentobox(storage.clone()).is_hidden(Flag::Anvil));
+    click(&boss, "ANVIL", Click::ShiftLeft);
+    assert!(!bb.is_hidden(Flag::Anvil));
+
+    // With no player named the admin gets the world's settings.
+    admin(&bb, &platform, &boss, &["settings"]);
+    assert_eq!(shown(&boss).context, "|WORLD_SETTING|0");
+    assert_eq!(text::to_plain(&shown(&boss).title), "BentoBox Settings");
+    assert!(has(&boss, "tab:WORLD_DEFAULTS") && has(&boss, "tab:ISLAND_DEFAULTS") && !has(&boss, "tab:PROTECTION") && !has(&boss, "reset"));
+    // Expert mode shows where players respawn; turned off, the server decides.
+    click(&boss, "mode", Click::Left);
+    click(&boss, "mode", Click::Left);
+    assert!(bb.respawn_point("test_world", &alice.id()).is_some());
+    click(&boss, "ISLAND_RESPAWN", Click::Left);
+    assert!(!bb.world_flag(Flag::IslandRespawn) && bb.respawn_point("test_world", &alice.id()).is_none());
+    click(&boss, "ISLAND_RESPAWN", Click::Left);
+    assert!(bb.respawn_point("test_world", &alice.id()).is_some());
+
+    // Outside islands nothing is allowed until an admin says so.
+    let outside = BlockPos::new(5000, 120, 0);
+    assert!(bb.check("test_world", outside, &bob.id(), "en_us", false, Flag::PlaceBlocks).is_err());
+    click(&boss, "tab:WORLD_DEFAULTS", Click::Left);
+    click(&boss, "PLACE_BLOCKS", Click::Left);
+    assert_eq!(bb.check("test_world", outside, &bob.id(), "en_us", false, Flag::PlaceBlocks), Ok(()));
+    assert!(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", false, Flag::PlaceBlocks).is_err(), "islands keep their own");
+
+    // The defaults are for islands that have not chosen: Alice has, Bob has not.
+    run(&bb, &platform, &alice, &["settings"]);
+    click(&alice, "DOOR", Click::Right);
+    let door = |owner: &FakePlayer| {
+        let island = bb.islands.lock().unwrap().island_of("Test", &owner.id()).cloned().unwrap();
+        bb.flag_value(&island, Flag::Door)
+    };
+    assert_eq!((door(&alice), door(&bob)), (RanksManager::TRUSTED_RANK, RanksManager::MEMBER_RANK));
+    click(&boss, "mode", Click::Left); // back to basic, where doors are on the first page
+    click(&boss, "tab:ISLAND_DEFAULTS", Click::Left);
+    assert!(has(&boss, "LOCK") && has(&boss, "CHANGE_SETTINGS") && has(&boss, "PVP_OVERWORLD"));
+    click(&boss, "DOOR", Click::Left);
+    click(&boss, "PVP_OVERWORLD", Click::Left);
+    assert_eq!((door(&alice), door(&bob)), (RanksManager::TRUSTED_RANK, RanksManager::SUB_OWNER_RANK));
+    assert!(bb.check_hurt("test_world", BlockPos::new(1, 121, 0), &bob.id(), "en_us", false, "player").is_ok());
+    // Players cannot get at the world's settings.
+    let panel = shown(&boss);
+    block_on(bb.open_panel(&platform, &bob, panel));
+    click(&bob, "DOOR", Click::Left);
+    assert_eq!(door(&bob), RanksManager::SUB_OWNER_RANK);
+    assert!(bob.last_message().starts_with("Your rank is not high enough"), "{}", bob.last_message());
+    // The config gives the starting values.
+    let mut world = WorldSettings { world_name: "test_world".into(), ..Default::default() };
+    world.default_island_flags.insert("DOOR".into(), 0);
+    world.hidden_flags.push("BED".into());
+    world.flags.insert("ISLAND_RESPAWN".into(), false);
+    let text = toml::to_string(&world).unwrap();
+    assert_eq!(crate::gamemode::parse_config::<WorldSettings>(&text).unwrap(), world);
 }

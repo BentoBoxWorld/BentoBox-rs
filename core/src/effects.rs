@@ -151,6 +151,21 @@ impl<G: GameMode> BentoBox<G> {
                 self.send_away(platform, &player).await;
                 continue;
             }
+            // So is one the island is locked to.
+            if self.locked_out(&island, &player.id()) && island.on_island(at[0].floor() as i32, at[2].floor() as i32) {
+                if player.has_permission(&self.permission_node("mod.bypasslock")).await {
+                    // Told once, when they arrive.
+                    if self.lock_bypassed.lock().unwrap().insert(player.id()) {
+                        self.tell(&player, "protection.locked-island-bypass", &[]);
+                    }
+                } else {
+                    self.tell(&player, "protection.locked", &[]);
+                    self.send_away(platform, &player).await;
+                    continue;
+                }
+            } else {
+                self.lock_bypassed.lock().unwrap().remove(&player.id());
+            }
             let chunk = (island.center.x >> 4, island.center.z >> 4);
             if seen.insert(island.unique_id.clone()) {
                 if world.chunks_loaded(chunk, chunk) {

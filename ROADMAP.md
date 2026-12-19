@@ -21,24 +21,26 @@ missing the item is done as far as it can be and the gap goes in the Pumpkin bug
 | 2 | **Level and Top Ten** | Done: level from `blockconfig.yml`, `level`, `top`, `value`, the admin commands, OneBlock's level requirement. Left for Tier 2: top ten by day, week and month; detail, value and donation panels; death penalty; underwater multiplier; chest contents; nether and end; custom formulas; `admin level setvalue` and `stats`. |
 | 3 | **Welcome Warp Signs** | Done: warp signs, `warp`, `warps` and its panel, `togglewarp`, level restriction, sign protection. Left: the `PLACE_WARP` flag (comes with full settings), reddening a replaced sign, warps in other worlds, player heads with skins. |
 | 4 | **Challenges** | Done: Java's `default.json`, the challenges and how-many-times panels, all four challenge types, rewards, repeats, levels and waivers, cool downs, admin complete, reset, show and reload. Left for Tier 2: the admin panels for editing challenges, team challenges, money, removing blocks and mobs, biome and advancement requirements, statistics about one item or mob, the web library, history. |
-| 5 | **Full settings** | All three kinds of flag (protection, island settings, world settings) with their own tabs; `LOCK` and `CHANGE_SETTINGS`; hiding flags by shift-click; the basic, advanced and expert modes; default flags and hidden flags in the config; `COMMAND_RANKS` and its panel; the admin world settings panel. Java has 150 flags and this has 17: they are added in the groups below as their events allow. |
+| 5 | **Full settings** | Done: the three kinds of flag (protection, island settings, world settings) on their own tabs; `LOCK` and `CHANGE_SETTINGS`; hiding flags by shift-click; the basic, advanced and expert modes; default flags, world flags and hidden flags in the config; the admin world settings panel (`settings` with no player) with world settings, world protections and island defaults. 42 of Java's 150 flags so far. Left: the flags below, `COMMAND_RANKS` and its panel, sub-flags (`CONTAINER` covers all containers at once), typing "confirm" before a reset. |
 
-Flags, in the order they will be added:
+The world's settings changed in the panel are saved in the database (`WorldFlags`), not
+written back to the config, and win over it. Islands keep only the flags they changed, so
+a new island default reaches every island that has not chosen for itself; Java copies the
+defaults into an island when it is made.
 
-1. Containers and work blocks: chest, barrel, hopper, dispenser, dropper, shulker box,
-   trapped chest, composter, flower pot, crafter, enchanting, cartography, grindstone,
-   smithing, stonecutting, loom, lectern, bookshelf, ender chest, cake, hive, redstone,
-   pressure plate, sculk.
-2. Entities: hurt animals, monsters, villagers and tamed animals; breeding, shearing,
-   milking, leash, name tag, riding, trading, armor stands, item frames, minecarts, boats,
-   allay, scooping.
-3. Items and movement: item drop and pickup, experience pickup, eggs, potions, ender pearl,
-   chorus fruit, elytra, fishing, spawn eggs, flint and steel, fire extinguish, crop
-   trample, harvest, planting, sign editing, dye.
-4. Island settings: PvP in each dimension, animal and monster spawning, fire, leaf decay,
-   TNT and creeper damage, enderman griefing, piston push, liquids leaving the island.
-5. World settings: invincible visitors, visitor keep inventory, island respawn, offline
-   redstone and growth, enter and exit messages, mob limits, remove mobs on teleport.
+Flags still to add, as the server's events allow:
+
+1. Blocks: ender chest, pressure plates, sculk, turtle eggs, crop trampling, harvesting and
+   planting, item frames, the separate container flags (chest, barrel, hopper, ...).
+2. Entities: tamed animals, breeding, shearing, milking, leash, name tag, riding, trading,
+   armor stands, minecarts, boats, allay, scooping.
+3. Items and movement: item pickup, experience pickup, eggs, potions, ender pearl, chorus
+   fruit, elytra, fishing, spawn eggs, flint and steel, fire extinguish, dye.
+4. Island settings: fire, leaf decay, TNT and creeper damage, enderman griefing, piston
+   push, liquids leaving the island. Animal and monster spawning need the server to say
+   why a mob spawned (see `PUMPKIN-BUGS`).
+5. World settings: invincible visitors, visitor keep inventory, offline redstone and
+   growth, enter and exit messages, mob limits, remove mobs on teleport.
 
 ## Tier 2: the rest of the framework
 

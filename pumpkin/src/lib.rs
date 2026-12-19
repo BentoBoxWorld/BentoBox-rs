@@ -25,7 +25,7 @@ use pumpkin_plugin_api::events::{
     BlockPlaceEvent, EntityChangeBlockEvent, EntityExplodeEvent, EventHandler, EventPriority, EventRef,
     PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
     PlayerSpawnLocationEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, PlayerDeathEvent,
-    InventoryClickEvent, InventoryCloseEvent, SignChangeEvent,
+    InventoryClickEvent, InventoryCloseEvent, PlayerDropItemEvent, SignChangeEvent,
 };
 use pumpkin_plugin_api::host::common::ClickType;
 use pumpkin_plugin_api::host::gui::Gui;
@@ -234,7 +234,7 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
         )*};
     }
     protect!(
-        BlockPlaceEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, BlockExplodeEvent,
+        EntityDamageByEntityEvent, PlayerDropItemEvent, BlockPlaceEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, BlockExplodeEvent,
         EntityExplodeEvent, BlockPistonExtendEvent, BlockPistonRetractEvent
     );
 
@@ -1347,6 +1347,41 @@ impl<G: GameMode> EventHandler<PlayerInteractEvent> for Protection<G> {
         let Some(flag) = Flag::for_use_of(&data.block) else { return };
         let world = data.player.get_world().get_name();
         if !data.cancelled && self.refused(&data.player, &world, pos, flag) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<PlayerDropItemEvent> for Protection<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerDropItemEvent>) {
+        let Ok(data) = event.get() else { return };
+        let (x, y, z) = data.player.get_position();
+        let at = HostPos { x: x.floor() as i32, y: y.floor() as i32, z: z.floor() as i32 };
+        if !data.cancelled && self.refused(&data.player, &data.player.get_world().get_name(), at, Flag::ItemDrop) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+/// Hurting mobs is for the ranks the island allows, and hurting players for islands with
+/// PVP on. Bosses look after themselves.
+impl<G: GameMode> EventHandler<EntityDamageByEntityEvent> for Protection<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, EntityDamageByEntityEvent>) {
+        let Ok(data) = event.get() else { return };
+        if data.cancelled || self.bentobox.is_boss(data.entity_id) {
+            return;
+        }
+        // A player, or what a player shot or threw.
+        let uuid = data.shooter_uuid.or_else(|| data.target_world.get_entity_by_id(data.damager_id).map(|e| e.get_uuid()));
+        let Some(player) = uuid.and_then(|uuid| server.get_player_by_uuid(uuid)) else { return };
+        let Some(target) = data.target_world.get_entity_by_id(data.entity_id) else { return };
+        let kind = snake_case(&format!("{:?}", target.get_type()));
+        let (x, y, z) = target.get_position();
+        let at = BlockPos::new(x.floor() as i32, y.floor() as i32, z.floor() as i32);
+        let bypass = !matches!(player.get_permission_level(), PermissionLevel::Zero | PermissionLevel::One);
+        let id = PlayerId(player.get_id().to_string());
+        if let Err(message) = self.bentobox.check_hurt(&data.target_world.get_name(), at, &id, &player.get_locale(), bypass, &kind) {
+            player.show_actionbar(text(&message));
             let _ = event.update(|e| e.cancelled = true);
         }
     }

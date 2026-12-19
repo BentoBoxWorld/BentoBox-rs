@@ -42,6 +42,18 @@ pub struct WorldSettings {
     /// The game mode players are put in when they start an island or join a team:
     /// SURVIVAL, CREATIVE, ADVENTURE or SPECTATOR.
     pub default_game_mode: String,
+    /// World settings by flag id, such as `ISLAND_RESPAWN = true`, and the protection
+    /// flags allowed outside islands. Flags left out keep their usual value.
+    pub flags: std::collections::BTreeMap<String, bool>,
+    /// The lowest rank allowed by a protection flag on islands that have not set their
+    /// own, by flag id: 0 visitor, 200 coop, 400 trusted, 500 member, 900 sub-owner, 1000
+    /// owner.
+    pub default_island_flags: std::collections::BTreeMap<String, i32>,
+    /// Whether a setting is on for islands that have not set their own, by flag id.
+    pub default_island_settings: std::collections::BTreeMap<String, bool>,
+    /// The flags players are not shown in the settings panel. Admins see them, and hide
+    /// and show flags with a shift-click there.
+    pub hidden_flags: Vec<String>,
 }
 
 impl Default for WorldSettings {
@@ -62,6 +74,10 @@ impl Default for WorldSettings {
             name_max_length: 20,
             name_uniqueness: false,
             default_game_mode: "SURVIVAL".into(),
+            flags: Default::default(),
+            default_island_flags: Default::default(),
+            default_island_settings: Default::default(),
+            hidden_flags: Vec::new(),
         }
     }
 }

@@ -36,6 +36,14 @@ pub struct BentoBox<G: GameMode> {
     pub(crate) bosses: Mutex<crate::bosses::Bosses>,
     /// The islands whose status bar is on show.
     pub(crate) status_bars: Mutex<std::collections::HashSet<String>>,
+    /// What admins changed about the world's flags. See [`crate::world_flags`].
+    pub(crate) world_flags: std::sync::RwLock<crate::world_flags::WorldFlags>,
+    /// How much of the settings panel each player has asked to see.
+    pub(crate) settings_modes: Mutex<HashMap<PlayerId, crate::flags::Mode>>,
+    /// When each island last changed a setting that has a cool down, by island and flag.
+    pub(crate) setting_changes: Mutex<HashMap<(String, &'static str), std::time::Instant>>,
+    /// Players on a locked island who were told that they may be there.
+    pub(crate) lock_bypassed: Mutex<HashSet<PlayerId>>,
     /// The addons that run with the game mode.
     pub addons: G::Addons,
     /// The layouts of panels.
@@ -49,7 +57,10 @@ pub struct BentoBox<G: GameMode> {
 /// Java BentoBox's locale files, unchanged.
 static CORE_LOCALES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales");
 /// The framework's panel templates, from Java BentoBox.
-static CORE_PANELS: [(&str, &str); 1] = [("settings_panel", include_str!("../panels/settings_panel.yml"))];
+static CORE_PANELS: [(&str, &str); 2] = [
+    ("settings_panel", include_str!("../panels/settings_panel.yml")),
+    ("admin_settings_panel", include_str!("../panels/admin_settings_panel.yml")),
+];
 /// Messages only BentoBox-rs has.
 static CORE_LOCALES_RS: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales-rs");
 
@@ -143,6 +154,10 @@ impl<G: GameMode> BentoBox<G> {
             panels: Default::default(),
             templates,
             status_bars: Default::default(),
+            world_flags: std::sync::RwLock::new(Self::load_world_flags(&*storage, game_mode.name())),
+            settings_modes: Default::default(),
+            lock_bypassed: Default::default(),
+            setting_changes: Default::default(),
             storage: storage.clone(),
             players: Mutex::new(players),
             invites: Mutex::new(HashMap::new()),
@@ -329,10 +344,29 @@ impl<G: GameMode> BentoBox<G> {
         };
         match self.island_at(world, pos) {
             Some(island) if island.on_island(pos.x, pos.z) => {
-                if island.is_allowed(player, flag) { Ok(()) } else { refusal("protection.protected") }
+                if self.allowed(&island, player, flag) { Ok(()) } else { refusal("protection.protected") }
             }
+            _ if self.world_flag(flag) => Ok(()),
             _ => refusal("protection.world-protected"),
         }
+    }
+
+    /// Whether `player` may hurt a `kind` of mob, or another player, at `pos`: `Ok`, or
+    /// the message to show them. Mobs are guarded by the `HURT_` protection flags;
+    /// players by the island's PVP setting, which nobody bypasses.
+    pub fn check_hurt(&self, world: &str, pos: BlockPos, player: &PlayerId, language: &str, bypass: bool, kind: &str) -> Result<(), String> {
+        if world != self.game_mode.settings().world_name {
+            return Ok(());
+        }
+        if kind.strip_prefix("minecraft:").unwrap_or(kind) != "player" {
+            return Flag::for_hurting(kind).map_or(Ok(()), |flag| self.check(world, pos, player, language, bypass, flag));
+        }
+        let flag = Flag::PvpOverworld;
+        let on = match self.island_at(world, pos) {
+            Some(island) if island.on_island(pos.x, pos.z) => self.setting_on(&island, flag),
+            _ => self.island_default(flag) >= crate::flags::ON,
+        };
+        if on { Ok(()) } else { Err(self.tr(language, &format!("protection.flags.{}.hint", flag.id()), &[])) }
     }
 
     /// Takes fixed blocks out of a list of blocks about to be destroyed or moved. Returns
@@ -385,7 +419,7 @@ impl<G: GameMode> BentoBox<G> {
     /// Where a player who died in `died_in` should respawn: on their island, if they died
     /// in the game mode's world and have one. `None` leaves the server's choice alone.
     pub fn respawn_point(&self, died_in: &str, player: &PlayerId) -> Option<(String, [f64; 3])> {
-        if died_in != self.game_mode.settings().world_name {
+        if died_in != self.game_mode.settings().world_name || !self.world_flag(Flag::IslandRespawn) {
             return None;
         }
         let islands = self.islands.lock().unwrap();

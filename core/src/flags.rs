@@ -1,8 +1,57 @@
-//! Protection flags: what a player of a given rank may do on an island.
+//! Flags: what a player of a given rank may do on an island (protection flags), what
+//! happens on an island (settings), and what happens in the whole world (world settings).
+//! Ids, icons, modes and defaults are Java BentoBox's.
 
 use crate::ranks::RanksManager;
 
-/// A protected action. Ids match Java BentoBox's flag ids.
+/// What a flag is, which decides the tab it is on and what a click does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FlagKind {
+    /// The lowest rank allowed to do something on an island.
+    Protection,
+    /// Something that is on or off for an island.
+    Setting,
+    /// Something that is on or off for the whole world. Admins change these.
+    WorldSetting,
+}
+
+/// How much of the settings panel a player has asked to see. Basic shows the basic
+/// flags, advanced those and the advanced ones, expert all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Mode {
+    Basic,
+    Advanced,
+    Expert,
+    /// Not a mode to choose: the flags on the panel's top row, shown in every mode.
+    TopRow,
+}
+
+impl Mode {
+    pub fn next(self) -> Mode {
+        match self {
+            Mode::Basic => Mode::Advanced,
+            Mode::Advanced => Mode::Expert,
+            _ => Mode::Basic,
+        }
+    }
+
+    /// The name used in locale keys and templates.
+    pub fn id(self) -> &'static str {
+        match self {
+            Mode::Basic => "basic",
+            Mode::Advanced => "advanced",
+            Mode::Expert => "expert",
+            Mode::TopRow => "top_row",
+        }
+    }
+}
+
+/// The value a setting is saved with when it is on, and when it is off, as Java
+/// BentoBox saves them.
+pub const ON: i32 = 0;
+pub const OFF: i32 = -1;
+
+/// A flag. Ids match Java BentoBox's flag ids.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Flag {
     BreakBlocks,
@@ -22,10 +71,35 @@ pub enum Flag {
     NoteBlock,
     Jukebox,
     CraftingTable,
+    Enchanting,
+    Redstone,
+    Cake,
+    Hive,
+    Lectern,
+    Loom,
+    Cartography,
+    Stonecutting,
+    Grindstone,
+    Smithing,
+    BellRinging,
+    Composter,
+    FlowerPot,
+    DragonEgg,
+    SignEditing,
+    Candles,
+    Bookshelf,
+    HurtAnimals,
+    HurtMonsters,
+    HurtVillagers,
+    ItemDrop,
+    Lock,
+    ChangeSettings,
+    PvpOverworld,
+    IslandRespawn,
 }
 
 impl Flag {
-    pub const ALL: [Flag; 17] = [
+    pub const ALL: [Flag; 42] = [
         Flag::BreakBlocks,
         Flag::PlaceBlocks,
         Flag::Bucket,
@@ -43,9 +117,34 @@ impl Flag {
         Flag::NoteBlock,
         Flag::Jukebox,
         Flag::CraftingTable,
+        Flag::Enchanting,
+        Flag::Redstone,
+        Flag::Cake,
+        Flag::Hive,
+        Flag::Lectern,
+        Flag::Loom,
+        Flag::Cartography,
+        Flag::Stonecutting,
+        Flag::Grindstone,
+        Flag::Smithing,
+        Flag::BellRinging,
+        Flag::Composter,
+        Flag::FlowerPot,
+        Flag::DragonEgg,
+        Flag::SignEditing,
+        Flag::Candles,
+        Flag::Bookshelf,
+        Flag::HurtAnimals,
+        Flag::HurtMonsters,
+        Flag::HurtVillagers,
+        Flag::ItemDrop,
+        Flag::Lock,
+        Flag::ChangeSettings,
+        Flag::PvpOverworld,
+        Flag::IslandRespawn,
     ];
 
-    /// The id used in saved islands and in locale keys.
+    /// The id used in saved islands, in config and in locale keys.
     pub fn id(self) -> &'static str {
         match self {
             Flag::BreakBlocks => "BREAK_BLOCKS",
@@ -65,15 +164,158 @@ impl Flag {
             Flag::NoteBlock => "NOTE_BLOCK",
             Flag::Jukebox => "JUKEBOX",
             Flag::CraftingTable => "CRAFTING",
+            Flag::Enchanting => "ENCHANTING",
+            Flag::Redstone => "REDSTONE",
+            Flag::Cake => "CAKE",
+            Flag::Hive => "HIVE",
+            Flag::Lectern => "LECTERN",
+            Flag::Loom => "LOOM",
+            Flag::Cartography => "CARTOGRAPHY",
+            Flag::Stonecutting => "STONECUTTING",
+            Flag::Grindstone => "GRINDSTONE",
+            Flag::Smithing => "SMITHING",
+            Flag::BellRinging => "BELL_RINGING",
+            Flag::Composter => "COMPOSTER",
+            Flag::FlowerPot => "FLOWER_POT",
+            Flag::DragonEgg => "DRAGON_EGG",
+            Flag::SignEditing => "SIGN_EDITING",
+            Flag::Candles => "CANDLES",
+            Flag::Bookshelf => "BOOKSHELF",
+            Flag::HurtAnimals => "HURT_ANIMALS",
+            Flag::HurtMonsters => "HURT_MONSTERS",
+            Flag::HurtVillagers => "HURT_VILLAGERS",
+            Flag::ItemDrop => "ITEM_DROP",
+            Flag::Lock => "LOCK",
+            Flag::ChangeSettings => "CHANGE_SETTINGS",
+            Flag::PvpOverworld => "PVP_OVERWORLD",
+            Flag::IslandRespawn => "ISLAND_RESPAWN",
         }
     }
 
-    /// The lowest rank allowed to do this when the island has not set its own.
+    pub fn kind(self) -> FlagKind {
+        match self {
+            Flag::PvpOverworld => FlagKind::Setting,
+            Flag::IslandRespawn => FlagKind::WorldSetting,
+            _ => FlagKind::Protection,
+        }
+    }
+
+    /// The lowest mode of the settings panel that shows this flag.
+    pub fn mode(self) -> Mode {
+        match self {
+            Flag::BreakBlocks
+            | Flag::PlaceBlocks
+            | Flag::Bucket
+            | Flag::Container
+            | Flag::Furnace
+            | Flag::Door
+            | Flag::Trapdoor
+            | Flag::Gate
+            | Flag::Anvil
+            | Flag::Enchanting
+            | Flag::SignEditing
+            | Flag::HurtMonsters
+            | Flag::ItemDrop
+            | Flag::PvpOverworld => Mode::Basic,
+            Flag::Brewing
+            | Flag::Button
+            | Flag::Lever
+            | Flag::Redstone
+            | Flag::Lectern
+            | Flag::Composter
+            | Flag::FlowerPot
+            | Flag::Bookshelf
+            | Flag::HurtAnimals
+            | Flag::HurtVillagers => Mode::Advanced,
+            Flag::Lock
+            | Flag::ChangeSettings => Mode::TopRow,
+            _ => Mode::Expert,
+        }
+    }
+
+    /// The item Java BentoBox shows for the flag.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Flag::BreakBlocks => "minecraft:stone_pickaxe",
+            Flag::PlaceBlocks => "minecraft:oak_planks",
+            Flag::Bucket => "minecraft:bucket",
+            Flag::Container => "minecraft:barrel",
+            Flag::Furnace => "minecraft:furnace",
+            Flag::Brewing => "minecraft:brewing_stand",
+            Flag::Door => "minecraft:oak_door",
+            Flag::Trapdoor => "minecraft:oak_trapdoor",
+            Flag::Gate => "minecraft:oak_fence_gate",
+            Flag::Button => "minecraft:oak_button",
+            Flag::Lever => "minecraft:lever",
+            Flag::Bed => "minecraft:red_bed",
+            Flag::Anvil => "minecraft:anvil",
+            Flag::Beacon => "minecraft:beacon",
+            Flag::NoteBlock => "minecraft:note_block",
+            Flag::Jukebox => "minecraft:jukebox",
+            Flag::CraftingTable => "minecraft:crafting_table",
+            Flag::Enchanting => "minecraft:enchanting_table",
+            Flag::Redstone => "minecraft:redstone",
+            Flag::Cake => "minecraft:cake",
+            Flag::Hive => "minecraft:honey_bottle",
+            Flag::Lectern => "minecraft:lectern",
+            Flag::Loom => "minecraft:loom",
+            Flag::Cartography => "minecraft:cartography_table",
+            Flag::Stonecutting => "minecraft:stonecutter",
+            Flag::Grindstone => "minecraft:grindstone",
+            Flag::Smithing => "minecraft:smithing_table",
+            Flag::BellRinging => "minecraft:bell",
+            Flag::Composter => "minecraft:composter",
+            Flag::FlowerPot => "minecraft:flower_pot",
+            Flag::DragonEgg => "minecraft:dragon_egg",
+            Flag::SignEditing => "minecraft:dark_oak_sign",
+            Flag::Candles => "minecraft:candle",
+            Flag::Bookshelf => "minecraft:chiseled_bookshelf",
+            Flag::HurtAnimals => "minecraft:stone_sword",
+            Flag::HurtMonsters => "minecraft:wooden_sword",
+            Flag::HurtVillagers => "minecraft:golden_sword",
+            Flag::ItemDrop => "minecraft:diamond",
+            Flag::Lock => "minecraft:tripwire_hook",
+            Flag::ChangeSettings => "minecraft:crafting_table",
+            Flag::PvpOverworld => "minecraft:arrow",
+            Flag::IslandRespawn => "minecraft:torch",
+        }
+    }
+
+    /// The value the flag has when neither the island nor the world's config gives it
+    /// one: for a protection flag the lowest rank allowed, for a setting [`ON`] or
+    /// [`OFF`]. These are the values of Java OneBlock's config.
     pub fn default_rank(self) -> i32 {
         match self {
-            Flag::CraftingTable => RanksManager::VISITOR_RANK,
+            Flag::Gate
+            | Flag::NoteBlock
+            | Flag::CraftingTable
+            | Flag::Enchanting
+            | Flag::HurtMonsters
+            | Flag::ItemDrop
+            | Flag::Lock => RanksManager::VISITOR_RANK,
+            Flag::ChangeSettings => RanksManager::OWNER_RANK,
+            Flag::PvpOverworld => OFF,
+            Flag::IslandRespawn => ON,
             _ => RanksManager::MEMBER_RANK,
         }
+    }
+
+    /// The lowest and highest rank a click can set a protection flag to.
+    pub fn rank_range(self) -> (i32, i32) {
+        match self {
+            Flag::Lock => (RanksManager::VISITOR_RANK, RanksManager::MEMBER_RANK),
+            Flag::ChangeSettings => (RanksManager::MEMBER_RANK, RanksManager::OWNER_RANK),
+            _ => (RanksManager::VISITOR_RANK, RanksManager::OWNER_RANK),
+        }
+    }
+
+    /// Seconds an island must wait before changing the setting again.
+    pub fn cooldown(self) -> u64 {
+        if self == Flag::PvpOverworld { 60 } else { 0 }
+    }
+
+    pub fn by_id(id: &str) -> Option<Flag> {
+        Flag::ALL.into_iter().find(|f| f.id().eq_ignore_ascii_case(id))
     }
 
     /// The flag that guards using (right-clicking) this block, if any.
@@ -81,8 +323,8 @@ impl Flag {
         let name = block.strip_prefix("minecraft:").unwrap_or(block);
         let ends = |suffix: &str| name.ends_with(suffix);
         Some(match name {
-            "chest" | "trapped_chest" | "barrel" | "hopper" | "dispenser" | "dropper" | "chiseled_bookshelf"
-            | "decorated_pot" | "crafter" => Flag::Container,
+            "chest" | "trapped_chest" | "barrel" | "hopper" | "dispenser" | "dropper" | "decorated_pot" | "crafter" => Flag::Container,
+            "chiseled_bookshelf" => Flag::Bookshelf,
             "furnace" | "blast_furnace" | "smoker" => Flag::Furnace,
             "brewing_stand" => Flag::Brewing,
             "lever" => Flag::Lever,
@@ -90,14 +332,59 @@ impl Flag {
             "note_block" => Flag::NoteBlock,
             "jukebox" => Flag::Jukebox,
             "crafting_table" => Flag::CraftingTable,
+            "enchanting_table" => Flag::Enchanting,
             "anvil" | "chipped_anvil" | "damaged_anvil" => Flag::Anvil,
+            "repeater" | "comparator" | "daylight_detector" => Flag::Redstone,
+            "beehive" | "bee_nest" => Flag::Hive,
+            "lectern" => Flag::Lectern,
+            "loom" => Flag::Loom,
+            "cartography_table" => Flag::Cartography,
+            "stonecutter" => Flag::Stonecutting,
+            "grindstone" => Flag::Grindstone,
+            "smithing_table" => Flag::Smithing,
+            "bell" => Flag::BellRinging,
+            "composter" => Flag::Composter,
+            "dragon_egg" => Flag::DragonEgg,
+            "cake" => Flag::Cake,
+            "flower_pot" => Flag::FlowerPot,
             _ if ends("shulker_box") || ends("_shelf") => Flag::Container,
             _ if ends("_trapdoor") => Flag::Trapdoor,
             _ if ends("_door") => Flag::Door,
             _ if ends("_fence_gate") => Flag::Gate,
             _ if ends("_button") => Flag::Button,
             _ if ends("_bed") => Flag::Bed,
+            _ if ends("candle_cake") => Flag::Cake,
+            _ if ends("candle") => Flag::Candles,
+            _ if ends("_sign") => Flag::SignEditing,
+            _ if name.starts_with("potted_") => Flag::FlowerPot,
             _ => return None,
         })
+    }
+
+    /// The flag that guards a player hurting this kind of mob, if any. Players are not
+    /// mobs: see [`Flag::PvpOverworld`].
+    pub fn for_hurting(entity: &str) -> Option<Flag> {
+        let name = entity.strip_prefix("minecraft:").unwrap_or(entity);
+        const ANIMALS: &[&str] = &[
+            "allay", "armadillo", "axolotl", "bat", "bee", "camel", "cat", "chicken", "cod", "cow", "dolphin", "donkey", "fox", "frog",
+            "glow_squid", "goat", "happy_ghast", "horse", "llama", "mooshroom", "mule", "ocelot", "panda", "parrot", "pig", "polar_bear",
+            "pufferfish", "rabbit", "salmon", "sheep", "skeleton_horse", "sniffer", "squid", "strider", "tadpole", "trader_llama",
+            "tropical_fish", "turtle", "wolf", "zombie_horse", "iron_golem", "snow_golem", "copper_golem",
+        ];
+        const MONSTERS: &[&str] = &[
+            "blaze", "bogged", "breeze", "cave_spider", "creaking", "creeper", "drowned", "elder_guardian", "ender_dragon", "enderman",
+            "endermite", "evoker", "ghast", "giant", "guardian", "hoglin", "husk", "illusioner", "magma_cube", "parched", "phantom",
+            "piglin", "piglin_brute", "pillager", "ravager", "shulker", "silverfish", "skeleton", "slime", "spider", "stray", "vex",
+            "vindicator", "warden", "witch", "wither", "wither_skeleton", "zoglin", "zombie", "zombie_villager", "zombified_piglin",
+        ];
+        if name == "villager" || name == "wandering_trader" {
+            Some(Flag::HurtVillagers)
+        } else if ANIMALS.contains(&name) {
+            Some(Flag::HurtAnimals)
+        } else if MONSTERS.contains(&name) {
+            Some(Flag::HurtMonsters)
+        } else {
+            None
+        }
     }
 }

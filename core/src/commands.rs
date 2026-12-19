@@ -274,10 +274,11 @@ const SETTABLE_RANKS: [i32; 4] =
 /// Permissions that belong to no command, with what each allows. They are for operators
 /// by default. Like command permissions they go through
 /// [`BentoBox::permission_node`].
-pub const EXTRA_PERMISSIONS: [(&str, &str); 3] = [
+pub const EXTRA_PERMISSIONS: [(&str, &str); 4] = [
     ("admin.noban", "cannot be banned from islands"),
     ("admin.noexpel", "cannot be expelled from islands"),
     ("mod.bypassban", "may be on islands they are banned from"),
+    ("mod.bypasslock", "may be on locked islands"),
 ];
 
 /// Why a command did not go through.
@@ -1394,12 +1395,15 @@ impl<G: GameMode> BentoBox<G> {
 
     /// `settings <player>`: open the settings of a player's island.
     async fn admin_settings<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
-        let [name] = call.args else { return Err(Fail::Usage) };
-        let island = self.island_of_named(name)?;
         let Some(player) = call.platform.player(&call.user.id()) else {
             return Err(Fail::key("general.errors.use-in-game", &[]));
         };
-        self.open_settings(call.platform, &player, &island).await;
+        // With no player named, the world's own settings.
+        match call.args {
+            [] => self.open_world_settings(call.platform, &player).await,
+            [name] => self.open_settings(call.platform, &player, &self.island_of_named(name)?).await,
+            _ => return Err(Fail::Usage),
+        }
         Ok(())
     }
 

@@ -79,6 +79,7 @@ impl Default for Config {
                 name_max_length: 20,
                 name_uniqueness: false,
                 default_game_mode: "SURVIVAL".into(),
+                ..Default::default()
             },
         }
     }
