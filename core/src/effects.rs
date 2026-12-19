@@ -131,6 +131,10 @@ impl<G: GameMode> BentoBox<G> {
     /// Asks the game mode what to show on the islands players are on right now, and shows
     /// it. Call every [`AMBIENT_TICKS`] ticks.
     pub async fn ambient<P: Platform>(self: &Arc<Self>, platform: &P) {
+        // What `admin why` has to say goes to the console.
+        for report in std::mem::take(&mut *self.why_reports.lock().unwrap()) {
+            platform.log(false, &report);
+        }
         let world_name = &self.game_mode.settings().world_name;
         let Some(world) = platform.world(world_name) else { return };
         let mut seen = std::collections::HashSet::new();

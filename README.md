@@ -42,6 +42,10 @@ commands do not exist yet.
   (`admin_settings_panel.yml`): world settings, what is allowed outside islands, and the
   defaults for islands. The config's `flags`, `default-island-flags`,
   `default-island-settings` and `hidden-flags` give the starting values. `/ob phases` is a menu too.
+- Admin commands beyond the basics: `tpuser`, `setmaxhomes`, `resethome`, `deletehomes`,
+  `range set|reset|add|remove`, `team maxsize`, `team disbandall`, `register` and
+  `unregister`. `switch` turns an admin's bypass of protection off and on, and
+  `why <player>` reports that player's protection checks to the console.
 - Dialogs, as in Java BentoBox: Confirm and Cancel buttons instead of typing a command
   again, Accept and Decline for a team invitation, and a button for each home when `go`
   has several to choose from. Each can be turned off under `[world.dialogs]`, and a
@@ -96,7 +100,7 @@ item or mob, and the history log; Warps' `PLACE_WARP` flag (team members may pla
 maps, and turning an old sign red when a new one replaces it; Level's top ten by day, week and month, its detail, donation and value panels, death
 penalties, underwater multiplier, chest contents, nether and end, and custom formulas; the
 most of the 150 flags (see the roadmap), command ranks;
-most admin commands.
+the admin commands for spawn, reload, purge, resets and deaths.
 
 ## Commands
 

@@ -25,6 +25,7 @@ scenarios!(
     settings_tabs,
     pvp_is_off_and_a_locked_island_expels_visitors,
     reset_by_dialog,
+    admin_commands_and_the_bypass_switch,
 );
 
 /// A new island for the bot, standing on it.
@@ -194,4 +195,23 @@ async fn reset_by_dialog() {
     bot.answer_dialog(0).await;
     bot.expect_chat("Your island is ready").await;
     bot.leave();
+}
+
+async fn admin_commands_and_the_bypass_switch() {
+    let owner = island("Owen").await;
+    let boss = Bot::join("Boss").await;
+    console("op Boss");
+    boss.pause(1000).await;
+    boss.command_says("oba setmaxhomes Owen 3", "max homes to 3").await;
+    owner.command_says("ob sethome farm", "home has been set").await;
+    boss.command_says("oba range set Owen 60", "protection range to 60").await;
+    // An op may break blocks anywhere, until they switch that off.
+    console("tp Boss Owen");
+    boss.pause(2000).await;
+    boss.command_says("oba switch", "Removing protection bypass").await;
+    boss.mine(boss.block_below()).await;
+    boss.expect_action_bar("Block breaking disabled").await;
+    owner.command_says("ob count", "block 0").await;
+    owner.leave();
+    boss.leave();
 }

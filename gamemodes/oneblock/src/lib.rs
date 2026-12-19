@@ -940,6 +940,8 @@ mod tests {
             created_date: 1,
             homes: Default::default(),
             flags: Default::default(),
+            max_homes: None,
+            max_team_size: None,
         }
     }
 

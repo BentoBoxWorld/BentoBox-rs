@@ -82,6 +82,18 @@ pub enum Action {
     AdminTeamKick,
     AdminTeamSetOwner,
     AdminTeamDisband,
+    AdminTeamDisbandAll,
+    AdminTeamMaxSize,
+    AdminTeleportUser,
+    AdminMaxHomes,
+    AdminResetHome,
+    AdminDeleteHomes,
+    /// A command that changes an island's protection range.
+    AdminRange(RangeChange),
+    AdminSwitch,
+    AdminWhy,
+    AdminRegister,
+    AdminUnregister,
     /// A command added by the game mode, named by it.
     GameMode(&'static str),
     /// A command of an addon, as `Addon:name`.
@@ -109,6 +121,15 @@ pub struct CommandSpec {
     /// True if only operators have the permission unless it is given to others. Admin
     /// commands are always so.
     pub ops_only: bool,
+}
+
+/// The ways an admin command changes an island's protection range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeChange {
+    Set,
+    Reset,
+    Add,
+    Remove,
 }
 
 /// The ways a team command changes a player's rank.
@@ -252,7 +273,23 @@ impl CommandSpec {
                 c("kick", "admin.team.kick", false, Action::AdminTeamKick).completing(&[Completes::Players]),
                 c("setowner", "admin.team.setowner", false, Action::AdminTeamSetOwner).completing(&[Completes::Players]),
                 c("disband", "admin.team.disband", false, Action::AdminTeamDisband).completing(&[Completes::Players]),
+                c("disbandall", "mod.team.disbandall", false, Action::AdminTeamDisbandAll).key("commands.admin.team.disbandall"),
+                c("maxsize", "mod.team.maxsize", false, Action::AdminTeamMaxSize).key("commands.admin.team.maxsize").completing(&[Completes::Players]),
             ]),
+            c("tpuser", "admin.tpuser", false, Action::AdminTeleportUser).completing(&[Completes::Players, Completes::Players]),
+            c("setmaxhomes", "mod.maxhomes", false, Action::AdminMaxHomes).key("commands.admin.maxhomes").completing(&[Completes::Players]),
+            c("resethome", "mod.resethome", false, Action::AdminResetHome).key("commands.admin.resethome").completing(&[Completes::Players]),
+            c("deletehomes", "mod.deletehomes", false, Action::AdminDeleteHomes).key("commands.admin.deletehomes").completing(&[Completes::Players]),
+            c("range", "admin.range", false, Action::Help).with(vec![
+                c("set", "admin.range.set", false, Action::AdminRange(RangeChange::Set)).completing(&[Completes::Players]),
+                c("reset", "admin.range.reset", false, Action::AdminRange(RangeChange::Reset)).completing(&[Completes::Players]),
+                c("add", "admin.range.add", false, Action::AdminRange(RangeChange::Add)).completing(&[Completes::Players]),
+                c("remove", "admin.range.remove", false, Action::AdminRange(RangeChange::Remove)).completing(&[Completes::Players]),
+            ]),
+            c("switch", "mod.switch", true, Action::AdminSwitch).key("commands.admin.switch"),
+            c("why", "admin.why", false, Action::AdminWhy).completing(&[Completes::Players]),
+            c("register", "admin.register", true, Action::AdminRegister).completing(&[Completes::Players]),
+            c("unregister", "admin.unregister", false, Action::AdminUnregister).completing(&[Completes::Players]),
             c("help", "admin.help", false, Action::Help).key("commands.help"),
         ])
     }
@@ -534,6 +571,17 @@ impl<G: GameMode> BentoBox<G> {
             Action::AdminTeamKick => self.admin_team_kick(call),
             Action::AdminTeamSetOwner => self.admin_team_set_owner(call),
             Action::AdminTeamDisband => self.admin_team_disband(call),
+            Action::AdminTeamDisbandAll => self.admin_team_disband_all(call),
+            Action::AdminTeamMaxSize => self.admin_team_max_size(call),
+            Action::AdminTeleportUser => self.admin_teleport_user(call),
+            Action::AdminMaxHomes => self.admin_max_homes(call),
+            Action::AdminResetHome => self.admin_reset_home(call),
+            Action::AdminDeleteHomes => self.admin_delete_homes(call),
+            Action::AdminRange(change) => self.admin_range(call, change),
+            Action::AdminSwitch => self.admin_switch(call),
+            Action::AdminWhy => self.admin_why(call),
+            Action::AdminRegister => self.admin_register(call),
+            Action::AdminUnregister => self.admin_unregister(call),
             Action::GameMode(name) => self.game_mode.command(name, self, &call).await,
             Action::Addon(name) => self.addons.command(name, self, &call).await,
         }
@@ -711,13 +759,13 @@ impl<G: GameMode> BentoBox<G> {
     }
 
     /// The id of a player seen before, by name, ignoring case.
-    fn id_of(&self, name: &str) -> Result<PlayerId, Fail> {
+    pub(crate) fn id_of(&self, name: &str) -> Result<PlayerId, Fail> {
         let players = self.players.lock().unwrap();
         let found = players.values().find(|p| p.player_name.eq_ignore_ascii_case(name)).map(|p| p.unique_id.clone());
         found.ok_or_else(|| Fail::key("general.errors.unknown-player", &[("name", name)]))
     }
 
-    fn island_of(&self, player: &PlayerId) -> Option<Island> {
+    pub(crate) fn island_of(&self, player: &PlayerId) -> Option<Island> {
         self.islands.lock().unwrap().island_of(self.game_mode.name(), player).cloned()
     }
 
@@ -731,7 +779,7 @@ impl<G: GameMode> BentoBox<G> {
         if island.owner.as_ref() == Some(player) { Ok(island) } else { Err(Fail::key("general.errors.not-owner", &[])) }
     }
 
-    fn save_island(&self, island: Island) -> Result<(), Fail> {
+    pub(crate) fn save_island(&self, island: Island) -> Result<(), Fail> {
         let saved = self.islands.lock().unwrap().save(island);
         saved.map_err(|e| Fail::key("general.errors.general", &[("error", &e.to_string())]))
     }
@@ -834,7 +882,7 @@ impl<G: GameMode> BentoBox<G> {
             return Err(Fail::key("commands.island.sethome.must-be-on-your-island", &[]));
         }
         // As in Java BentoBox the default home counts as one, whether or not it was moved.
-        let max = self.game_mode.settings().max_homes.max(1);
+        let max = self.max_homes(&island);
         let named = island.homes.keys().filter(|h| !h.is_empty()).count();
         if !name.is_empty() && !island.homes.contains_key(&name) && named + 2 > max {
             self.tell(call.user, "commands.island.sethome.too-many-homes", &[("number", &max.to_string())]);
@@ -1033,7 +1081,7 @@ impl<G: GameMode> BentoBox<G> {
         let [name] = call.args else { return Err(Fail::Usage) };
         let id = call.user.id();
         let island = self.owned_island(&id)?;
-        if island.team().count() >= self.game_mode.settings().max_team_size {
+        if island.team().count() >= self.max_team_size(&island) {
             return Err(Fail::key("commands.island.team.invite.errors.island-is-full", &[]));
         }
         let Some(target) = call.platform.player_by_name(name) else {
@@ -1077,7 +1125,7 @@ impl<G: GameMode> BentoBox<G> {
         let no_invite = || Fail::key("commands.island.team.invite.errors.none-invited-you", &[]);
         let invite = self.invites.lock().unwrap().get(&id).cloned().ok_or_else(no_invite)?;
         let mut island = self.islands.lock().unwrap().get(&invite.island_id).cloned().ok_or_else(no_invite)?;
-        if island.team().count() >= self.game_mode.settings().max_team_size {
+        if island.team().count() >= self.max_team_size(&island) {
             return Err(Fail::key("commands.island.team.invite.errors.island-is-full", &[]));
         }
         // Joining a team means giving up your own island.
@@ -1403,7 +1451,7 @@ impl<G: GameMode> BentoBox<G> {
 
     /// The island a command is about: the named player's, or with no name the one the
     /// sender is standing on.
-    fn island_named_or_here<P: Platform, U: PlayerHandle>(&self, call: &CommandCall<'_, P, U>) -> Result<Island, Fail> {
+    pub(crate) fn island_named_or_here<P: Platform, U: PlayerHandle>(&self, call: &CommandCall<'_, P, U>) -> Result<Island, Fail> {
         match call.args {
             [name] => self.island_of_named(name),
             [] if call.user.is_player() => {
@@ -1503,7 +1551,7 @@ impl<G: GameMode> BentoBox<G> {
         }
     }
 
-    fn owner_name(&self, island: &Island) -> String {
+    pub(crate) fn owner_name(&self, island: &Island) -> String {
         island.owner.as_ref().map(|owner| self.name_of(owner)).unwrap_or_default()
     }
 

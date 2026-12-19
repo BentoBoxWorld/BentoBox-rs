@@ -33,6 +33,14 @@ pub struct Island {
     /// Lowest rank allowed per flag id, where the island differs from the default.
     #[serde(default)]
     pub flags: BTreeMap<String, i32>,
+    /// The most homes this island may have, where an admin has set it apart from the
+    /// world's setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_homes: Option<usize>,
+    /// The largest team this island may have, where an admin has set it apart from the
+    /// world's setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_team_size: Option<usize>,
 }
 
 impl Island {

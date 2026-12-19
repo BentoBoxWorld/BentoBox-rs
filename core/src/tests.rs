@@ -1497,3 +1497,101 @@ fn lock_near_and_uninvite() {
     assert_eq!(run(&bb, &platform, &alice, &["team", "uninvite", "carol"]), "Invitation to carol withdrawn.");
     assert!(run(&bb, &platform, &carol, &["team", "accept"]).contains("No one invited you"));
 }
+
+#[test]
+fn admins_change_homes_ranges_and_team_sizes() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let admin_player = platform.join_admin("admin");
+    let adm = |args: &[&str]| admin(&bb, &platform, &admin_player, args);
+    let island = |player: &FakePlayer| bb.islands.lock().unwrap().island_of("Test", &player.id()).cloned().unwrap();
+
+    // Homes: one by default, more when an admin says so.
+    *alice.at.borrow_mut() = Some(("test_world".into(), [2.5, 121.0, 0.5]));
+    assert!(adm(&["setmaxhomes", "alice", "0"]).contains("positive number"));
+    assert_eq!(adm(&["setmaxhomes", "alice", "1"]), "alice - Set island max homes to 1");
+    assert!(said(&bb, &platform, &alice, &["sethome", "farm"]).contains("maximum of 1 homes"));
+    assert_eq!(adm(&["setmaxhomes", "alice", "2"]), "alice - Set island max homes to 2");
+    assert!(said(&bb, &platform, &alice, &["sethome", "farm"]).contains("home has been set"));
+    run(&bb, &platform, &alice, &["sethome"]);
+    assert_eq!(island(&alice).homes.len(), 2);
+    adm(&["resethome", "alice"]);
+    assert_eq!(admin_player.heard().lines().rev().take(2).collect::<Vec<_>>(), ["Success!", "Home reset. alice"]);
+    assert_eq!(island(&alice).homes.keys().collect::<Vec<_>>(), ["farm"]);
+    assert!(adm(&["deletehomes", "alice"]).contains("again"), "asks first");
+    assert_eq!(adm(&["deletehomes", "alice"]), "Success!");
+    assert!(island(&alice).homes.is_empty());
+
+    // Ranges.
+    assert_eq!(adm(&["range", "set", "bob", "60"]), "Set island protection range to 60.");
+    assert!(adm(&["range", "set", "bob", "60"]).contains("already set to 60"));
+    assert!(adm(&["range", "add", "bob", "1000"]).contains("equal or less than 400"));
+    assert!(adm(&["range", "add", "bob", "10"]).contains("protected range to 70 (+10)"));
+    assert!(adm(&["range", "remove", "bob", "30"]).contains("protected range to 40 (-30)"));
+    assert!(adm(&["range", "remove", "bob", "40"]).contains("greater than 1"));
+    assert_eq!(adm(&["range", "reset", "bob"]), "Reset island protection range to 50.");
+    assert_eq!(island(&bob).protection_range, 50);
+
+    // Team sizes.
+    assert_eq!(adm(&["team", "maxsize", "alice", "1"]), "Set alice's island max team size to 1.");
+    let carol = platform.join("carol");
+    assert!(run(&bb, &platform, &alice, &["team", "invite", "carol"]).contains("full"));
+    assert_eq!(adm(&["team", "maxsize", "alice", "0"]), "Reset alice's island max team size to the world default (4).");
+    assert!(run(&bb, &platform, &alice, &["team", "invite", "carol"]).contains("Invitation sent"));
+    run(&bb, &platform, &carol, &["team", "accept"]);
+    run(&bb, &platform, &carol, &["team", "accept"]);
+    assert_eq!(island(&alice).team().count(), 2);
+
+    // Everyone's team goes at once; owners stay.
+    assert!(adm(&["team", "disbandall"]).contains("again"), "asks first");
+    assert_eq!(adm(&["team", "disbandall"]), "Removed 1 members from 1 islands.");
+    assert_eq!(island(&alice).team().count(), 1);
+
+    // One player is sent to another's island.
+    *bob.at.borrow_mut() = Some(("test_world".into(), [0.5, 121.0, 800.5]));
+    assert!(adm(&["tpuser", "bob", "nobody"]).contains("unknown player"));
+    assert_eq!(adm(&["tpuser", "bob", "alice"]), "Success!");
+    assert!(island(&alice).on_island(bob.position()[0].floor() as i32, bob.position()[2].floor() as i32));
+}
+
+#[test]
+fn admins_register_islands_switch_their_bypass_and_ask_why() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let admin_player = platform.join_admin("admin");
+    let adm = |args: &[&str]| admin(&bb, &platform, &admin_player, args);
+    let island_of = |player: &FakePlayer| bb.islands.lock().unwrap().island_of("Test", &player.id()).cloned();
+    let center = island_of(&alice).unwrap().center;
+
+    // Unregistering leaves the island without an owner; registering gives it one.
+    assert!(adm(&["unregister", "alice"]).contains("again"), "asks first");
+    assert_eq!(adm(&["unregister", "alice"]), format!("Unregistered alice from island at {},{},{}.", center.x, center.y, center.z));
+    assert!(island_of(&alice).is_none());
+    assert!(bb.island_at("test_world", center).is_some_and(|island| island.owner.is_none()));
+    let carol = platform.join("carol");
+    run(&bb, &platform, &carol, &["team"]); // so that her name is known
+    *admin_player.at.borrow_mut() = Some(("test_world".into(), [0.5, 500.0, 0.5]));
+    *admin_player.at.borrow_mut() = Some(("test_world".into(), [f64::from(center.x) + 0.5, 121.0, f64::from(center.z) + 0.5]));
+    assert!(adm(&["register", "bob"]).contains("already"), "bob has an island");
+    assert_eq!(adm(&["register", "carol"]), format!("Registered carol to island at {},{},{}.", center.x, center.y, center.z));
+    assert_eq!(island_of(&carol).unwrap().center, center);
+    assert!(adm(&["register", "alice"]).contains("already owned"));
+
+    // An admin bypasses protection until they switch that off.
+    let pos = island_of(&bob).unwrap().center;
+    let check = |player: &FakePlayer, bypass: bool| bb.check("test_world", pos, &player.id(), "en_us", bypass, Flag::BreakBlocks);
+    assert_eq!(check(&admin_player, true), Ok(()));
+    adm(&["switch"]);
+    assert!(admin_player.heard().contains("Removing protection bypass"));
+    assert!(check(&admin_player, true).is_err());
+    adm(&["switch"]);
+    assert!(admin_player.heard().contains("Adding protection bypass"));
+    assert_eq!(check(&admin_player, true), Ok(()));
+
+    // Why: a player's checks are reported to the console.
+    assert_eq!(adm(&["why", "carol"]), "Turning on console debug for carol.");
+    let _ = check(&carol, false);
+    let _ = check(&bob, false);
+    block_on(bb.ambient(&platform));
+    let logs = platform.commands.borrow().clone();
+    assert_eq!(logs.iter().filter(|line| line.starts_with("LOG Why: ")).collect::<Vec<_>>(), [&format!("LOG Why: carol BREAK_BLOCKS - NOT_ALLOWED in test_world at {},{},{}", pos.x, pos.y, pos.z)]);
+    assert_eq!(adm(&["why", "carol"]), "Turning off console debug for carol.");
+}

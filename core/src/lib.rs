@@ -4,6 +4,7 @@
 //! in [`platform`], which the adapter crate implements and tests replace with fakes.
 
 pub mod addons;
+mod admin_commands;
 pub mod bentobox;
 pub mod bosses;
 pub mod commands;
@@ -37,7 +38,7 @@ mod tests;
 pub use bentobox::BentoBox;
 pub use bosses::{BOSS_TICKS, BossSpec, Hurt, MobId, MobSpec, MobState};
 pub use addons::{Addon, AddonSet, NoAddon};
-pub use commands::{Action, CommandCall, CommandSpec, Completes, EXTRA_PERMISSIONS, Fail, RankChange, Root};
+pub use commands::{Action, CommandCall, CommandSpec, Completes, EXTRA_PERMISSIONS, Fail, RangeChange, RankChange, Root};
 pub use dialogs::{Dialog, DialogAction, DialogSettings};
 pub use effects::{Effect, set_biome_around};
 pub use flags::{Flag, FlagKind, Mode};

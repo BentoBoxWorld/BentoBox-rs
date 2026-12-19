@@ -49,6 +49,12 @@ pub struct BentoBox<G: GameMode> {
     pub(crate) prompts: Mutex<HashMap<PlayerId, crate::prompts::Prompt>>,
     /// Players on a locked island who were told that they may be there.
     pub(crate) lock_bypassed: Mutex<HashSet<PlayerId>>,
+    /// Players who have switched off their right to bypass protection.
+    pub(crate) no_bypass: Mutex<HashSet<PlayerId>>,
+    /// Players whose protection checks are reported to the console, and the reports
+    /// waiting to be written there.
+    pub(crate) why: Mutex<HashSet<PlayerId>>,
+    pub(crate) why_reports: Mutex<Vec<String>>,
     /// The addons that run with the game mode.
     pub addons: G::Addons,
     /// The layouts of panels.
@@ -162,6 +168,9 @@ impl<G: GameMode> BentoBox<G> {
             world_flags: std::sync::RwLock::new(Self::load_world_flags(&*storage, game_mode.name())),
             settings_modes: Default::default(),
             lock_bypassed: Default::default(),
+            no_bypass: Default::default(),
+            why: Default::default(),
+            why_reports: Default::default(),
             prompts: Default::default(),
             dialogs: Default::default(),
             setting_changes: Default::default(),
@@ -342,20 +351,29 @@ impl<G: GameMode> BentoBox<G> {
         bypass: bool,
         flag: Flag,
     ) -> Result<(), String> {
-        if bypass || world != self.game_mode.settings().world_name {
+        if world != self.game_mode.settings().world_name {
             return Ok(());
         }
         let refusal = |key: &str| {
             let hint = self.tr(language, &format!("protection.flags.{}.hint", flag.id()), &[]);
             Err(self.tr(language, key, &[("description", &hint)]))
         };
-        match self.island_at(world, pos) {
-            Some(island) if island.on_island(pos.x, pos.z) => {
-                if self.allowed(&island, player, flag) { Ok(()) } else { refusal("protection.protected") }
+        let (result, why) = if bypass && !self.no_bypass.lock().unwrap().contains(player) {
+            (Ok(()), "BYPASS_EVERYWHERE")
+        } else {
+            match self.island_at(world, pos) {
+                Some(island) if island.on_island(pos.x, pos.z) => {
+                    if self.allowed(&island, player, flag) { (Ok(()), "RANK_ALLOWED") } else { (refusal("protection.protected"), "NOT_ALLOWED") }
+                }
+                _ if self.world_flag(flag) => (Ok(()), "SETTING_ALLOWED_IN_WORLD"),
+                _ => (refusal("protection.world-protected"), "SETTING_NOT_ALLOWED_IN_WORLD"),
             }
-            _ if self.world_flag(flag) => Ok(()),
-            _ => refusal("protection.world-protected"),
+        };
+        if self.why.lock().unwrap().contains(player) {
+            let report = format!("Why: {} {} - {why} in {world} at {},{},{}", self.name_of(player), flag.id(), pos.x, pos.y, pos.z);
+            self.why_reports.lock().unwrap().push(report);
         }
+        result
     }
 
     /// Whether `player` may hurt a `kind` of mob, or another player, at `pos`: `Ok`, or

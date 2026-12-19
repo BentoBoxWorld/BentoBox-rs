@@ -110,6 +110,8 @@ impl IslandsManager {
             created_date: now_ms,
             homes: Default::default(),
             flags: Default::default(),
+            max_homes: None,
+            max_team_size: None,
         };
         island.members.insert(owner, RanksManager::OWNER_RANK);
         storage::save(&*self.storage, ISLANDS, &island.unique_id, &island)?;
