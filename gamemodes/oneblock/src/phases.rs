@@ -239,7 +239,7 @@ impl Loader<'_> {
 
     fn chests(&mut self, file: &str, body: &Value, phase: &mut Phase) {
         let Some(Value::Mapping(chests)) = body.get("chests") else { return };
-        let mut with_meta = 0;
+        let mut unsupported = 0;
         for chest in chests.values() {
             let rarity = chest.get("rarity").and_then(as_str).and_then(|r| Rarity::parse(&r)).unwrap_or(Rarity::Common);
             let mut items = Vec::new();
@@ -248,19 +248,108 @@ impl Loader<'_> {
                     // Bukkit has written item stacks two ways: `type`/`amount` and `id`/`count`.
                     let item = stack.get("type").or_else(|| stack.get("id")).and_then(as_str);
                     let count = stack.get("amount").or_else(|| stack.get("count")).and_then(as_u64).unwrap_or(1);
-                    if stack.get("meta").is_some() || stack.get("components").is_some() {
-                        with_meta += 1;
+                    let (Some(slot), Some(item)) = (as_u64(slot), item) else { continue };
+                    let mut out = ChestItem {
+                        slot: slot as u32,
+                        item: material_id(&item),
+                        count: count.clamp(1, 99) as u8,
+                        ..Default::default()
+                    };
+                    if stack.get("components").is_some() {
+                        unsupported += 1;
                     }
-                    if let (Some(slot), Some(item)) = (as_u64(slot), item) {
-                        items.push(ChestItem { slot: slot as u32, item: material_id(&item), count: count.clamp(1, 99) as u8 });
+                    if let Some(meta) = stack.get("meta") {
+                        unsupported += usize::from(!Self::item_meta(meta, &mut out));
                     }
+                    items.push(out);
                 }
             }
             phase.chests.push((rarity, items));
         }
-        if with_meta > 0 {
-            self.warn(file, format!("{with_meta} chest items have extra data (enchantments, potions, names) that is not applied yet"));
+        if unsupported > 0 {
+            self.warn(file, format!("{unsupported} chest items have extra data that is not applied yet"));
         }
+    }
+
+    /// Reads a Bukkit `ItemMeta` into `item`. Returns false if it holds something that is
+    /// not understood, which is then left out.
+    fn item_meta(meta: &Value, item: &mut ChestItem) -> bool {
+        let Value::Mapping(map) = meta else { return false };
+        let enchants = |v: &Value| match v {
+            Value::Mapping(m) => {
+                m.iter().filter_map(|(k, level)| Some((enchantment_id(&as_str(k)?), as_u64(level)? as u32))).collect()
+            }
+            _ => Vec::new(),
+        };
+        let mut understood = true;
+        for (key, value) in map {
+            match as_str(key).as_deref() {
+                Some("==" | "meta-type" | "repair-cost") => {}
+                Some("enchants") => item.enchantments = enchants(value),
+                Some("stored-enchants") => item.stored_enchantments = enchants(value),
+                Some("potion-type") => item.potion = as_str(value).map(|p| material_id(&p)),
+                Some("display-name") => item.name = as_str(value).map(|n| plain_text(&n)),
+                _ => understood = false,
+            }
+        }
+        understood
+    }
+}
+
+/// Bukkit's enchantment names where they differ from Minecraft's ids.
+pub fn enchantment_id(bukkit: &str) -> String {
+    let lower = bukkit.trim().to_ascii_lowercase();
+    let lower = lower.strip_prefix("minecraft:").unwrap_or(&lower);
+    let id = match lower {
+        "protection_environmental" => "protection",
+        "protection_fire" => "fire_protection",
+        "protection_fall" => "feather_falling",
+        "protection_explosions" => "blast_protection",
+        "protection_projectile" => "projectile_protection",
+        "oxygen" => "respiration",
+        "water_worker" => "aqua_affinity",
+        "damage_all" => "sharpness",
+        "damage_undead" => "smite",
+        "damage_arthropods" => "bane_of_arthropods",
+        "loot_bonus_mobs" => "looting",
+        "sweeping" => "sweeping_edge",
+        "dig_speed" => "efficiency",
+        "durability" => "unbreaking",
+        "loot_bonus_blocks" => "fortune",
+        "arrow_damage" => "power",
+        "arrow_knockback" => "punch",
+        "arrow_fire" => "flame",
+        "arrow_infinite" => "infinity",
+        "luck" => "luck_of_the_sea",
+        other => other,
+    };
+    format!("minecraft:{id}")
+}
+
+/// The text of a display name, which Bukkit saves as chat JSON such as `{"text":"Hoe"}`.
+fn plain_text(name: &str) -> String {
+    fn collect(v: &serde_json::Value, out: &mut String) {
+        match v {
+            serde_json::Value::String(s) => out.push_str(s),
+            serde_json::Value::Array(parts) => parts.iter().for_each(|p| collect(p, out)),
+            serde_json::Value::Object(o) => {
+                if let Some(text) = o.get("text") {
+                    collect(text, out);
+                }
+                if let Some(extra) = o.get("extra") {
+                    collect(extra, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    match serde_json::from_str::<serde_json::Value>(name) {
+        Ok(json @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) => {
+            let mut out = String::new();
+            collect(&json, &mut out);
+            out
+        }
+        _ => name.to_string(),
     }
 }
 
@@ -380,7 +469,7 @@ impl Phases {
         };
         let chest = match &entry {
             Entry::Chest => Self::pick_chest(phase, &mut roll),
-            Entry::ChestWith(item) => vec![ChestItem { slot: 13, item: item.clone(), count: 1 }],
+            Entry::ChestWith(item) => vec![ChestItem { slot: 13, item: item.clone(), count: 1, ..Default::default() }],
             _ => Vec::new(),
         };
         Selection { phase, position, entry, chest }
@@ -469,7 +558,7 @@ gotoAtEnd: 10
   finale:
     boss: GIANT
 ";
-    const PLAINS_CHESTS: &str = "
+    const PLAINS_CHESTS: &str = r#"
 '0':
   chests:
     '1':
@@ -491,8 +580,32 @@ gotoAtEnd: 10
           type: ENCHANTED_BOOK
           meta:
             ==: ItemMeta
+            meta-type: ENCHANTED
+            stored-enchants:
+              PROTECTION_FALL: 1
+              MENDING: 1
+        1:
+          type: DIAMOND_HOE
+          meta:
+            ==: ItemMeta
+            meta-type: UNSPECIFIC
+            display-name: '{"text":"Hoe of Smiting"}'
+            enchants:
+              DAMAGE_UNDEAD: 2
+            repair-cost: 3
+        2:
+          type: POTION
+          meta:
+            ==: ItemMeta
+            meta-type: POTION
+            potion-type: minecraft:long_weakness
+        3:
+          type: PLAYER_HEAD
+          meta:
+            ==: ItemMeta
+            skull-owner: someone
       rarity: EPIC
-";
+"#;
     const CAVE: &str = "
 '10':
   name: Cave
@@ -546,6 +659,13 @@ gotoAtEnd: 10
         assert!(warnings.contains("'mythic-mob' is not supported"), "{warnings}");
         assert!(warnings.contains("'finale' is not supported"), "{warnings}");
         assert!(warnings.contains("1 chest items have extra data"), "{warnings}");
+        let epic = &plains.chests.iter().find(|c| c.0 == Rarity::Epic).unwrap().1;
+        let enchant = |id: &str, level| (format!("minecraft:{id}"), level);
+        assert_eq!(epic[0].stored_enchantments, [enchant("feather_falling", 1), enchant("mending", 1)]);
+        assert_eq!(epic[1].enchantments, [enchant("smite", 2)]);
+        assert_eq!(epic[1].name.as_deref(), Some("Hoe of Smiting"));
+        assert_eq!(epic[2].potion.as_deref(), Some("minecraft:long_weakness"));
+        assert_eq!(epic[3].item, "minecraft:player_head", "items with unknown data still appear, plain");
         assert!(!warnings.contains("DRIED_GHAST"), "version-gated entries are skipped silently");
     }
 
@@ -556,7 +676,8 @@ gotoAtEnd: 10
         assert_eq!(p.select(0, never).entry, Entry::Block("minecraft:grass_block".into()));
         let chest = p.select(3, never);
         assert_eq!(chest.entry, Entry::ChestWith("minecraft:water_bucket".into()));
-        assert_eq!(chest.chest, [ChestItem { slot: 13, item: "minecraft:water_bucket".into(), count: 1 }]);
+        assert_eq!(chest.chest[0].item, "minecraft:water_bucket");
+        assert_eq!((chest.chest[0].slot, chest.chest.len()), (13, 1));
         let cave = p.select(10, never);
         assert_eq!((cave.phase.name.as_str(), cave.position), ("Cave", 0));
         assert_eq!(cave.entry, Entry::Block("minecraft:deepslate".into()));
@@ -584,8 +705,8 @@ gotoAtEnd: 10
         assert_eq!(
             common.chest,
             [
-                ChestItem { slot: 4, item: "minecraft:oak_fence".into(), count: 16 },
-                ChestItem { slot: 7, item: "minecraft:azalea".into(), count: 2 },
+                ChestItem { slot: 4, item: "minecraft:oak_fence".into(), count: 16, ..Default::default() },
+                ChestItem { slot: 7, item: "minecraft:azalea".into(), count: 2, ..Default::default() },
             ]
         );
         // Rarity roll 99 = epic.
@@ -630,7 +751,7 @@ gotoAtEnd: 10
         assert_eq!(p.select(0, || 0).entry, Entry::Block("minecraft:grass_block".into()));
         // Every warning is one of the known unsupported features, not a parse problem.
         for w in &p.warnings {
-            assert!(w.contains("not supported yet") || w.contains("not applied yet"), "unexpected warning: {w}");
+            assert!(w.contains("not supported yet"), "unexpected warning: {w}");
         }
     }
 }

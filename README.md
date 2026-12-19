@@ -14,12 +14,14 @@ commands do not exist yet.
   teleports them there, and takes them home on later uses.
 - The magic block: replaced in the same tick it is broken, with drops lifted on top.
 - Phases read from Java OneBlock's `phases_index.yml`, phase files and chest files: weighted
-  blocks and mobs, fixed blocks, first blocks, chests by rarity, version gating, and the
+  blocks and mobs, fixed blocks, first blocks, chests by rarity (with enchantments, potions
+  and names on their items), version gating, and the
   jump back at the end. Shipped phase files are written to the plugin's data folder on
   first run and can be edited there.
 - Player commands: `/ob go`, `sethome`, `reset`, `help`, and teams (`team`, `team invite`,
   `accept`, `reject`, `leave`, `kick`).
 - Admin commands: `/oba info`, `delete`, `setrange`, `help`. They also work from the console.
+- OneBlock commands: `/ob count`, `/ob phases`, `/oba setcount`.
 - Protection: break, place, bucket and block-use flags by rank inside the island's
   protected area; the magic block cannot fall, be pushed by pistons or be blown up.
 - Players who die in the game world respawn on their island.
@@ -27,8 +29,7 @@ commands do not exist yet.
 
 ## Not done yet
 
-Phase finales, requirements, holograms, biomes and start/end commands; item data in chests
-(enchantments, potions, names); team ranks beyond member (trust, coop, promote); the
+Phase finales, requirements, holograms, biomes and start/end commands; team ranks beyond member (trust, coop, promote); the
 settings panel;
 most admin commands; locales other than en-US.
 
@@ -45,6 +46,8 @@ wrong-argument messages and confirmation for all of them:
   `.parameters`.
 - Commands that need confirming are confirmed by entering the same command again within
   10 seconds.
+- A game mode adds its own commands to the same tree (`GameMode::commands`) and its own
+  locale text (`GameMode::locale`), so they behave like every other command.
 
 ## Layout
 

@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::island::Island;
 use crate::platform::{PlatformError, WorldAccess};
+use crate::bentobox::BentoBox;
+use crate::commands::{CommandCall, CommandSpec, Fail, Root};
+use crate::platform::{Platform, PlayerHandle};
 use crate::storage::Storage;
 use crate::types::BlockPos;
 
@@ -55,12 +58,20 @@ pub struct Env {
 }
 
 /// One stack of items in a container.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChestItem {
     pub slot: u32,
     /// Item id, e.g. `minecraft:oak_fence`.
     pub item: String,
     pub count: u8,
+    /// Enchantments on the item, as `(id, level)`, e.g. `("minecraft:smite", 2)`.
+    pub enchantments: Vec<(String, u32)>,
+    /// Enchantments held by an enchanted book.
+    pub stored_enchantments: Vec<(String, u32)>,
+    /// Potion id for potions and tipped arrows, e.g. `minecraft:long_weakness`.
+    pub potion: Option<String>,
+    /// Custom name, as plain text.
+    pub name: Option<String>,
 }
 
 /// A block that takes the place of a broken one, and what comes with it.
@@ -118,6 +129,28 @@ pub trait GameMode: Send + Sync + Sized + 'static {
     /// be pushed by a piston or be blown up.
     fn is_fixed_block(&self, _island: &Island, _pos: BlockPos) -> bool {
         false
+    }
+
+    /// Commands this game mode adds under the player or admin command. Build them with
+    /// [`CommandSpec::game_mode`]; they get permissions, help and usage messages like every
+    /// other command.
+    fn commands(&self, _root: Root) -> Vec<CommandSpec> {
+        Vec::new()
+    }
+
+    /// Runs one of the commands from [`commands`](Self::commands).
+    async fn command<P: Platform, U: PlayerHandle>(
+        &self,
+        _name: &'static str,
+        _bentobox: &BentoBox<Self>,
+        _call: &CommandCall<'_, P, U>,
+    ) -> Result<(), Fail> {
+        Err(Fail::Usage)
+    }
+
+    /// Extra locale messages as TOML, in the same form as the core's locale file.
+    fn locale(&self) -> Option<&'static str> {
+        None
     }
 
     /// Problems found while loading that an admin should see in the log.

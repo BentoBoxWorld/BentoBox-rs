@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use crate::commands::{CommandSpec, Invite, PLAYERS, Pending, PlayerRecord};
+use crate::commands::{Root, CommandSpec, Invite, PLAYERS, Pending, PlayerRecord};
 use crate::flags::Flag;
 use crate::gamemode::{BreakOutcome, Env, GameMode};
 use crate::islands_manager::IslandsManager;
@@ -51,21 +51,27 @@ impl<G: GameMode> BentoBox<G> {
             .into_iter()
             .map(|p| (p.unique_id, p.player_name))
             .collect();
+        let game_mode = G::load(env)?;
+        let mut locale = Locale::en_us();
+        if let Some(extra) = game_mode.locale() {
+            locale.merge(Locale::from_toml(extra).map_err(|e| format!("the game mode's locale: {e}"))?);
+        }
         Ok(Self {
             storage: storage.clone(),
             names: Mutex::new(names),
             invites: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
-            player_commands: CommandSpec::player_root(),
-            admin_commands: CommandSpec::admin_root(),
+            player_commands: CommandSpec::player_root().extended(game_mode.commands(Root::Player)),
+            admin_commands: CommandSpec::admin_root().extended(game_mode.commands(Root::Admin)),
             islands: Mutex::new(IslandsManager::load(storage).map_err(|e| format!("loading islands: {e}"))?),
-            game_mode: G::load(env)?,
-            locale: Locale::en_us(),
+            game_mode,
+            locale,
             busy: Mutex::new(HashSet::new()),
         })
     }
 
-    pub(crate) fn msg(&self, key: &str, vars: &[(&str, &str)]) -> String {
+    /// The locale's message for `key`, with `[name]` placeholders filled in.
+    pub fn msg(&self, key: &str, vars: &[(&str, &str)]) -> String {
         self.locale.get(key, vars)
     }
 

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
-    BlockPos, BreakOutcome, Env, GameMode, Island, PlatformError, Replacement, WorldAccess, WorldSettings,
+    BentoBox, CommandCall, CommandSpec, Fail, Platform, PlayerHandle, Root, BlockPos, BreakOutcome, Env, GameMode, Island, PlatformError, Replacement, WorldAccess, WorldSettings,
 };
 use phases::{Entry, Phases};
 use serde::{Deserialize, Serialize};
@@ -111,6 +111,21 @@ impl OneBlock {
         self.islands.lock().unwrap().get(island_id).map_or(0, |i| i.lifetime)
     }
 
+    /// Moves an island to a block count, and optionally sets its lifetime count.
+    pub fn set_count(&self, island_id: &str, block_number: u64, lifetime: Option<u64>) {
+        let record = {
+            let mut islands = self.islands.lock().unwrap();
+            let record = islands
+                .entry(island_id.to_string())
+                .or_insert_with(|| OneBlockIsland { unique_id: island_id.to_string(), ..Default::default() });
+            record.block_number = self.phases.wrap(block_number);
+            record.lifetime = lifetime.unwrap_or(record.lifetime);
+            record.phase_name = self.phases.locate(record.block_number).0.name.clone();
+            record.clone()
+        };
+        let _ = storage::save(&*self.storage, TABLE, &record.unique_id, &record);
+    }
+
     fn replacement(&self, block_number: u64) -> Replacement {
         let selection = {
             let mut rng = self.rng.lock().unwrap();
@@ -173,6 +188,67 @@ impl GameMode for OneBlock {
         }
         self.islands.lock().unwrap().remove(&island.unique_id);
         let _ = self.storage.delete(TABLE, &island.unique_id);
+    }
+
+    fn commands(&self, root: Root) -> Vec<CommandSpec> {
+        match root {
+            Root::Player => vec![
+                CommandSpec::game_mode("count", "count", true, "count", "aoneblock.commands.count"),
+                CommandSpec::game_mode("phases", "phases", false, "phases", "aoneblock.commands.phases"),
+            ],
+            Root::Admin => vec![CommandSpec::game_mode(
+                "setcount",
+                "admin.setcount",
+                false,
+                "setcount",
+                "aoneblock.commands.admin.setcount",
+            )],
+        }
+    }
+
+    async fn command<P: Platform, U: PlayerHandle>(
+        &self,
+        name: &'static str,
+        bentobox: &BentoBox<Self>,
+        call: &CommandCall<'_, P, U>,
+    ) -> Result<(), Fail> {
+        let msg = |key: &str, vars: &[(&str, &str)]| bentobox.msg(&format!("aoneblock.commands.{key}"), vars);
+        match (name, call.args) {
+            ("count", []) => {
+                let island = bentobox.own_island(&call.user.id())?;
+                let number = self.block_number(&island.unique_id);
+                let phase = &self.phases.locate(number).0.name;
+                call.user.send_message(&msg("count.info", &[("number", &number.to_string()), ("name", phase)]));
+                Ok(())
+            }
+            ("phases", []) => {
+                call.user.send_message(&msg("phases.title", &[]));
+                for phase in &self.phases.phases {
+                    call.user.send_message(&msg("phases.syntax", &[("name", &phase.name), ("number", &phase.start.to_string())]));
+                }
+                Ok(())
+            }
+            ("setcount", [player, count, lifetime @ ..]) if lifetime.len() <= 1 => {
+                let number = |text: &str| {
+                    text.parse::<u64>().map_err(|_| Fail::Message(bentobox.msg("general.errors.must-be-positive-number", &[("number", text)])))
+                };
+                let count = number(count)?;
+                let lifetime = lifetime.first().map(|l| number(l)).transpose()?;
+                let island = bentobox.island_of_named(player)?;
+                self.set_count(&island.unique_id, count, lifetime);
+                call.user.send_message(&msg("admin.setcount.set", &[("name", player), ("number", &count.to_string())]));
+                if let Some(lifetime) = lifetime {
+                    let text = msg("admin.setcount.set-lifetime", &[("name", player), ("number", &lifetime.to_string())]);
+                    call.user.send_message(&text);
+                }
+                Ok(())
+            }
+            _ => Err(Fail::Usage),
+        }
+    }
+
+    fn locale(&self) -> Option<&'static str> {
+        Some(include_str!("../locales/en-US.toml"))
     }
 
     fn load_warnings(&self) -> Vec<String> {
@@ -290,6 +366,29 @@ mod tests {
         assert_eq!(ob.block_number(&island.unique_id), 0);
         assert_eq!(ob.lifetime(&island.unique_id), last + 1);
         assert_eq!(r.title.as_deref(), Some("&aPlains"));
+    }
+
+    #[test]
+    fn set_count_moves_the_island_through_the_phases() {
+        let storage = Arc::new(MemoryStorage::default());
+        let ob = oneblock(storage.clone());
+        let island = island();
+        ob.set_count(&island.unique_id, 699, Some(5000));
+        assert_eq!(broken(&ob, &island).title.as_deref(), Some("&aUnderground"));
+        let again = oneblock(storage);
+        assert_eq!((again.block_number(&island.unique_id), again.lifetime(&island.unique_id)), (700, 5001));
+    }
+
+    #[test]
+    fn every_added_command_has_help_text() {
+        let ob = oneblock(Arc::new(MemoryStorage::default()));
+        let locale = bentobox_core::Locale::from_toml(ob.locale().unwrap()).unwrap();
+        for root in [Root::Player, Root::Admin] {
+            for spec in ob.commands(root) {
+                let key = format!("{}.description", spec.locale_key());
+                assert_ne!(locale.get(&key, &[]), key);
+            }
+        }
     }
 
     #[test]

@@ -20,7 +20,7 @@ use pumpkin_plugin_api::events::{
 };
 use pumpkin_plugin_api::host::event::InteractAction;
 use pumpkin_plugin_api::host::permission::PermissionLevel;
-use pumpkin_plugin_api::host::common::{BlockPos as HostPos, Hand};
+use pumpkin_plugin_api::host::common::{BlockPos as HostPos, Hand, NbtEntry, NbtTag, NbtTree};
 use pumpkin_plugin_api::host::permission::{Permission, PermissionDefault};
 use pumpkin_plugin_api::host::world::BlockFlags;
 use pumpkin_plugin_api::worldgen::{ChunkGenerator, register_chunk_generator};
@@ -117,9 +117,9 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
     // Both command trees are registered the same way, straight from the core's specs.
     for (root, default) in [(Root::Player, PermissionDefault::Allow), (Root::Admin, PermissionDefault::Op(PermissionLevel::Two))] {
         let tree = bentobox.command_tree(root);
-        for permission in tree.permissions() {
-            let node = host_node(&bentobox.permission_node(permission));
-            let description = bentobox.locale.get(&format!("commands.{permission}.description"), &[]);
+        for spec in tree.all() {
+            let node = host_node(&bentobox.permission_node(spec.permission));
+            let description = bentobox.msg(&format!("{}.description", spec.locale_key()), &[]);
             if let Err(e) = context.register_permission(&Permission { node: node.clone(), description, default, children: vec![] }) {
                 warn!("could not register permission {node}: {e}");
             }
@@ -129,7 +129,7 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
             Root::Admin => &settings.admin_command_aliases,
         };
         let handler = |path: &[&'static str]| CommandRunner { bentobox: bentobox.clone(), root, path: path.to_vec() };
-        let mut command = Command::new(aliases, &bentobox.locale.get(&format!("commands.{}.description", tree.permission), &[]))
+        let mut command = Command::new(aliases, &bentobox.msg(&format!("{}.description", tree.locale_key()), &[]))
             .execute(handler(&[]));
         for child in &tree.children {
             command = command.then(command_node(child, &[], &handler));
@@ -620,6 +620,60 @@ impl<G: GameMode> EventHandler<PlayerSpawnLocationEvent> for RespawnHandler<G> {
     }
 }
 
+/// Builds a small NBT tree: tags are added child first, and each call returns its index.
+#[derive(Default)]
+struct Nbt(Vec<NbtTag>);
+
+impl Nbt {
+    fn add(&mut self, tag: NbtTag) -> u32 {
+        self.0.push(tag);
+        self.0.len() as u32 - 1
+    }
+
+    fn compound(&mut self, entries: Vec<(&str, u32)>) -> u32 {
+        let entries = entries.into_iter().map(|(key, value)| NbtEntry { key: key.to_string(), value }).collect();
+        self.add(NbtTag::Compound(entries))
+    }
+
+    /// A compound of enchantment id to level.
+    fn levels(&mut self, enchantments: &[(String, u32)]) -> u32 {
+        let entries = enchantments.iter().map(|(id, level)| (id.as_str(), self.add(NbtTag::Int(*level as i32)))).collect();
+        self.compound(entries)
+    }
+}
+
+/// The item stack for a chest item. Items with extra data are built from the same NBT the
+/// game saves, so every kind of data goes through one path.
+fn item_stack(item: &ChestItem) -> pumpkin_plugin_api::ItemStack {
+    let plain = || pumpkin_plugin_api::ItemStack::new(&item.item, item.count);
+    let mut nbt = Nbt::default();
+    let mut components = Vec::new();
+    if !item.enchantments.is_empty() {
+        components.push(("minecraft:enchantments", nbt.levels(&item.enchantments)));
+    }
+    if !item.stored_enchantments.is_empty() {
+        components.push(("minecraft:stored_enchantments", nbt.levels(&item.stored_enchantments)));
+    }
+    if let Some(potion) = &item.potion {
+        let potion = nbt.add(NbtTag::StringTag(potion.clone()));
+        components.push(("minecraft:potion_contents", nbt.compound(vec![("potion", potion)])));
+    }
+    if let Some(name) = &item.name {
+        components.push(("minecraft:custom_name", nbt.add(NbtTag::StringTag(name.clone()))));
+    }
+    if components.is_empty() {
+        return plain();
+    }
+    let id = nbt.add(NbtTag::StringTag(item.item.clone()));
+    let count = nbt.add(NbtTag::Int(i32::from(item.count)));
+    let components = nbt.compound(components);
+    let root = nbt.compound(vec![("id", id), ("count", count), ("components", components)]);
+    pumpkin_plugin_api::ItemStack::from_nbt(&NbtTree { root, tags: nbt.0 }).unwrap_or_else(|| {
+        warn!("the server did not accept the extra data on {}; giving a plain one", item.item);
+        plain()
+    })
+}
+
 /// Puts items in the container block at `pos`, if there is one.
 async fn fill_container(world: &World, pos: HostPos, items: &[ChestItem]) {
     use pumpkin_plugin_api::block_entity::BlockEntityType;
@@ -635,7 +689,7 @@ async fn fill_container(world: &World, pos: HostPos, items: &[ChestItem]) {
     let inventory = container.get_inventory();
     let size = inventory.get_size();
     for item in items.iter().filter(|i| i.slot < size) {
-        let stack = pumpkin_plugin_api::ItemStack::new(&item.item, item.count);
+        let stack = item_stack(item);
         inventory.set_item(item.slot, Some(stack)).await;
     }
 }

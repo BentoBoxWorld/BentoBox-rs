@@ -33,6 +33,7 @@ dependencies = [
  "bentobox-core",
  "include_dir",
  "serde",
+ "serde_json",
  "serde_yaml_ng",
  "toml",
 ]

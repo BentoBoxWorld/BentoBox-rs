@@ -51,6 +51,8 @@ pub enum Action {
     AdminInfo,
     AdminDelete,
     AdminSetRange,
+    /// A command added by the game mode, named by it.
+    GameMode(&'static str),
 }
 
 /// One command in a tree.
@@ -65,15 +67,35 @@ pub struct CommandSpec {
     /// True if only a player can run it.
     pub only_player: bool,
     pub action: Action,
+    /// Start of the command's locale keys, when it is not `commands.<permission>`.
+    pub locale_key: Option<&'static str>,
     pub children: Vec<CommandSpec>,
 }
 
 impl CommandSpec {
-    fn new(label: &'static str, permission: &'static str, only_player: bool, action: Action) -> Self {
-        Self { label, permission, only_player, action, children: Vec::new() }
+    pub fn new(label: &'static str, permission: &'static str, only_player: bool, action: Action) -> Self {
+        Self { label, permission, only_player, action, locale_key: None, children: Vec::new() }
     }
 
-    fn with(mut self, children: Vec<CommandSpec>) -> Self {
+    /// A command added by a game mode. `name` is handed back to
+    /// [`GameMode::command`](crate::GameMode::command) to run it.
+    pub fn game_mode(label: &'static str, permission: &'static str, only_player: bool, name: &'static str, locale_key: &'static str) -> Self {
+        Self { locale_key: Some(locale_key), ..Self::new(label, permission, only_player, Action::GameMode(name)) }
+    }
+
+    /// The start of this command's locale keys.
+    pub fn locale_key(&self) -> String {
+        self.locale_key.map_or_else(|| format!("commands.{}", self.permission), String::from)
+    }
+
+    /// Adds the game mode's commands, keeping `help` last.
+    pub(crate) fn extended(mut self, extra: Vec<CommandSpec>) -> Self {
+        let at = self.children.iter().position(|c| c.action == Action::Help).unwrap_or(self.children.len());
+        self.children.splice(at..at, extra);
+        self
+    }
+
+    pub fn with(mut self, children: Vec<CommandSpec>) -> Self {
         self.children = children;
         self
     }
@@ -105,6 +127,15 @@ impl CommandSpec {
             c("setrange", "admin.setrange", false, Action::AdminSetRange),
             c("help", "admin.help", false, Action::Help),
         ])
+    }
+
+    /// This command and every command under it.
+    pub fn all(&self) -> Vec<&CommandSpec> {
+        let mut all = vec![self];
+        for child in &self.children {
+            all.extend(child.all());
+        }
+        all
     }
 
     /// Every permission in this tree.
@@ -161,12 +192,13 @@ pub(crate) struct Invite {
 }
 
 /// A command being run: who sent it, the words that led to it and the words after it.
-struct Call<'a, P: Platform, U: PlayerHandle> {
-    platform: &'a P,
-    user: &'a U,
+pub struct CommandCall<'a, P: Platform, U: PlayerHandle> {
+    pub platform: &'a P,
+    pub user: &'a U,
     /// The whole command as typed, e.g. `ob team invite bob`.
-    line: String,
-    args: &'a [&'a str],
+    pub line: String,
+    /// The words after the command.
+    pub args: &'a [&'a str],
 }
 
 impl<G: GameMode> BentoBox<G> {
@@ -215,7 +247,7 @@ impl<G: GameMode> BentoBox<G> {
             let node = self.permission_node(spec.permission);
             Err(Fail::Message(self.msg("general.errors.no-permission", &[("permission", &node)])))
         } else {
-            self.run(spec.action, root, Call { platform, user, line, args }).await
+            self.run(spec.action, root, CommandCall { platform, user, line, args }).await
         };
         match result {
             Ok(()) | Err(Fail::Told) => {}
@@ -224,7 +256,7 @@ impl<G: GameMode> BentoBox<G> {
         }
     }
 
-    async fn run<P: Platform, U: PlayerHandle>(self: &Arc<Self>, action: Action, root: Root, call: Call<'_, P, U>) -> Result<(), Fail> {
+    async fn run<P: Platform, U: PlayerHandle>(self: &Arc<Self>, action: Action, root: Root, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         match action {
             Action::Go => self.go(call),
             Action::SetHome => self.set_home(call),
@@ -239,6 +271,7 @@ impl<G: GameMode> BentoBox<G> {
             Action::AdminInfo => self.admin_info(call),
             Action::AdminDelete => self.admin_delete(call).await,
             Action::AdminSetRange => self.admin_set_range(call),
+            Action::GameMode(name) => self.game_mode.command(name, self, &call).await,
         }
     }
 
@@ -247,7 +280,7 @@ impl<G: GameMode> BentoBox<G> {
     /// One line of help: the command, its parameters and what it does.
     fn help_line(&self, usage: &str, spec: &CommandSpec) -> String {
         let text = |part: &str| {
-            let key = format!("commands.{}.{part}", spec.permission);
+            let key = format!("{}.{part}", spec.locale_key());
             let found = self.msg(&key, &[]);
             if found == key { String::new() } else { found }
         };
@@ -257,7 +290,7 @@ impl<G: GameMode> BentoBox<G> {
         )
     }
 
-    async fn help<P: Platform, U: PlayerHandle>(&self, root: Root, call: Call<'_, P, U>) -> Result<(), Fail> {
+    async fn help<P: Platform, U: PlayerHandle>(&self, root: Root, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let label = self.root_label(root);
         call.user.send_message(&self.msg("commands.help.header", &[("label", &self.game_mode.settings().friendly_name)]));
         let mut stack = vec![(label, self.command_tree(root))];
@@ -276,7 +309,7 @@ impl<G: GameMode> BentoBox<G> {
     /// Asks the sender to repeat the command to confirm it, as Java's `ConfirmableCommand`
     /// does. Returns `Ok` when this call is the repeat. `prompt` is shown the first time,
     /// before the instruction to repeat.
-    fn ask_confirmation<P: Platform, U: PlayerHandle>(&self, call: &Call<'_, P, U>, prompt: Option<String>) -> Result<(), Fail> {
+    pub fn ask_confirmation<P: Platform, U: PlayerHandle>(&self, call: &CommandCall<'_, P, U>, prompt: Option<String>) -> Result<(), Fail> {
         let now = call.platform.now_ms();
         let mut pending = self.pending.lock().unwrap();
         let id = call.user.id();
@@ -323,7 +356,8 @@ impl<G: GameMode> BentoBox<G> {
         self.islands.lock().unwrap().island_of(self.game_mode.name(), player).cloned()
     }
 
-    fn own_island(&self, player: &PlayerId) -> Result<Island, Fail> {
+    /// The island the player owns or is a member of, or the refusal to show them.
+    pub fn own_island(&self, player: &PlayerId) -> Result<Island, Fail> {
         self.island_of(player).ok_or_else(|| Fail::Message(self.msg("general.errors.no-island", &[])))
     }
 
@@ -348,7 +382,7 @@ impl<G: GameMode> BentoBox<G> {
 
     // ----- player commands -------------------------------------------------------------
 
-    fn go<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: Call<'_, P, U>) -> Result<(), Fail> {
+    fn go<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         if !call.args.is_empty() {
             return Err(Fail::Usage);
         }
@@ -356,7 +390,7 @@ impl<G: GameMode> BentoBox<G> {
         Ok(())
     }
 
-    fn set_home<P: Platform, U: PlayerHandle>(&self, call: Call<'_, P, U>) -> Result<(), Fail> {
+    fn set_home<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         if !call.args.is_empty() {
             return Err(Fail::Usage);
         }
@@ -372,7 +406,7 @@ impl<G: GameMode> BentoBox<G> {
         Ok(())
     }
 
-    async fn reset<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: Call<'_, P, U>) -> Result<(), Fail> {
+    async fn reset<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         if !call.args.is_empty() {
             return Err(Fail::Usage);
         }
@@ -391,7 +425,7 @@ impl<G: GameMode> BentoBox<G> {
         Ok(())
     }
 
-    fn team_info<P: Platform, U: PlayerHandle>(&self, call: Call<'_, P, U>) -> Result<(), Fail> {
+    fn team_info<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         if !call.args.is_empty() {
             return Err(Fail::Usage);
         }
@@ -410,7 +444,7 @@ impl<G: GameMode> BentoBox<G> {
         }
     }
 
-    fn team_invite<P: Platform, U: PlayerHandle>(&self, call: Call<'_, P, U>) -> Result<(), Fail> {
+    fn team_invite<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let [name] = call.args else { return Err(Fail::Usage) };
         let id = call.user.id();
         let island = self.owned_island(&id)?;
@@ -437,7 +471,7 @@ impl<G: GameMode> BentoBox<G> {
         Ok(())
     }
 
-    async fn team_accept<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: Call<'_, P, U>) -> Result<(), Fail> {
+    async fn team_accept<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         if !call.args.is_empty() {
             return Err(Fail::Usage);
         }
@@ -468,7 +502,7 @@ impl<G: GameMode> BentoBox<G> {
         Ok(())
     }
 
-    fn team_reject<P: Platform, U: PlayerHandle>(&self, call: Call<'_, P, U>) -> Result<(), Fail> {
+    fn team_reject<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         if !call.args.is_empty() {
             return Err(Fail::Usage);
         }
@@ -483,7 +517,7 @@ impl<G: GameMode> BentoBox<G> {
         Ok(())
     }
 
-    fn team_leave<P: Platform, U: PlayerHandle>(&self, call: Call<'_, P, U>) -> Result<(), Fail> {
+    fn team_leave<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         if !call.args.is_empty() {
             return Err(Fail::Usage);
         }
@@ -503,7 +537,7 @@ impl<G: GameMode> BentoBox<G> {
         Ok(())
     }
 
-    fn team_kick<P: Platform, U: PlayerHandle>(&self, call: Call<'_, P, U>) -> Result<(), Fail> {
+    fn team_kick<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let [name] = call.args else { return Err(Fail::Usage) };
         let id = call.user.id();
         let mut island = self.owned_island(&id)?;
@@ -527,12 +561,12 @@ impl<G: GameMode> BentoBox<G> {
     // ----- admin commands --------------------------------------------------------------
 
     /// The island of the player named in an admin command.
-    fn island_of_named(&self, name: &str) -> Result<Island, Fail> {
+    pub fn island_of_named(&self, name: &str) -> Result<Island, Fail> {
         let id = self.id_of(name)?;
         self.island_of(&id).ok_or_else(|| Fail::Message(self.msg("general.errors.player-has-no-island", &[])))
     }
 
-    fn admin_info<P: Platform, U: PlayerHandle>(&self, call: Call<'_, P, U>) -> Result<(), Fail> {
+    fn admin_info<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let [name] = call.args else { return Err(Fail::Usage) };
         let island = self.island_of_named(name)?;
         let send = |key: &str, vars: &[(&str, &str)]| call.user.send_message(&self.msg(&format!("commands.admin.info.{key}"), vars));
@@ -549,7 +583,7 @@ impl<G: GameMode> BentoBox<G> {
         Ok(())
     }
 
-    async fn admin_delete<P: Platform, U: PlayerHandle>(&self, call: Call<'_, P, U>) -> Result<(), Fail> {
+    async fn admin_delete<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let [name] = call.args else { return Err(Fail::Usage) };
         let island = self.island_of_named(name)?;
         self.ask_confirmation(&call, None)?;
@@ -563,7 +597,7 @@ impl<G: GameMode> BentoBox<G> {
         Ok(())
     }
 
-    fn admin_set_range<P: Platform, U: PlayerHandle>(&self, call: Call<'_, P, U>) -> Result<(), Fail> {
+    fn admin_set_range<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let [name, range] = call.args else { return Err(Fail::Usage) };
         let mut island = self.island_of_named(name)?;
         let Ok(range) = range.parse::<i32>() else {
