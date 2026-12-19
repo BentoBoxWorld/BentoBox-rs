@@ -207,6 +207,9 @@ async fn admin_commands_and_the_bypass_switch() {
     boss.command_says("oba setmaxhomes Owen 3", "max homes to 3").await;
     owner.command_says("ob sethome farm", "home has been set").await;
     boss.command_says("oba range set Owen 60", "protection range to 60").await;
+    // Reading the files again leaves everything working.
+    boss.command_says("oba reload", "Languages reloaded").await;
+    owner.command_says("ob count", "block 0").await;
     // An op may break blocks anywhere, until they switch that off.
     console("tp Boss Owen");
     boss.pause(2000).await;

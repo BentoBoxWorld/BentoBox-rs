@@ -4,7 +4,7 @@
 //! blueprint and bundle files, which are written to `bskyblock/blueprints` in the plugin's
 //! data folder on first run and can be changed there. The messages are Java's locale files.
 
-use bentobox_core::{AddonSet, Env, GameMode, Island, PlatformError, WorldAccess, WorldSettings};
+use bentobox_core::{AddonSet, Env, GameMode, Island, PlatformError, Reloadable, WorldAccess, WorldSettings};
 use serde::{Deserialize, Serialize};
 
 /// `bskyblock/config.toml` in the plugin data folder.
@@ -50,12 +50,16 @@ pub type BSkyBlock = BSkyBlockWith<()>;
 pub struct BSkyBlockWith<A: AddonSet> {
     /// The addons are the framework's to keep: this only names their types.
     addons: std::marker::PhantomData<fn() -> A>,
-    config: Config,
+    config: Reloadable<Config>,
 }
 
 impl<A: AddonSet> BSkyBlockWith<A> {
+    fn read(env: &Env) -> Result<Config, String> {
+        bentobox_core::gamemode::load_config(&env.data_dir.join("bskyblock").join("config.toml"))
+    }
+
     pub fn new(config: Config) -> Self {
-        Self { addons: std::marker::PhantomData, config }
+        Self { addons: std::marker::PhantomData, config: Reloadable::new(config) }
     }
 }
 
@@ -69,8 +73,12 @@ impl<A: AddonSet> GameMode for BSkyBlockWith<A> {
     }
 
     fn load(env: &Env) -> Result<Self, String> {
-        let config = bentobox_core::gamemode::load_config(&env.data_dir.join("bskyblock").join("config.toml"))?;
-        Ok(Self::new(config))
+        Ok(Self::new(Self::read(env)?))
+    }
+
+    fn reload(&self, env: &Env) -> Result<(), String> {
+        self.config.set(Self::read(env)?);
+        Ok(())
     }
 
     /// Islands come from blueprints. This is what is built if every blueprint has been
@@ -172,6 +180,41 @@ mod tests {
         assert_eq!(block(spawn[0].floor() as i32, spawn[1] as i32, spawn[2].floor() as i32), "minecraft:air");
         assert_eq!((island.bundle.as_deref(), island.built_in.as_slice()), (Some("default"), ["NORMAL".to_string()].as_slice()));
         assert_eq!(run(&bentobox, &platform, &alice, &["create"]), "You already have an island!");
+    }
+
+    #[test]
+    fn reload_reads_the_config_the_locales_and_the_blueprints_again() {
+        let data_dir = std::env::temp_dir().join(format!("bentobox-bskyblock-test-{}-reload", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let bentobox = Arc::new(BentoBox::<BSkyBlock>::load(&env).unwrap());
+        let platform = FakePlatform::with_world(FakeWorld::default());
+        let admin = platform.join_admin("admin");
+        assert_eq!((bentobox.game_mode.settings().max_homes, bentobox.blueprints.bundles().len()), (1, 4));
+
+        // An admin edits the config and a locale file and takes a bundle away.
+        let config = data_dir.join("bskyblock/config.toml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        assert!(text.contains("max-homes = 1"), "{text}");
+        std::fs::write(&config, text.replace("max-homes = 1", "max-homes = 5")).unwrap();
+        let locale = data_dir.join("locales/BSkyBlock/en-US.yml");
+        let text = std::fs::read_to_string(&locale).unwrap();
+        std::fs::write(&locale, text.replace("Welcome!", "Hello there")).unwrap();
+        std::fs::remove_file(data_dir.join("bskyblock/blueprints/harder_island.json")).unwrap();
+
+        block_on(bentobox.command(&platform, &admin, Root::Admin, &["reload"]));
+        let heard = bentobox_core::text::to_plain(&admin.heard());
+        assert!(heard.contains("Settings reloaded") && heard.contains("Languages reloaded"), "{heard}");
+        assert_eq!((bentobox.game_mode.settings().max_homes, bentobox.blueprints.bundles().len()), (5, 3));
+        assert_eq!(bentobox.tr("en-US", "bskyblock.sign.line1", &[]), "Hello there");
+
+        // A file with a mistake is reported, and what was loaded stays.
+        std::fs::write(&config, "[world\nmax-homes = ").unwrap();
+        block_on(bentobox.command(&platform, &admin, Root::Admin, &["reload"]));
+        assert!(bentobox_core::text::to_plain(&admin.last_message()).contains("config.toml"), "{}", admin.last_message());
+        assert_eq!(bentobox.game_mode.settings().max_homes, 5);
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 
     #[test]

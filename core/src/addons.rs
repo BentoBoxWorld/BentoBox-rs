@@ -75,6 +75,12 @@ pub trait Addon: Send + Sync + Sized + 'static {
         Vec::new()
     }
 
+    /// Reads the addon's own files again: the `reload` admin command. An error leaves
+    /// what was loaded before in use.
+    fn reload(&self, _env: &Env) -> Result<(), String> {
+        Ok(())
+    }
+
     /// A click on an item with an id in one of the addon's panels.
     async fn on_panel_click<G: GameMode, P: Platform>(
         &self,
@@ -163,6 +169,8 @@ pub trait AddonSet: Send + Sync + Sized + 'static {
     /// Panel templates as `(addon, name, YAML)`.
     fn panels(&self) -> Vec<(&'static str, &'static str, &'static str)>;
     fn load_warnings(&self) -> Vec<String>;
+    /// Reloads each addon in turn, giving its name and how it went.
+    fn reload(&self, env: &Env) -> Vec<(&'static str, Result<(), String>)>;
     /// True if the panel was an addon's.
     async fn on_panel_click<G: GameMode, P: Platform>(
         &self,
@@ -250,6 +258,10 @@ macro_rules! addon_set {
                 let mut all: Vec<(&'static str, &'static str, &'static str)> = Vec::new();
                 $(all.extend(self.$index.panels().into_iter().map(|(name, yaml)| ($addon::NAME, name, yaml)));)*
                 all
+            }
+
+            fn reload(&self, env: &Env) -> Vec<(&'static str, Result<(), String>)> {
+                vec![$(($addon::NAME, self.$index.reload(env))),*]
             }
 
             fn load_warnings(&self) -> Vec<String> {

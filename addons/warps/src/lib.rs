@@ -11,8 +11,8 @@ use bentobox_core::safety::safe_spot_near;
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::templates::ButtonTemplate;
 use bentobox_core::{
-    Addon, BentoBox, BlockPos, Button, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform, PlayerHandle, PlayerId, Root,
-    WorldAccess,
+    Addon, BentoBox, BlockPos, Button, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform, PlayerHandle, PlayerId,
+    Reloadable, Root, WorldAccess,
 };
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
@@ -74,7 +74,7 @@ pub struct Warp {
 }
 
 pub struct Warps {
-    config: Config,
+    config: Reloadable<Config>,
     /// False in a game mode the config turns the addon off for.
     enabled: bool,
     storage: Arc<dyn Storage>,
@@ -99,7 +99,13 @@ fn plain(line: &str) -> String {
 impl Warps {
     pub fn new(config: Config, storage: Arc<dyn Storage>) -> Result<Self, String> {
         let saved = storage::load_all::<Warp>(&*storage, TABLE).map_err(|e| format!("loading {TABLE}: {e}"))?;
-        Ok(Self { config, enabled: true, storage, warps: Mutex::new(saved.into_iter().map(|w| (w.owner.clone(), w)).collect()), warnings: Vec::new() })
+        Ok(Self {
+            config: Reloadable::new(config),
+            enabled: true,
+            storage,
+            warps: Mutex::new(saved.into_iter().map(|w| (w.owner.clone(), w)).collect()),
+            warnings: Vec::new(),
+        })
     }
 
     pub fn config(&self) -> &Config {
@@ -200,10 +206,10 @@ impl Warps {
     }
 }
 
-impl Addon for Warps {
-    const NAME: &str = "Warps";
-
-    fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String> {
+impl Warps {
+    /// The addon's files, from the data folder where there is one, with what was wrong
+    /// in them.
+    fn read(env: &Env) -> Result<(Config, Vec<String>), String> {
         let dir = env.data_dir.join("warps");
         let mut warnings = Vec::new();
         let text = if env.data_dir.is_dir() {
@@ -220,8 +226,26 @@ impl Addon for Warps {
             warnings.push(format!("{e}; using the default settings"));
             Config::default()
         });
+        Ok((config, warnings))
+    }
+}
+
+impl Addon for Warps {
+    const NAME: &str = "Warps";
+
+    fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String> {
+        let (config, warnings) = Self::read(env)?;
         let enabled = !config.disabled_game_modes.iter().any(|name| name.eq_ignore_ascii_case(game_mode.name()));
         Ok(Self { enabled, warnings, ..Self::new(config, env.storage.clone())? })
+    }
+
+    fn reload(&self, env: &Env) -> Result<(), String> {
+        let (config, warnings) = Self::read(env)?;
+        if let Some(problem) = warnings.first() {
+            return Err(problem.clone());
+        }
+        self.config.set(config);
+        Ok(())
     }
 
     fn commands(&self, root: Root) -> Vec<CommandSpec> {

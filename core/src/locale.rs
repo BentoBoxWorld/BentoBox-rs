@@ -62,6 +62,35 @@ impl Locale {
     }
 }
 
+/// The messages in use, which can be replaced while the server runs.
+#[derive(Debug, Default)]
+pub struct LiveLocales(std::sync::RwLock<Locales>);
+
+impl LiveLocales {
+    pub fn new(locales: Locales) -> Self {
+        Self(std::sync::RwLock::new(locales))
+    }
+
+    /// Puts newly read messages in place of the old ones.
+    pub fn replace(&self, locales: Locales) {
+        *self.0.write().unwrap() = locales;
+    }
+
+    /// See [`Locales::get`].
+    pub fn get(&self, language: &str, key: &str, vars: &[(&str, &str)]) -> String {
+        self.0.read().unwrap().get(language, key, vars)
+    }
+
+    /// See [`Locales::has`].
+    pub fn has(&self, key: &str) -> bool {
+        self.0.read().unwrap().has(key)
+    }
+
+    pub fn languages(&self) -> Vec<String> {
+        self.0.read().unwrap().languages().into_iter().map(str::to_string).collect()
+    }
+}
+
 /// Every language's messages.
 #[derive(Clone, Debug, Default)]
 pub struct Locales {

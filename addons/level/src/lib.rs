@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
-    Addon, BentoBox, Button, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform, PlayerHandle, PlayerId, Root,
-    WorldAccess,
+    Addon, BentoBox, Button, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform, PlayerHandle, PlayerId, Reloadable,
+    Root, WorldAccess,
 };
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
@@ -153,8 +153,8 @@ struct Job {
 }
 
 pub struct Level {
-    config: Config,
-    values: BlockValues,
+    config: Reloadable<Config>,
+    values: Reloadable<BlockValues>,
     /// False in a game mode the config turns the addon off for.
     enabled: bool,
     storage: Arc<dyn Storage>,
@@ -171,8 +171,8 @@ impl Level {
     pub fn new(config: Config, values: BlockValues, storage: Arc<dyn Storage>) -> Result<Self, String> {
         let saved = storage::load_all::<IslandLevels>(&*storage, TABLE).map_err(|e| format!("loading {TABLE}: {e}"))?;
         Ok(Self {
-            config,
-            values,
+            config: Reloadable::new(config),
+            values: Reloadable::new(values),
             enabled: true,
             storage,
             levels: Mutex::new(saved.into_iter().map(|l| (l.unique_id.clone(), l)).collect()),
@@ -432,10 +432,10 @@ impl Level {
     }
 }
 
-impl Addon for Level {
-    const NAME: &str = "Level";
-
-    fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String> {
+impl Level {
+    /// The addon's files, from the data folder where there is one, with what was wrong
+    /// in them.
+    fn read(env: &Env) -> Result<(Config, BlockValues, Vec<String>), String> {
         let dir = env.data_dir.join("level");
         // Each file is written on first run and read from the data folder afterwards.
         let read = |name: &str, shipped: &str| {
@@ -461,8 +461,27 @@ impl Addon for Level {
                 BlockValues::parse(BLOCK_CONFIG)?
             }
         };
+        Ok((config, values, warnings))
+    }
+}
+
+impl Addon for Level {
+    const NAME: &str = "Level";
+
+    fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String> {
+        let (config, values, warnings) = Self::read(env)?;
         let enabled = !config.disabled_game_modes.iter().any(|name| name.eq_ignore_ascii_case(game_mode.name()));
         Ok(Self { enabled, warnings, ..Self::new(config, values, env.storage.clone())? })
+    }
+
+    fn reload(&self, env: &Env) -> Result<(), String> {
+        let (config, values, warnings) = Self::read(env)?;
+        if let Some(problem) = warnings.first() {
+            return Err(problem.clone());
+        }
+        self.config.set(config);
+        self.values.set(values);
+        Ok(())
     }
 
     fn commands(&self, root: Root) -> Vec<CommandSpec> {

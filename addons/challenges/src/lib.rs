@@ -18,7 +18,7 @@ use bentobox_core::storage::{self, Storage};
 use bentobox_core::text::to_plain;
 use bentobox_core::{
     Addon, BentoBox, BlockPos, Button, ButtonTemplate, ChestItem, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform,
-    PlayerHandle, PlayerId, Root, WorldAccess,
+    PlayerHandle, PlayerId, Reloadable, Root, WorldAccess,
 };
 use serde_yaml_ng::Value;
 
@@ -102,7 +102,7 @@ impl Config {
 }
 
 pub struct Challenges {
-    config: Config,
+    config: Reloadable<Config>,
     /// False in a game mode the config turns the addon off for.
     enabled: bool,
     definitions: RwLock<Arc<Definitions>>,
@@ -180,7 +180,7 @@ impl Challenges {
     pub fn new(config: Config, definitions: Definitions, storage: Arc<dyn Storage>) -> Result<Self, String> {
         let saved = storage::load_all::<Progress>(&*storage, TABLE).map_err(|e| format!("loading {TABLE}: {e}"))?;
         Ok(Self {
-            config,
+            config: Reloadable::new(config),
             enabled: true,
             warnings: definitions.warnings.clone(),
             definitions: RwLock::new(Arc::new(definitions)),
@@ -801,10 +801,10 @@ impl Challenges {
     }
 }
 
-impl Addon for Challenges {
-    const NAME: &str = "Challenges";
-
-    fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String> {
+impl Challenges {
+    /// The addon's files, from the data folder where there is one, with what was wrong
+    /// in them.
+    fn read(env: &Env) -> Result<(Config, Definitions, Vec<String>), String> {
         let dir = env.data_dir.join("challenges");
         let on_disk = env.data_dir.is_dir();
         // Each file is written on first run and read from the data folder afterwards.
@@ -831,10 +831,30 @@ impl Addon for Challenges {
                 Definitions::parse(DEFAULTS)?
             }
         };
+        Ok((config, definitions, warnings))
+    }
+}
+
+impl Addon for Challenges {
+    const NAME: &str = "Challenges";
+
+    fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String> {
+        let (config, definitions, mut warnings) = Self::read(env)?;
         let enabled = !config.disabled_game_modes.iter().any(|name| name.eq_ignore_ascii_case(game_mode.name()));
         let mut addon = Self::new(config, definitions, env.storage.clone())?;
         warnings.append(&mut addon.warnings);
-        Ok(Self { enabled, warnings, file: on_disk.then(|| dir.join("default.json")), ..addon })
+        let file = env.data_dir.is_dir().then(|| env.data_dir.join("challenges").join("default.json"));
+        Ok(Self { enabled, warnings, file, ..addon })
+    }
+
+    fn reload(&self, env: &Env) -> Result<(), String> {
+        let (config, definitions, warnings) = Self::read(env)?;
+        if let Some(problem) = warnings.first() {
+            return Err(problem.clone());
+        }
+        self.config.set(config);
+        *self.definitions.write().unwrap() = Arc::new(definitions);
+        Ok(())
     }
 
     fn commands(&self, root: Root) -> Vec<CommandSpec> {

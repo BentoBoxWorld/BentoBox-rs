@@ -1080,7 +1080,7 @@ my_panel:
     let mut bb = Arc::try_unwrap(bentobox(Arc::new(MemoryStorage::default()))).ok().unwrap();
     let mut templates = Templates::default();
     templates.add(None, &[("my_panel", yaml)]);
-    bb.templates = templates;
+    bb.templates = crate::Reloadable::new(templates);
     let panel = bb.build_panel("my_panel", "mine", "ctx", "en_us", &[("page", "1")], |button, nth| match button.kind().as_str() {
         "THING" => (nth == 0).then(|| Button::new("minecraft:apple", "Apple").describe("Tasty").id("apple")),
         "SPECIAL" => Some(Button::new("minecraft:stone", "ignored").var("price", "5").id("buy")),
@@ -1120,7 +1120,7 @@ fn json_file_storage_round_trips_and_rejects_bad_keys() {
 fn every_shipped_language_loads_and_players_hear_their_own() {
     let (bb, platform, alice, _bob, _) = two_islands();
     let languages = bb.locales.languages();
-    assert!(languages.len() >= 20 && languages.contains(&"en-US") && languages.contains(&"fr"), "{languages:?}");
+    assert!(languages.len() >= 20 && languages.iter().any(|l| l == "en-US") && languages.iter().any(|l| l == "fr"), "{languages:?}");
     assert_eq!(bb.tr("en_us", "no.such.key", &[]), "no.such.key");
     assert_eq!(text::to_plain(&bb.tr("en_us", "general.errors.no-island", &[])), "You do not have an island!");
 
@@ -1137,8 +1137,8 @@ fn every_shipped_language_loads_and_players_hear_their_own() {
     let known_bad = ["pt"];
     let mut bad = Vec::new();
     for language in languages {
-        let hint = bb.tr(language, "protection.flags.BREAK_BLOCKS.hint", &[]);
-        let message = text::to_plain(&bb.tr(language, "protection.protected", &[("description", &hint)]));
+        let hint = bb.tr(&language, "protection.flags.BREAK_BLOCKS.hint", &[]);
+        let message = text::to_plain(&bb.tr(&language, "protection.protected", &[("description", &hint)]));
         if message.contains('[') || message.contains('<') || message.is_empty() {
             bad.push(language);
         }

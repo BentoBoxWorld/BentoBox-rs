@@ -147,6 +147,7 @@ impl WorldSettings {
 }
 
 /// What a game mode is given when it loads.
+#[derive(Clone)]
 pub struct Env {
     /// The plugin's data folder.
     pub data_dir: PathBuf,
@@ -223,6 +224,13 @@ pub trait GameMode: Send + Sync + Sized + 'static {
     /// Builds a new island's blocks. The island's centre chunk is loaded. Not called for
     /// a game mode with [`blueprints`](Self::blueprints), whose islands are pasted.
     async fn create_island<W: WorldAccess>(&self, world: &W, island: &Island) -> Result<(), PlatformError>;
+
+    /// Reads the game mode's own files again: the `reload` admin command. An error
+    /// leaves what was loaded before in use. Keep what can change in a
+    /// [`Reloadable`](crate::Reloadable).
+    fn reload(&self, _env: &Env) -> Result<(), String> {
+        Ok(())
+    }
 
     /// The game mode's own blueprint and bundle files, as `(file name, contents)`:
     /// Java BentoBox's `.blu` and `.json` files. See [`crate::blueprints`]. A game mode

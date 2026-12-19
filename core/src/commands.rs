@@ -78,6 +78,7 @@ pub enum Action {
     AdminSettings,
     AdminResetFlags,
     AdminVersion,
+    AdminReload,
     AdminTeamAdd,
     AdminTeamKick,
     AdminTeamSetOwner,
@@ -284,6 +285,7 @@ impl CommandSpec {
             c("settings", "admin.settings", true, Action::AdminSettings).completing(&[Completes::Players]),
             c("resetflags", "admin.resetflags", false, Action::AdminResetFlags),
             c("version", "admin.version", false, Action::AdminVersion),
+            c("reload", "admin.reload", false, Action::AdminReload),
             c("team", "admin.team", false, Action::Help).with(vec![
                 c("add", "admin.team.add", false, Action::AdminTeamAdd).completing(&[Completes::Players, Completes::Players]),
                 c("kick", "admin.team.kick", false, Action::AdminTeamKick).completing(&[Completes::Players]),
@@ -609,6 +611,7 @@ impl<G: GameMode> BentoBox<G> {
             Action::AdminSettings => self.admin_settings(call).await,
             Action::AdminResetFlags => self.admin_reset_flags(call),
             Action::AdminVersion => self.admin_version(call),
+            Action::AdminReload => self.admin_reload(call),
             Action::AdminTeamAdd => self.admin_team_add(call),
             Action::AdminTeamKick => self.admin_team_kick(call),
             Action::AdminTeamSetOwner => self.admin_team_set_owner(call),

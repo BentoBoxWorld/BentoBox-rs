@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
     AddonSet, BentoBox, BlockPos, BlockSpec, BossSpec, BreakOutcome, Button, ButtonTemplate, Click, CommandCall, CommandSpec, Completes, Effect, Env, Fail,
-    GameMode, HIDE_ACTION_BAR, HIDE_BAR, Island, IslandStatus, MobSpec, Panel, Platform, PlatformError, PlayerHandle, PlayerId, Replacement, Root, StatusBar,
-    WorldAccess, WorldSettings,
+    GameMode, HIDE_ACTION_BAR, HIDE_BAR, Island, IslandStatus, MobSpec, Panel, Platform, PlatformError, PlayerHandle, PlayerId, Reloadable, Replacement, Root,
+    StatusBar, WorldAccess, WorldSettings,
 };
 use phases::{Entry, Finale, Phase, Phases, Requirement};
 use serde::{Deserialize, Serialize};
@@ -219,8 +219,8 @@ pub struct OneBlockIsland {
 pub struct OneBlockWith<A: AddonSet> {
     /// The addons are the framework's to keep: this only names their types.
     addons: std::marker::PhantomData<fn() -> A>,
-    config: Config,
-    phases: Phases,
+    config: Reloadable<Config>,
+    phases: Reloadable<Phases>,
     storage: Arc<dyn Storage>,
     islands: Mutex<HashMap<String, OneBlockIsland>>,
     /// Each island's coming random blocks, picked ahead of time. Not saved.
@@ -268,14 +268,25 @@ impl<A: AddonSet> OneBlockWith<A> {
         let islands = saved.into_iter().map(|i| (i.unique_id.clone(), i)).collect();
         Ok(Self {
             addons: std::marker::PhantomData,
-            config,
-            phases,
+            config: Reloadable::new(config),
+            phases: Reloadable::new(phases),
             storage,
             islands: Mutex::new(islands),
             queues: Default::default(),
             rng: Mutex::new(seed),
             set_counts: Default::default(),
         })
+    }
+
+    /// The config and the phases, from the data folder.
+    fn read(env: &Env) -> Result<(Config, Phases), String> {
+        let dir = env.data_dir.join("oneblock");
+        let config = bentobox_core::gamemode::load_config(&dir.join("config.toml"))?;
+        if !dir.join("phases_index.yml").exists() {
+            write_resources(&RESOURCES, &dir).map_err(|e| format!("writing the default phase files: {e}"))?;
+        }
+        let phases = Phases::load(|path| std::fs::read_to_string(dir.join(path)).ok(), &env.minecraft_version)?;
+        Ok((config, phases))
     }
 
     pub fn phases(&self) -> &Phases {
@@ -655,13 +666,17 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
         &self.config.world
     }
 
+    fn reload(&self, env: &Env) -> Result<(), String> {
+        let (config, phases) = Self::read(env)?;
+        self.config.set(config);
+        self.phases.set(phases);
+        // Blocks picked ahead of time came from the old phases.
+        self.queues.lock().unwrap().clear();
+        Ok(())
+    }
+
     fn load(env: &Env) -> Result<Self, String> {
-        let dir = env.data_dir.join("oneblock");
-        let config = bentobox_core::gamemode::load_config(&dir.join("config.toml"))?;
-        if !dir.join("phases_index.yml").exists() {
-            write_resources(&RESOURCES, &dir).map_err(|e| format!("writing the default phase files: {e}"))?;
-        }
-        let phases = Phases::load(|path| std::fs::read_to_string(dir.join(path)).ok(), &env.minecraft_version)?;
+        let (config, phases) = Self::read(env)?;
         // RandomState is seeded by the system, which makes it a dependency-free seed source.
         let seed = std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), 0u8);
         Self::new(config, phases, env.storage.clone(), seed)
@@ -1111,7 +1126,7 @@ mod tests {
         phases[0].end_commands = vec!["say [phase] done at [blocks]".into()];
         phases[0].end_commands_first_time = vec!["give [player] diamond".into()];
         phases[1].start_commands = vec!["say welcome to [phase], level [level]".into()];
-        let ob = OneBlock { phases: Phases { phases, ..ob.phases }, ..ob };
+        let ob = OneBlock { phases: Reloadable::new(Phases { phases, ..(*ob.phases).clone() }), ..ob };
         let (first, second) = (ob.phases.phases[0].clone(), ob.phases.phases[1].clone());
 
         let commands = |first_time| {
@@ -1165,7 +1180,7 @@ mod tests {
         phases[1].requirements = vec![Requirement::Permission("ready.for.battle".into()), Requirement::Cooldown(60)];
         // Plains ends with a boss, which is another test's business.
         let config = Config { phase_finales: false, ..Default::default() };
-        let ob = OneBlock::new(config, Phases { phases, ..ob.phases }, storage.clone(), 1).unwrap();
+        let ob = OneBlock::new(config, Phases { phases, ..(*ob.phases).clone() }, storage.clone(), 1).unwrap();
         let (bentobox, platform, _alice, _) = loaded("requirements");
         let island = island();
         let last_of_first = ob.phases.phases[1].start - 1;

@@ -119,6 +119,11 @@ islands and go to its nether and end. See the roadmap for what is still to come.
   protection in all three. A portal takes a player to the island's part of the other
   world, which is built from the bundle's blueprint the first time anyone goes, and
   back again. Deleting or resetting an island clears all three.
+- `reload` (admin) reads the game mode's config, the addons' configs, OneBlock's phase
+  files, blueprints, panel templates and locale files again without a restart. A file
+  with a mistake is reported and what was loaded stays in use. The world name, the
+  command aliases and whether there is a nether or end are used only at start-up; a
+  change to those is reported as needing a restart.
 - Several game modes run in the one plugin, each with its own worlds, commands,
   permissions and saved data (`database/<game mode>/`).
 
@@ -131,7 +136,7 @@ item or mob, and the history log; Warps' `PLACE_WARP` flag (team members may pla
 maps, and turning an old sign red when a new one replaces it; Level's top ten by day, week and month, its detail, donation and value panels, death
 penalties, underwater multiplier, chest contents, nether and end, and custom formulas; the
 most of the 150 flags (see the roadmap), command ranks;
-the admin commands for reload and purge; the admin blueprint commands (copy, paste,
+the admin `purge` commands; the admin blueprint commands (copy, paste,
 save and the bundle editor: blueprints are made on a Java server for now); blueprint
 costs and use limits; banners, item frames, villager trades and other details of
 blueprint mobs; the level of an island's nether and end parts; homes and PVP settings
@@ -216,6 +221,8 @@ What it needs is offered by the framework, the same way for every game mode:
 - **Islands from files**: return blueprint and bundle files from `blueprints()` and the
   framework pastes them; `create_island` is then only the fallback. Give the nether and
   end settings under `[world]` for islands in three worlds.
+- **Reloading**: keep config and other things read from files in a `Reloadable` and set
+  them again in `reload`.
 - **Tests**: `bentobox_core::testing` (feature `testing`) has a fake server, world and
   players that remember what was done to them, so a game mode can be tested natively.
 - **Storage**: `storage::save/load` keep any serde type as JSON by table and id.

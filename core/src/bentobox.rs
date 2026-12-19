@@ -16,11 +16,13 @@ use crate::types::{BlockPos, PlayerId};
 pub struct BentoBox<G: GameMode> {
     pub islands: Mutex<IslandsManager>,
     pub game_mode: G,
-    pub locales: Locales,
+    pub locales: crate::locale::LiveLocales,
+    /// What the framework was loaded with, for reading files again.
+    pub(crate) env: Env,
     /// Players whose island command is still in progress.
     pub(crate) busy: Mutex<HashSet<PlayerId>>,
     /// The islands the game mode builds, if it builds them from blueprints.
-    pub blueprints: crate::blueprints::Blueprints,
+    pub blueprints: crate::Reloadable<crate::blueprints::Blueprints>,
     pub(crate) storage: Arc<dyn Storage>,
     /// What is remembered about players: their last known name and where they logged out.
     pub(crate) players: Mutex<HashMap<PlayerId, PlayerRecord>>,
@@ -60,7 +62,7 @@ pub struct BentoBox<G: GameMode> {
     /// The addons that run with the game mode.
     pub addons: G::Addons,
     /// The layouts of panels.
-    pub(crate) templates: crate::templates::Templates,
+    pub(crate) templates: crate::Reloadable<crate::templates::Templates>,
     /// The panel each player is looking at.
     pub(crate) panels: Mutex<HashMap<PlayerId, crate::panels::Panel>>,
     pub(crate) player_commands: CommandSpec,
@@ -89,7 +91,47 @@ impl<G: GameMode> BentoBox<G> {
             .collect();
         let game_mode = G::load(env)?;
         let addons = <G::Addons as AddonSet>::load(env, &game_mode)?;
-        // Shipped locale files first, then the copies an admin may have edited on disk.
+        let locales = Self::read_locales(env, &game_mode, &addons)?;
+        let templates = Self::read_templates(env, &game_mode, &addons);
+        let blueprints = Self::read_blueprints(env, &game_mode);
+        let deletions = crate::storage::load_all::<crate::deletion::Deletion>(&*storage, crate::deletion::DELETIONS)
+            .map_err(|e| format!("loading island deletions: {e}"))?;
+        Ok(Self {
+            deletions: Mutex::new(deletions.into_iter().map(Into::into).collect()),
+            deleting: Default::default(),
+            holograms: Default::default(),
+            bosses: Default::default(),
+            panels: Default::default(),
+            templates: crate::Reloadable::new(templates),
+            env: env.clone(),
+            status_bars: Default::default(),
+            world_flags: std::sync::RwLock::new(Self::load_world_flags(&*storage, game_mode.name())),
+            settings_modes: Default::default(),
+            lock_bypassed: Default::default(),
+            no_bypass: Default::default(),
+            why: Default::default(),
+            why_reports: Default::default(),
+            prompts: Default::default(),
+            dialogs: Default::default(),
+            setting_changes: Default::default(),
+            storage: storage.clone(),
+            players: Mutex::new(players),
+            invites: Mutex::new(HashMap::new()),
+            pending: Mutex::new(HashMap::new()),
+            player_commands: CommandSpec::player_root().extended(game_mode.commands(Root::Player)).extended(addons.commands(Root::Player)),
+            admin_commands: CommandSpec::admin_root().extended(game_mode.commands(Root::Admin)).extended(addons.commands(Root::Admin)),
+            islands: Mutex::new(IslandsManager::load(storage).map_err(|e| format!("loading islands: {e}"))?),
+            game_mode,
+            addons,
+            locales: crate::locale::LiveLocales::new(locales),
+            busy: Mutex::new(HashSet::new()),
+            blueprints: crate::Reloadable::new(blueprints),
+        })
+    }
+
+    /// The messages: shipped locale files first, then the copies an admin may have edited
+    /// on disk.
+    pub(crate) fn read_locales(env: &Env, game_mode: &G, addons: &G::Addons) -> Result<Locales, String> {
         let mut locales = Locales::default();
         for file in CORE_LOCALES.files().chain(CORE_LOCALES_RS.files()) {
             if let (Some(language), Some(text)) = (file.path().file_stem().and_then(|s| s.to_str()), file.contents_utf8())
@@ -134,6 +176,11 @@ impl<G: GameMode> BentoBox<G> {
                 locales.add_dir(&dir)?;
             }
         }
+        Ok(locales)
+    }
+
+    /// The panel layouts, from the data folder where there is one.
+    pub(crate) fn read_templates(env: &Env, game_mode: &G, addons: &G::Addons) -> crate::templates::Templates {
         let mut templates = crate::templates::Templates::default();
         let on_disk = env.data_dir.is_dir();
         templates.add(on_disk.then(|| env.data_dir.join("panels")).as_deref(), &CORE_PANELS);
@@ -143,45 +190,19 @@ impl<G: GameMode> BentoBox<G> {
             let own: Vec<(&str, &str)> = addon_panels.iter().filter(|(addon, ..)| *addon == name).map(|(_, panel, yaml)| (*panel, *yaml)).collect();
             templates.add(on_disk.then(|| env.data_dir.join(name.to_lowercase()).join("panels")).as_deref(), &own);
         }
+        templates
+    }
+
+    /// The game mode's blueprints and bundles, if it has any.
+    pub(crate) fn read_blueprints(env: &Env, game_mode: &G) -> crate::blueprints::Blueprints {
+        let on_disk = env.data_dir.is_dir();
         let shipped_blueprints = game_mode.blueprints();
-        let blueprints = if shipped_blueprints.is_empty() {
+        if shipped_blueprints.is_empty() {
             Default::default()
         } else {
             let dir = on_disk.then(|| env.data_dir.join(game_mode.name().to_lowercase()).join("blueprints"));
             crate::blueprints::Blueprints::load(dir.as_deref(), &shipped_blueprints)
-        };
-        let deletions = crate::storage::load_all::<crate::deletion::Deletion>(&*storage, crate::deletion::DELETIONS)
-            .map_err(|e| format!("loading island deletions: {e}"))?;
-        Ok(Self {
-            deletions: Mutex::new(deletions.into_iter().map(Into::into).collect()),
-            deleting: Default::default(),
-            holograms: Default::default(),
-            bosses: Default::default(),
-            panels: Default::default(),
-            templates,
-            status_bars: Default::default(),
-            world_flags: std::sync::RwLock::new(Self::load_world_flags(&*storage, game_mode.name())),
-            settings_modes: Default::default(),
-            lock_bypassed: Default::default(),
-            no_bypass: Default::default(),
-            why: Default::default(),
-            why_reports: Default::default(),
-            prompts: Default::default(),
-            dialogs: Default::default(),
-            setting_changes: Default::default(),
-            storage: storage.clone(),
-            players: Mutex::new(players),
-            invites: Mutex::new(HashMap::new()),
-            pending: Mutex::new(HashMap::new()),
-            player_commands: CommandSpec::player_root().extended(game_mode.commands(Root::Player)).extended(addons.commands(Root::Player)),
-            admin_commands: CommandSpec::admin_root().extended(game_mode.commands(Root::Admin)).extended(addons.commands(Root::Admin)),
-            islands: Mutex::new(IslandsManager::load(storage).map_err(|e| format!("loading islands: {e}"))?),
-            game_mode,
-            addons,
-            locales,
-            busy: Mutex::new(HashSet::new()),
-            blueprints,
-        })
+        }
     }
 
     /// The message for `key` in a language, with placeholders filled in.
