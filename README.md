@@ -94,7 +94,9 @@ islands and go to its nether and end. See the roadmap for what is still to come.
   `level sethandicap`, `levelstatus`, `stats`, `top` and `top remove`. The level comes
   from the `level-calc` formula (`blocks`, `level_cost`, `island_members`; `+ - * / ^`,
   brackets, `sqrt`, `sin`, `cos`, `tan`, `log`). Each death takes `deathpenalty` points
-  off: the owner's deaths, or the whole team's with `sumteamdeaths`. Blocks at or below
+  off. Deaths are kept for each island, as in Java: a death counts if a team member dies
+  in the island's space, it stays with the island when the player leaves, and the admin
+  `deaths` commands change it (`sumteamdeaths` is only read once, to carry over older counts). Blocks at or below
   sea level are worth `underwater` times their value in a world with a sea (no game mode
   has one yet). A level asked for from the console is followed by Java's report of what
   was counted. A phase's `level` requirement and the
@@ -164,7 +166,7 @@ Challenges' admin panels (challenges are edited in `default.json`), team challen
 money, removing blocks and mobs, biome and advancement requirements, statistics about one
 item or mob, and the history log; Warps' `PLACE_WARP` flag (team members may place signs), warps in other worlds and on
 maps, and turning an old sign red when a new one replaces it; Level's top ten by day, week and month, its detail, donation and value panels, donated
-blocks, chest contents, nether and end, and deaths counted by island; the
+blocks, chest contents, and nether and end; the
 most of the 150 flags (see the roadmap), command ranks;
 the admin `purge` commands; the blueprint bundle editor panel (bundles are edited in
 their `.json` files), showing the marked box with particles, setting a blueprint's

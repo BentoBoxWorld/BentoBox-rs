@@ -2,11 +2,12 @@
 //! often they have died in the game world, with the admin commands that change them.
 
 use crate::BentoBox;
+use crate::addons::AddonSet;
 use crate::commands::{CommandCall, Counter, Fail, PLAYERS, PlayerRecord, RangeChange};
 use crate::gamemode::GameMode;
 use crate::platform::{Platform, PlayerHandle};
 use crate::storage;
-use crate::types::PlayerId;
+use crate::types::{BlockPos, PlayerId};
 
 impl<G: GameMode> BentoBox<G> {
     /// Changes what is kept about a player seen before, and saves it if it changed.
@@ -76,6 +77,17 @@ impl<G: GameMode> BentoBox<G> {
         }
     }
 
+    /// Call when a player dies, with where they died: counts the death as
+    /// [`count_death`](Self::count_death) does and tells the addons of it.
+    pub fn count_death_at(&self, world: &str, at: [f64; 3], player: &PlayerId) {
+        self.count_death(world, player);
+        let settings = self.game_mode.settings();
+        if settings.has_world(world) && settings.deaths_counted {
+            let pos = BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
+            self.addons.on_player_death(self, world, pos, player);
+        }
+    }
+
     /// `resets` and `deaths`, each with `set <player> <number>`, `reset <player>`,
     /// `add <player> <number>` and `remove <player> <number>`. `resets reset @a` puts
     /// everyone's resets back to none.
@@ -98,6 +110,9 @@ impl<G: GameMode> BentoBox<G> {
                 RangeChange::Remove => count.saturating_sub(amount),
             };
         });
+        if counter == Counter::Deaths {
+            self.addons.on_deaths_changed(self, &target, change, amount);
+        }
         let total = if counter == Counter::Resets { self.resets(&target) } else { self.deaths(&target) };
         let action = match change {
             RangeChange::Set => "set",
