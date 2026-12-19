@@ -240,6 +240,16 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
         EntityExplodeEvent, BlockPistonExtendEvent, BlockPistonRetractEvent
     );
 
+    // Spawn protection covers the middle of every overworld, the game world included,
+    // and nothing a plugin can call turns it off.
+    let protected = context.get_server().get_spawn_protection_radius();
+    if protected > 0 {
+        warn!(
+            "{gm}: spawn_protection is {protected} in pumpkin.toml. Players who are not ops cannot build within {protected} blocks of the middle of {}, where the first island is. Set spawn_protection = 0.",
+            settings.world_name
+        );
+    }
+
     for warning in bentobox_core::AddonSet::load_warnings(&bentobox.addons) {
         warn!("{gm}: {warning}");
     }
@@ -326,6 +336,8 @@ impl Platform for PumpkinPlatform {
         };
         let spawn = world.get_spawn_location().pos;
         let at = (f64::from(spawn.x) + 0.5, f64::from(spawn.y), f64::from(spawn.z) + 0.5);
+        // The world's spawn point can be above the ground.
+        soften_landing(&player.player);
         player.player.teleport_world(world, at, None, None).await;
         Ok(())
     }
@@ -441,11 +453,7 @@ impl Platform for PumpkinPlatform {
         };
         // Someone who is falling keeps their speed through a teleport and would land hard.
         player.player.set_velocity((0.0, 0.0, 0.0));
-        // The server also keeps how far they have fallen, and nothing a plugin can call
-        // clears it, so the landing that follows is made harmless instead.
-        let id = player.player.as_entity().get_id() as i32;
-        let until = self.now_ms() + SOFT_LANDING_MS;
-        SOFT_LANDINGS.with(|landings| landings.borrow_mut().insert(id, until));
+        soften_landing(&player.player);
         player.player.teleport_world(world, (pos[0], pos[1], pos[2]), None, None).await;
         Ok(())
     }
@@ -484,6 +492,15 @@ impl<T: Default> Shared<T> {
 const SOFT_LANDING_MS: u64 = 5000;
 /// Players just teleported, by entity number, with when their fall starts to hurt again.
 static SOFT_LANDINGS: Shared<HashMap<i32, u64>> = Shared::new();
+
+/// Makes the next landing of a player who is about to be teleported harmless. The server
+/// keeps how far they have fallen through a teleport, and nothing a plugin can call
+/// clears it.
+fn soften_landing(player: &Player) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let id = player.as_entity().get_id() as i32;
+    SOFT_LANDINGS.with(|landings| landings.borrow_mut().insert(id, now + SOFT_LANDING_MS));
+}
 
 /// The bars on show, by key, with who sees each and its title.
 static BARS: Shared<HashMap<String, (Rc<BossBar>, Vec<PlayerId>, String)>> = Shared::new();

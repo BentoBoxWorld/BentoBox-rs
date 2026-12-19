@@ -1,0 +1,49 @@
+name: Bot tests
+
+# Scripted players join a real Pumpkin server running the plugin. See bot-tests/.
+on:
+  pull_request:
+  # To also run nightly, and catch changes in Pumpkin's nightly build, add:
+  # schedule:
+  #   - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      pumpkin:
+        description: Pumpkin release tag to test against
+        default: nightly
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  PUMPKIN_TAG: ${{ inputs.pumpkin || 'nightly' }}
+
+jobs:
+  bot-tests:
+    name: Bot tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the WASM target
+        run: rustup target add wasm32-wasip3
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            bot-tests
+      - name: Download Pumpkin
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/pumpkin" \
+            "https://github.com/Pumpkin-MC/Pumpkin/releases/download/$PUMPKIN_TAG/pumpkin-X64-Linux"
+          chmod +x "$RUNNER_TEMP/pumpkin"
+      - name: Run the bots
+        run: PUMPKIN="$RUNNER_TEMP/pumpkin" ./bot-tests/run.sh
+      - name: Keep the server's log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bot-tests-server-log
+          path: bot-tests/target/server/server.log
+          if-no-files-found: ignore

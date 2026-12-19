@@ -1,0 +1,17 @@
+# Bot tests: scripted players that join a real Pumpkin server running the plugin and
+# check what a client would see. Run with ./run.sh. Not part of the workspace above: the
+# bot library needs nightly Rust.
+[package]
+name = "bentobox-bot-tests"
+version = "0.1.0"
+edition = "2024"
+license = "EPL-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+# Azalea speaks one Minecraft version at a time. This commit is Minecraft 26.4
+# (protocol 778), which is what Pumpkin 0.3.0 takes. Move it when Pumpkin moves.
+azalea = { git = "https://github.com/azalea-rs/azalea", rev = "43d78881f5" }
+tokio = { version = "1", features = ["full"] }

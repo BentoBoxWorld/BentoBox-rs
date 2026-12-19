@@ -1,0 +1,4 @@
+# The bot library needs nightly Rust. Pinned so that a new nightly cannot break the tests.
+[toolchain]
+channel = "nightly-2026-12-18"
+profile = "minimal"

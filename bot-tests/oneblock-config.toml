@@ -1,0 +1,3 @@
+# OneBlock settings for the bot tests. What is not given here keeps its default.
+[world]
+max-homes = 3

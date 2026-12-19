@@ -193,6 +193,7 @@ to `plugins/data/bentobox/locales/`, where admins can edit them.
 | `addons/challenges/` | The Challenges addon. |
 | `pumpkin/` | The adapter: the only crate that uses Pumpkin's plugin API. |
 | `plugin/` | Builds `bentobox.wasm`. Cargo features choose the game modes and addons. |
+| `bot-tests/` | Scripted players that test the plugin on a real server. Not part of the workspace. |
 
 ## Build and test
 
@@ -210,6 +211,35 @@ the console prompt, or add this to `pumpkin.toml`:
 [plugins.overrides.bentobox]
 allowed_permissions = ["fs.write.data"]
 ```
+
+Spawn protection must be off. Pumpkin protects the middle of every overworld, the game
+world included, so with the default `spawn_protection = 16` players who are not ops cannot
+break the first island's block. Set `spawn_protection = 0` in `pumpkin.toml`; the plugin
+warns at start-up if it is not.
+
+### Bot tests
+
+`cargo test` checks the logic against a stand-in for the server. The bot tests check the
+real thing: scripted players join a Pumpkin server running the plugin, run commands, click
+panels and dialog buttons, break blocks and hit each other, and the scenarios fail if what
+they see is wrong.
+
+```sh
+cd bot-tests
+./run.sh              # build the plugin, start a server with nothing saved, run every scenario
+./run.sh team panel   # only the scenarios whose names contain "team" or "panel"
+```
+
+- The server is `../pumpkin-server/pumpkin` unless `PUMPKIN` names another. It runs in
+  `bot-tests/target/server` on ports 25590 and 19190 in offline mode, so a server on the
+  usual ports is left alone.
+- Scenarios are in `bot-tests/src/scenarios.rs`; what a bot can do is in `bot-tests/src/bot.rs`.
+- The bots use [Azalea](https://github.com/azalea-rs/azalea), which needs nightly Rust
+  (pinned in `bot-tests/rust-toolchain.toml`) and speaks one Minecraft version at a time.
+  When Pumpkin moves to a new Minecraft version, move the Azalea commit in
+  `bot-tests/Cargo.toml` to the one for that version.
+- GitHub Actions runs them on pull requests, against Pumpkin's nightly build
+  (`.github/workflows/bot-tests.yml`).
 
 ## Pumpkin version
 
