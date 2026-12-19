@@ -673,8 +673,11 @@ mod tests {
         phases[1].requirements = vec![Requirement::Permission("ready.for.battle".into()), Requirement::Cooldown(60)];
         let config = Config::default();
         let ob = OneBlock::new(config, Phases { phases, ..ob.phases }, storage.clone(), 1).unwrap();
-        let env = Env { data_dir: "unused".into(), storage, minecraft_version: "26.4".into() };
+        // Loading writes the phase and locale files, so give it a folder to throw away.
+        let data_dir = std::env::temp_dir().join(format!("bentobox-oneblock-test-{}", std::process::id()));
+        let env = Env { data_dir: data_dir.clone(), storage, minecraft_version: "26.4".into() };
         let bentobox = BentoBox::<OneBlock>::load(&env).unwrap();
+        let _ = std::fs::remove_dir_all(&data_dir);
         let island = island();
         let last_of_first = ob.phases.phases[1].start - 1;
         let may = |ob: &OneBlock, player: Option<&Tester>| {
