@@ -69,6 +69,11 @@ pub trait WorldAccess {
     /// The name of the block at `pos`.
     fn get_block(&self, pos: BlockPos) -> String;
 
+    /// The state of the block at `pos` as its properties, e.g. `facing` and `north`.
+    fn block_properties(&self, pos: BlockPos) -> Vec<(String, String)> {
+        crate::BlockSpec::parse(&self.get_block(pos)).properties
+    }
+
     /// How many of each block there are in the columns from `(min_x, min_z)` to
     /// `(max_x, max_z)`, air left out, by block name. The chunks must be loaded. This
     /// reads every block under the highest one in each column, so ask for a chunk's worth
@@ -241,6 +246,12 @@ pub trait Platform: Sized + 'static {
     fn player_by_name(&self, name: &str) -> Option<Self::Player>;
 
     async fn teleport(&self, player: &Self::Player, world: &str, pos: [f64; 3]) -> Result<(), PlatformError>;
+
+    /// Teleports a player and turns them to look a given way: `yaw` and `pitch` in
+    /// degrees, as the game counts them (yaw 0 is south, 90 west; pitch 90 is down).
+    async fn teleport_facing(&self, player: &Self::Player, world: &str, pos: [f64; 3], _yaw: f32, _pitch: f32) -> Result<(), PlatformError> {
+        self.teleport(player, world, pos).await
+    }
 
     /// Writes to the server log, as an error or as information.
     /// Sends a player to where new players arrive on the server.

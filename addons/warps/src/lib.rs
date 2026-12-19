@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use bentobox_core::ranks::RanksManager;
-use bentobox_core::safety::safe_spot_near;
+use bentobox_core::safety::{safe_spot_near, safe_to_stand};
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::templates::ButtonTemplate;
 use bentobox_core::{
@@ -20,8 +20,8 @@ use serde_yaml_ng::Value;
 /// The table warps are saved in, one record for each player's warp.
 const TABLE: &str = "Warps";
 /// The colours that mark a sign as a warp, and as one that was refused.
-const ACTIVE: &str = "§a";
-const REFUSED: &str = "§c";
+const ACTIVE: &str = "<green>";
+const REFUSED: &str = "<red>";
 
 static CONFIG: &str = include_str!("../resources/config.yml");
 static LOCALES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales");
@@ -80,6 +80,49 @@ pub struct Warps {
     storage: Arc<dyn Storage>,
     warps: Mutex<BTreeMap<PlayerId, Warp>>,
     warnings: Vec<String>,
+}
+
+/// How far down a player who has just warped looks, in degrees, as in Java.
+const ARRIVAL_PITCH: f32 = 30.0;
+
+/// Where a player warping to the sign at `sign` arrives, and the yaw that turns them to
+/// look back at it. As in Java: in front of a wall sign, or a block lower; in front of a
+/// standing sign; two blocks under a hanging sign. Failing those, somewhere safe beside
+/// the sign, looking whichever way they were.
+fn arrival<W: WorldAccess>(world: &W, sign: BlockPos) -> Option<([f64; 3], Option<f32>)> {
+    let name = bentobox_core::BlockSpec::parse(&world.get_block(sign)).name;
+    let properties = world.block_properties(sign);
+    let property = |key: &str| properties.iter().find(|(k, _)| k == key).map(|(_, value)| value.as_str());
+    let middle = |feet: BlockPos| [f64::from(feet.x) + 0.5, f64::from(feet.y), f64::from(feet.z) + 0.5];
+    // The sixteen ways a sign can face, counted clockwise from south.
+    let facing: Option<f32> = if name.ends_with("hanging_sign") {
+        let below = BlockPos::new(sign.x, sign.y - 2, sign.z);
+        if safe_to_stand(world, below) {
+            return Some((middle(below), Some(0.0)));
+        }
+        None
+    } else if name.ends_with("wall_sign") {
+        match property("facing") {
+            Some("south") => Some(0.0),
+            Some("west") => Some(4.0),
+            Some("north") => Some(8.0),
+            Some("east") => Some(12.0),
+            _ => None,
+        }
+    } else {
+        property("rotation").and_then(|rotation| rotation.parse::<f32>().ok())
+    };
+    if let Some(steps) = facing {
+        let angle = (steps * 22.5).to_radians();
+        let (dx, dz) = ((-angle.sin()).round() as i32, angle.cos().round() as i32);
+        let in_front = BlockPos::new(sign.x + dx, sign.y, sign.z + dz);
+        let lower = BlockPos::new(in_front.x, in_front.y - 1, in_front.z);
+        let tries = if name.ends_with("wall_sign") { vec![in_front, lower] } else { vec![in_front] };
+        if let Some(feet) = tries.into_iter().find(|feet| safe_to_stand(world, *feet)) {
+            return Some((middle(feet), Some((steps * 22.5 + 180.0) % 360.0)));
+        }
+    }
+    safe_spot_near(world, sign).map(|spot| (spot, None))
 }
 
 /// A sign line without colour codes, as the player typed it.
@@ -161,10 +204,14 @@ impl Warps {
             if island.is_some_and(|island| island.rank_of(&id) == RanksManager::BANNED_RANK) {
                 return this.tell(&player, "commands.island.ban.you-are-banned", &[]);
             }
-            let Some(spot) = safe_spot_near(&world, warp.pos) else {
+            let Some((spot, yaw)) = arrival(&world, warp.pos) else {
                 return this.tell(&player, "warps.error.not-safe", &[]);
             };
-            if platform.teleport(&player, &warp.world, spot).await.is_err() {
+            let arrived = match yaw {
+                Some(yaw) => platform.teleport_facing(&player, &warp.world, spot, yaw, ARRIVAL_PITCH).await,
+                None => platform.teleport(&player, &warp.world, spot).await,
+            };
+            if arrived.is_err() {
                 return this.tell(&player, "warps.error.not-safe", &[]);
             }
             world.play_sound(spot, "minecraft:entity.bat.takeoff", 1.0, 1.0);
@@ -468,6 +515,32 @@ mod tests {
 
     type Mode = OneBlockWith<(Warps,)>;
 
+    #[test]
+    fn a_warping_player_arrives_in_front_of_the_sign_looking_at_it() {
+        let world = FakeWorld::default();
+        let put = |x, y, z, block: &str| world.blocks.borrow_mut().insert(BlockPos::new(x, y, z), block.to_string());
+        for x in -3..=3 {
+            for z in -3..=3 {
+                put(x, 63, z, "minecraft:stone");
+            }
+        }
+        let sign = BlockPos::new(0, 64, 0);
+        // A standing sign that faces west: the player stands to the west and looks east.
+        put(0, 64, 0, "minecraft:oak_sign[rotation=4,waterlogged=false]");
+        assert_eq!(arrival(&world, sign), Some(([-0.5, 64.0, 0.5], Some(270.0))));
+        // A wall sign that faces north, on a wall: in front of it, looking south.
+        put(0, 65, 0, "minecraft:oak_wall_sign[facing=north,waterlogged=false]");
+        assert_eq!(arrival(&world, BlockPos::new(0, 65, 0)), Some(([0.5, 64.0, -0.5], Some(0.0))), "a block lower, where the ground is");
+        // With something in the way in front, beside the sign, looking as before.
+        put(-1, 64, 0, "minecraft:stone");
+        put(-1, 65, 0, "minecraft:stone");
+        let (spot, yaw) = arrival(&world, sign).unwrap();
+        assert_eq!((spot, yaw), ([1.5, 64.0, 0.5], None));
+        // A hanging sign: under it.
+        put(2, 66, 2, "minecraft:oak_hanging_sign[rotation=0]");
+        assert_eq!(arrival(&world, BlockPos::new(2, 66, 2)), Some(([2.5, 64.0, 2.5], Some(0.0))));
+    }
+
     fn env(test: &str) -> (Env, std::path::PathBuf) {
         let data_dir = std::env::temp_dir().join(format!("bentobox-warps-test-{}-{test}", std::process::id()));
         (Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() }, data_dir)
@@ -533,7 +606,7 @@ mod tests {
         assert!(warps.warp_of(&alice.id()).is_none());
 
         let (pos, changed) = write_sign(&bentobox, &platform, &alice, &island, 1, ["[WELCOME]", "Come in", "", "Free cake"]);
-        assert_eq!(changed.unwrap()[0], "§a[Welcome]");
+        assert_eq!(changed.unwrap()[0], "<green>[Welcome]");
         assert!(to_plain(&alice.heard()).contains("Success!"));
         let warp = warps.warp_of(&alice.id()).unwrap();
         assert_eq!((warp.pos, warp.enabled, warp.text.clone()), (pos, true, vec!["Come in".to_string(), String::new(), "Free cake".to_string()]));
@@ -573,7 +646,7 @@ mod tests {
         let warps = bentobox.addon::<Warps>().unwrap();
         let bob = platform.join("bob");
         let (_, changed) = write_sign(&bentobox, &platform, &bob, &island, 1, ["[Welcome]", "", "", ""]);
-        assert_eq!(changed.unwrap()[0], "§c[Welcome]");
+        assert_eq!(changed.unwrap()[0], "<red>[Welcome]");
         assert!(to_plain(&bob.heard()).contains("You do not have the correct rank to set a warp!"), "{}", to_plain(&bob.heard()));
         assert!(warps.warp_of(&bob.id()).is_none());
         // No warp of your own to toggle.
@@ -644,7 +717,7 @@ mod tests {
         let warps = bentobox.addon::<Warps>().unwrap();
 
         let (_, changed) = write_sign(&bentobox, &platform, &alice, &island, 1, ["[Welcome]", "", "", ""]);
-        assert_eq!(changed.unwrap()[0], "§c[Welcome]");
+        assert_eq!(changed.unwrap()[0], "<red>[Welcome]");
         let heard = to_plain(&alice.heard());
         assert!(heard.contains("Your island level is not high enough!"), "{heard}");
         assert!(heard.contains("Your island level is only 0 and must be higher than 10. Run the level command."), "{heard}");
@@ -656,7 +729,7 @@ mod tests {
         }
         run(&bentobox, &platform, &alice, &["level"]);
         let (_, changed) = write_sign(&bentobox, &platform, &alice, &island, 1, ["[Welcome]", "", "", ""]);
-        assert_eq!(changed.unwrap()[0], "§a[Welcome]");
+        assert_eq!(changed.unwrap()[0], "<green>[Welcome]");
         assert!(warps.warp_of(&alice.id()).is_some());
 
         // Resetting the island takes the warp with it.

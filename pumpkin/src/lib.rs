@@ -315,6 +315,20 @@ struct PumpkinPlatform {
     server: Server,
 }
 
+impl PumpkinPlatform {
+    async fn teleport_looking(&self, player: &PumpkinPlayer, world: &str, pos: [f64; 3], facing: Option<(f32, f32)>) -> Result<(), PlatformError> {
+        let Some(world) = self.server.get_world_by_name(world) else {
+            return Err(PlatformError(format!("world {world} is not loaded")));
+        };
+        // Someone who is falling keeps their speed through a teleport and would land hard.
+        player.player.set_velocity((0.0, 0.0, 0.0));
+        soften_landing(&player.player);
+        let (yaw, pitch) = (facing.map(|f| f.0), facing.map(|f| f.1));
+        player.player.teleport_world(world, (pos[0], pos[1], pos[2]), yaw, pitch).await;
+        Ok(())
+    }
+}
+
 impl Platform for PumpkinPlatform {
     type World = PumpkinWorld;
     type Player = PumpkinPlayer;
@@ -486,14 +500,11 @@ impl Platform for PumpkinPlatform {
     }
 
     async fn teleport(&self, player: &PumpkinPlayer, world: &str, pos: [f64; 3]) -> Result<(), PlatformError> {
-        let Some(world) = self.server.get_world_by_name(world) else {
-            return Err(PlatformError(format!("world {world} is not loaded")));
-        };
-        // Someone who is falling keeps their speed through a teleport and would land hard.
-        player.player.set_velocity((0.0, 0.0, 0.0));
-        soften_landing(&player.player);
-        player.player.teleport_world(world, (pos[0], pos[1], pos[2]), None, None).await;
-        Ok(())
+        self.teleport_looking(player, world, pos, None).await
+    }
+
+    async fn teleport_facing(&self, player: &PumpkinPlayer, world: &str, pos: [f64; 3], yaw: f32, pitch: f32) -> Result<(), PlatformError> {
+        self.teleport_looking(player, world, pos, Some((yaw, pitch))).await
     }
 
     fn now_ms(&self) -> u64 {
@@ -682,19 +693,12 @@ impl WorldAccess for PumpkinWorld {
     }
 
     fn set_sign(&self, pos: BlockPos, front: &[String], back: &[String], glowing: (bool, bool)) {
-        // The sign is written as the data the game saves for it, which keeps the colours
-        // of its lines. (Signs set through their own interface take plain text only.)
-        let side = |lines: &[String], glowing: bool| {
-            let line = |n: usize| serde_json::from_str::<serde_json::Value>(&bentobox_core::text::to_json(lines.get(n).map_or("", String::as_str)));
-            let messages: Vec<serde_json::Value> = (0..4).map(|n| line(n).unwrap_or_else(|_| serde_json::json!({ "text": "" }))).collect();
-            serde_json::json!({ "has_glowing_text": glowing, "color": "black", "messages": messages })
-        };
-        let hanging = self.world.get_block(host_pos(pos)).name.contains("hanging_sign");
-        let id = if hanging { "minecraft:hanging_sign" } else { "minecraft:sign" };
-        let sign = serde_json::json!({ "id": id, "is_waxed": false, "front_text": side(front, glowing.0), "back_text": side(back, glowing.1) });
-        if let Err(e) = self.world.set_block_entity_nbt(host_pos(pos), &nbt_bytes(&sign)) {
-            warn!("could not write on the sign at {},{},{}: {e}", pos.x, pos.y, pos.z);
-        }
+        let sides = (sign_side(&sign_lines(front), "black", glowing.0), sign_side(&sign_lines(back), "black", glowing.1));
+        write_sign(&self.world, host_pos(pos), sides, false);
+    }
+
+    fn block_properties(&self, pos: BlockPos) -> Vec<(String, String)> {
+        self.world.get_block_state(host_pos(pos)).properties
     }
 
     async fn fill_container(&self, pos: BlockPos, items: &[ChestItem]) {
@@ -1379,7 +1383,16 @@ impl<G: GameMode> EventHandler<SignChangeEvent> for SignHandler<G> {
         let Some(player) = server.get_player_by_uuid(data.player.get_id()).map(|player| PumpkinPlayer { player }) else { return };
         let platform = PumpkinPlatform { server };
         if let Some(lines) = self.bentobox.sign_changed(&platform, &player, &world, pos_of(data.block_pos), &data.lines).await {
-            let _ = event.update(|e| e.lines = lines);
+            // The event takes plain text. The colours are put on a tick later, once the
+            // server has written the sign.
+            let plain: Vec<String> = lines.iter().map(|line| bentobox_core::text::to_plain(line)).collect();
+            let _ = event.update(|e| e.lines = plain);
+            let (pos, front) = (data.block_pos, data.is_front_text);
+            scheduler::schedule_delayed_task(1, move |server| async move {
+                if let Some(world) = server.get_world_by_name(&world) {
+                    rewrite_sign_side(&world, pos, front, &lines);
+                }
+            });
         }
     }
 }
@@ -1719,6 +1732,50 @@ impl<G: GameMode> EventHandler<PlayerSpawnLocationEvent> for RespawnHandler<G> {
             let _ = event.update(move |e| e.spawn_pos = (pos[0], pos[1], pos[2]));
         }
     }
+}
+
+/// Four lines of a sign as text components, from MiniMessage.
+fn sign_lines(lines: &[String]) -> Vec<serde_json::Value> {
+    let line = |n: usize| serde_json::from_str::<serde_json::Value>(&bentobox_core::text::to_json(lines.get(n).map_or("", String::as_str)));
+    (0..4).map(|n| line(n).unwrap_or_else(|_| serde_json::json!({ "text": "" }))).collect()
+}
+
+/// One side of a sign as the game saves it.
+fn sign_side(messages: &[serde_json::Value], color: &str, glowing: bool) -> serde_json::Value {
+    serde_json::json!({ "has_glowing_text": glowing, "color": color, "messages": messages })
+}
+
+/// Writes both sides of the sign at `pos` as the data the game saves for it, which keeps
+/// the colours of its lines and is sent to the players who can see it. (Lines set
+/// through the sign's own interface are stored as they are, and plain text then shows
+/// as an empty line.)
+fn write_sign(world: &World, pos: HostPos, (front, back): (serde_json::Value, serde_json::Value), waxed: bool) {
+    let hanging = world.get_block(pos).name.contains("hanging_sign");
+    let id = if hanging { "minecraft:hanging_sign" } else { "minecraft:sign" };
+    let sign = serde_json::json!({ "id": id, "is_waxed": waxed, "front_text": front, "back_text": back });
+    if let Err(e) = world.set_block_entity_nbt(pos, &nbt_bytes(&sign)) {
+        warn!("could not write on the sign at {},{},{}: {e}", pos.x, pos.y, pos.z);
+    }
+}
+
+/// Puts new lines, in MiniMessage, on one side of the sign at `pos` and leaves the other
+/// side as it is.
+fn rewrite_sign_side(world: &World, pos: HostPos, front: bool, lines: &[String]) {
+    use pumpkin_plugin_api::block_entity::{BlockEntityType, SignText};
+    // What the server holds for a side: each line is a text component as JSON.
+    let kept = |text: &SignText| {
+        let messages: Vec<serde_json::Value> =
+            text.messages.iter().map(|line| serde_json::from_str(line).unwrap_or_else(|_| serde_json::json!({ "text": line }))).collect();
+        sign_side(&messages, &snake_case(&format!("{:?}", text.color)), text.has_glowing_text)
+    };
+    let (old_front, old_back, waxed) = match world.get_block_entity(pos) {
+        Some(BlockEntityType::SignBlockEntity(sign)) => (sign.get_front_text(), sign.get_back_text(), sign.is_waxed()),
+        Some(BlockEntityType::HangingSignBlockEntity(sign)) => (sign.get_front_text(), sign.get_back_text(), sign.is_waxed()),
+        _ => return,
+    };
+    let new = |old: &SignText| sign_side(&sign_lines(lines), &snake_case(&format!("{:?}", old.color)), old.has_glowing_text);
+    let sides = if front { (new(&old_front), kept(&old_back)) } else { (kept(&old_front), new(&old_back)) };
+    write_sign(world, pos, sides, waxed);
 }
 
 /// Data in the game's saved form (NBT), as the bytes of an unnamed compound, from the
