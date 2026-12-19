@@ -33,6 +33,9 @@ commands do not exist yet.
 - The magic block is marked by glyphs drifting into it and sparks when it is hit.
 - The settings menu (`/ob settings`): each protection flag as an item; a click changes
   the lowest rank allowed. `/ob phases` is a menu too.
+- Progress through the phase in a bar across the top of the screen and above the hotbar
+  (`/ob bossbar` and `/ob actionbar` turn them off for a player), and `/ob setcount` to go
+  back to a count the island has reached, also by clicking a phase in `/ob phases`.
 - Phase requirements: permission and cooldown.
 - Phase finales: the boss that must be beaten before the next phase, with its health bar,
   minions, drops and commands, and the heartbeat and bell that warn of it.
@@ -85,6 +88,10 @@ What it needs is offered by the framework, the same way for every game mode:
 - **Menus**: build a `Panel` of `PanelItem`s and show it with `bentobox.open_panel(..)`;
   clicks on items that have an `id` arrive in `on_panel_click`. Showing a panel with the
   same title and size again changes the items in place.
+- **Island status**: return an `IslandStatus` from `island_status` and the framework keeps
+  a bar and an action bar line up to date for the players on each island.
+- **Player settings**: `bentobox.player_meta` / `set_player_meta` keep small things per
+  player.
 - **Refusing a break**: `may_break` can stop a block being broken and say why, after asking
   the player's permissions or starting something.
 - **Boss fights**: `bentobox.start_boss(..)` with a `BossSpec` runs a fight on an island: the

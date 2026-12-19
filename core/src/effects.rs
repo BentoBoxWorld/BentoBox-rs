@@ -142,10 +142,14 @@ impl<G: GameMode> BentoBox<G> {
                 continue;
             };
             let chunk = (island.center.x >> 4, island.center.z >> 4);
-            if seen.insert(island.unique_id.clone()) && world.chunks_loaded(chunk, chunk) {
-                self.apply(platform, world_name, self.game_mode.on_island_ambient(&island)).await;
+            if seen.insert(island.unique_id.clone()) {
+                if world.chunks_loaded(chunk, chunk) {
+                    self.apply(platform, world_name, self.game_mode.on_island_ambient(&island)).await;
+                }
+                self.show_status(platform, &island, None).await;
             }
         }
+        self.clear_status_bars(platform, &seen).await;
     }
 
     /// What a game mode wants shown when a player starts to break a block.

@@ -33,6 +33,8 @@ pub struct BentoBox<G: GameMode> {
     /// the last number given out.
     pub(crate) holograms: Mutex<(HashMap<String, u64>, u64)>,
     pub(crate) bosses: Mutex<crate::bosses::Bosses>,
+    /// The islands whose status bar is on show.
+    pub(crate) status_bars: Mutex<std::collections::HashSet<String>>,
     /// The panel each player is looking at.
     pub(crate) panels: Mutex<HashMap<PlayerId, crate::panels::Panel>>,
     pub(crate) player_commands: CommandSpec,
@@ -107,6 +109,7 @@ impl<G: GameMode> BentoBox<G> {
             holograms: Default::default(),
             bosses: Default::default(),
             panels: Default::default(),
+            status_bars: Default::default(),
             storage: storage.clone(),
             players: Mutex::new(players),
             invites: Mutex::new(HashMap::new()),

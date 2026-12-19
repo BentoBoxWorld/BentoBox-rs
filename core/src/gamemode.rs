@@ -9,6 +9,7 @@ use crate::platform::{PlatformError, WorldAccess};
 use crate::bentobox::BentoBox;
 use crate::effects::Effect;
 use crate::panels::{Click, Panel};
+use crate::status::IslandStatus;
 use crate::commands::{CommandCall, CommandSpec, Fail, Root};
 use crate::platform::{Platform, PlayerHandle};
 use crate::storage::Storage;
@@ -225,6 +226,12 @@ pub trait GameMode: Send + Sync + Sized + 'static {
     /// Called when a player starts to break a block on an island. Returns what to show.
     fn on_block_damage(&self, _island: &Island, _pos: BlockPos) -> Vec<Effect> {
         Vec::new()
+    }
+
+    /// What to show the players on an island: see [`crate::status`]. `language` is the
+    /// language to write it in.
+    fn island_status(&self, _bentobox: &BentoBox<Self>, _island: &Island, _language: &str) -> IslandStatus {
+        IslandStatus::default()
     }
 
     /// Called every couple of seconds for each island that has a player on it and its

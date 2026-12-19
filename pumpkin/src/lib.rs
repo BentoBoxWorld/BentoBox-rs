@@ -276,9 +276,34 @@ impl Platform for PumpkinPlatform {
         }
     }
 
-    async fn show_bar(&self, key: &str, title: &str, progress: f32, viewers: &[PlayerId]) {
+    async fn show_bar(&self, key: &str, title: &str, progress: f32, color: &str, style: &str, viewers: &[PlayerId]) {
+        let color = match color.trim().to_ascii_uppercase().as_str() {
+            "WHITE" => BossBarColor::White,
+            "PINK" => BossBarColor::Pink,
+            "BLUE" => BossBarColor::Blue,
+            "GREEN" => BossBarColor::Green,
+            "YELLOW" => BossBarColor::Yellow,
+            "PURPLE" => BossBarColor::Purple,
+            _ => BossBarColor::Red,
+        };
+        let division = match style.trim().to_ascii_uppercase().as_str() {
+            "SEGMENTED_6" => BossBarDivision::Notches6,
+            "SEGMENTED_10" => BossBarDivision::Notches10,
+            "SEGMENTED_12" => BossBarDivision::Notches12,
+            "SEGMENTED_20" => BossBarDivision::Notches20,
+            _ => BossBarDivision::NoDivision,
+        };
         let known = BARS.with(|bars| bars.borrow().get(key).cloned());
-        let (bar, seen) = known.unwrap_or_else(|| (Rc::new(BossBar::new(text(title), BossBarColor::Red, BossBarDivision::NoDivision)), Vec::new()));
+        let (bar, seen) = match known {
+            Some((bar, seen, shown)) => {
+                // Only say what changed: the title is the one thing that often does.
+                if shown != title {
+                    bar.set_title(text(title)).await;
+                }
+                (bar, seen)
+            }
+            None => (Rc::new(BossBar::new(text(title), color, division)), Vec::new()),
+        };
         bar.set_health(progress).await;
         for viewer in viewers.iter().filter(|v| !seen.contains(v)) {
             if let Some(player) = self.player(viewer) {
@@ -290,7 +315,7 @@ impl Platform for PumpkinPlatform {
                 bar.remove_player(player.player).await;
             }
         }
-        BARS.with(|bars| bars.borrow_mut().insert(key.to_string(), (bar, viewers.to_vec())));
+        BARS.with(|bars| bars.borrow_mut().insert(key.to_string(), (bar, viewers.to_vec(), title.to_string())));
     }
 
     async fn show_panel(&self, player: &PumpkinPlayer, panel: &Panel) {
@@ -327,7 +352,7 @@ impl Platform for PumpkinPlatform {
     }
 
     async fn remove_bar(&self, key: &str) {
-        if let Some((bar, _)) = BARS.with(|bars| bars.borrow_mut().remove(key)) {
+        if let Some((bar, ..)) = BARS.with(|bars| bars.borrow_mut().remove(key)) {
             bar.remove_all().await;
         }
     }
@@ -361,8 +386,8 @@ impl Platform for PumpkinPlatform {
 }
 
 thread_local! {
-    /// The bars on show, by key, with who sees each.
-    static BARS: RefCell<HashMap<String, (Rc<BossBar>, Vec<PlayerId>)>> = RefCell::new(HashMap::new());
+    /// The bars on show, by key, with who sees each and its title.
+    static BARS: RefCell<HashMap<String, (Rc<BossBar>, Vec<PlayerId>, String)>> = RefCell::new(HashMap::new());
 }
 
 thread_local! {
@@ -685,6 +710,10 @@ impl PlayerHandle for PumpkinPlayer {
 
     fn send_message(&self, message: &str) {
         self.player.send_system_message(text(message), false);
+    }
+
+    fn send_action_bar(&self, message: &str) {
+        self.player.show_actionbar(text(message));
     }
 
     fn position(&self) -> [f64; 3] {
@@ -1040,6 +1069,7 @@ impl<G: GameMode> EventHandler<BlockBreakEvent> for BreakHandler<G> {
                 }
                 let by = data.player.as_ref().map(|p| PlayerId(p.get_id().to_string()));
                 self.bentobox.apply_for(&platform, &world_name, by.as_ref(), new.effects.clone()).await;
+                self.bentobox.show_status_at(&platform, &world_name, pos, by.as_ref()).await;
                 // Drop the items a tick later, well above the block and moving up. Dropped in
                 // the same tick they often ended up under the new block on the client.
                 let exp = data.exp;

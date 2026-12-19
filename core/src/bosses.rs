@@ -175,7 +175,7 @@ impl<G: GameMode> BentoBox<G> {
         let fighters = self.fighters(platform, island);
         self.tell_all(&fighters, &spec.start_message, &name);
         let viewers: Vec<PlayerId> = fighters.iter().map(PlayerHandle::id).collect();
-        platform.show_bar(&bar_key(&island.unique_id), &spec.boss.name, 1.0, &viewers).await;
+        platform.show_bar(&bar_key(&island.unique_id), &spec.boss.name, 1.0, "RED", "SOLID", &viewers).await;
         Some(Fight { island: island.clone(), spec, boss, minions, name, player_died: false, empty_checks: 0, last_attacker: None })
     }
 
@@ -226,7 +226,7 @@ impl<G: GameMode> BentoBox<G> {
             }
             let progress = if state.max_health > 0.0 { (state.health / state.max_health).clamp(0.0, 1.0) } else { 1.0 };
             let viewers: Vec<PlayerId> = fighters.iter().map(PlayerHandle::id).collect();
-            platform.show_bar(&bar_key(&id), &title, progress, &viewers).await;
+            platform.show_bar(&bar_key(&id), &title, progress, "RED", "SOLID", &viewers).await;
             // Keep it fighting: go for whoever is nearest.
             let distance = |p: &P::Player| {
                 let at = p.position();

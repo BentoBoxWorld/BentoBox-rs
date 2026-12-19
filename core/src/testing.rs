@@ -155,6 +155,8 @@ pub struct FakePlayer {
     pub language: &'static str,
     pub game_mode: Rc<RefCell<String>>,
     pub dead: Rc<RefCell<bool>>,
+    /// Lines shown above the hotbar.
+    pub action_bars: Rc<RefCell<Vec<String>>>,
 }
 
 impl FakePlayer {
@@ -199,6 +201,9 @@ impl PlayerHandle for FakePlayer {
     }
     fn send_message(&self, message: &str) {
         self.messages.borrow_mut().push(message.into());
+    }
+    fn send_action_bar(&self, message: &str) {
+        self.action_bars.borrow_mut().push(message.into());
     }
     fn position(&self) -> [f64; 3] {
         self.at.borrow().as_ref().map_or([0.0; 3], |at| at.1)
@@ -266,7 +271,7 @@ impl Platform for FakePlatform {
     fn player_by_name(&self, name: &str) -> Option<FakePlayer> {
         self.online.borrow().iter().find(|p| p.id.eq_ignore_ascii_case(name)).cloned()
     }
-    async fn show_bar(&self, key: &str, title: &str, progress: f32, viewers: &[PlayerId]) {
+    async fn show_bar(&self, key: &str, title: &str, progress: f32, _color: &str, _style: &str, viewers: &[PlayerId]) {
         self.bars.borrow_mut().insert(key.to_string(), (title.to_string(), progress, viewers.to_vec()));
     }
     async fn remove_bar(&self, key: &str) {

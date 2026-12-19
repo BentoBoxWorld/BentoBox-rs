@@ -255,6 +255,9 @@ pub(crate) struct PlayerRecord {
     /// Where the player was when they left the server, if that was in the game world.
     #[serde(default)]
     pub logout_location: Option<[f64; 3]>,
+    /// Settings kept for the player, by name. See [`BentoBox::player_meta`].
+    #[serde(default)]
+    pub meta: std::collections::BTreeMap<String, String>,
 }
 
 /// An invitation to join a team, waiting for an answer. Invitations are not saved.
@@ -486,6 +489,7 @@ impl<G: GameMode> BentoBox<G> {
                 unique_id: id.clone(),
                 player_name: String::new(),
                 logout_location: None,
+                meta: Default::default(),
             });
             record.player_name = name;
             // Losing a name only costs a nicer message later.
@@ -557,6 +561,24 @@ impl<G: GameMode> BentoBox<G> {
     /// The player's last known name, or their id if they have never been seen.
     pub fn name_of(&self, id: &PlayerId) -> String {
         self.players.lock().unwrap().get(id).map_or_else(|| id.0.clone(), |p| p.player_name.clone())
+    }
+
+    /// Something kept for a player under a name, as Java BentoBox's user metadata is.
+    pub fn player_meta(&self, player: &PlayerId, key: &str) -> Option<String> {
+        self.players.lock().unwrap().get(player)?.meta.get(key).cloned()
+    }
+
+    /// Keeps `value` for a player under a name, or forgets it with `None`. The player
+    /// must have been seen before.
+    pub fn set_player_meta(&self, player: &PlayerId, key: &str, value: Option<&str>) {
+        let mut players = self.players.lock().unwrap();
+        if let Some(record) = players.get_mut(player) {
+            match value {
+                Some(value) => record.meta.insert(key.to_string(), value.to_string()),
+                None => record.meta.remove(key),
+            };
+            let _ = storage::save(&*self.storage, PLAYERS, &player.0, record);
+        }
     }
 
     /// The id of a player seen before, by name, ignoring case.

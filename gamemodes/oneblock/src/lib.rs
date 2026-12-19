@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
-    BentoBox, BlockPos, BossSpec, BreakOutcome, Click, CommandCall, CommandSpec, Completes, Effect, Env, Fail, GameMode, Island,
-    MobSpec, Panel, PanelItem, Platform, PlatformError, PlayerHandle, PlayerId, Replacement, Root, WorldAccess, WorldSettings,
+    BentoBox, BlockPos, BossSpec, BreakOutcome, Click, CommandCall, CommandSpec, Completes, Effect, Env, Fail, GameMode,
+    HIDE_ACTION_BAR, HIDE_BAR, Island, IslandStatus, MobSpec, StatusBar, Panel, PanelItem, Platform, PlatformError, PlayerHandle, PlayerId, Replacement, Root, WorldAccess, WorldSettings,
 };
 use phases::{Entry, Finale, Phase, Phases, Requirement};
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,14 @@ pub struct Config {
     /// A phase whose file has a finale ends with a boss that must be defeated before the
     /// magic block moves on. False turns all finales off.
     pub phase_finales: bool,
+    /// Show progress through the phase in a bar across the top of the screen. Players
+    /// turn it off for themselves with the bossbar command.
+    pub bossbar: bool,
+    /// Show progress above the hotbar when the magic block is mined. Players turn it off
+    /// for themselves with the actionbar command.
+    pub actionbar: bool,
+    /// Minutes a player must wait before using the setcount command again. 0 for none.
+    pub set_count_cooldown: u64,
     pub world: WorldSettings,
 }
 
@@ -51,6 +59,9 @@ impl Default for Config {
             magic_block_particle: "minecraft:enchant".into(),
             magic_block_hit_particle: "minecraft:electric_spark".into(),
             phase_finales: true,
+            bossbar: true,
+            actionbar: true,
+            set_count_cooldown: 5,
             world: WorldSettings {
                 friendly_name: "OneBlock".into(),
                 world_name: "oneblock_world".into(),
@@ -157,6 +168,8 @@ pub struct OneBlock {
     queues: Mutex<HashMap<String, VecDeque<Entry>>>,
     /// State of the random number generator.
     rng: Mutex<u64>,
+    /// When each player last used the setcount command, in milliseconds.
+    set_counts: Mutex<HashMap<PlayerId, u64>>,
 }
 
 /// Java AOneBlock's locale files.
@@ -190,7 +203,7 @@ impl OneBlock {
     pub fn new(config: Config, phases: Phases, storage: Arc<dyn Storage>, seed: u64) -> Result<Self, String> {
         let saved = storage::load_all::<OneBlockIsland>(&*storage, TABLE).map_err(|e| format!("loading {TABLE}: {e}"))?;
         let islands = saved.into_iter().map(|i| (i.unique_id.clone(), i)).collect();
-        Ok(Self { config, phases, storage, islands: Mutex::new(islands), queues: Default::default(), rng: Mutex::new(seed) })
+        Ok(Self { config, phases, storage, islands: Mutex::new(islands), queues: Default::default(), rng: Mutex::new(seed), set_counts: Default::default() })
     }
 
     pub fn phases(&self) -> &Phases {
@@ -303,7 +316,12 @@ impl OneBlock {
     fn phases_panel(&self, bentobox: &BentoBox<Self>, language: &str, player: &PlayerId, page: usize) -> Panel {
         const PER_PAGE: usize = 21;
         let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(language, &format!("aoneblock.gui.{key}"), vars);
-        let current = bentobox.own_island(player).ok().map(|island| self.phases.locate(self.block_number(&island.unique_id)).0.name.clone());
+        let island = bentobox.own_island(player).ok();
+        let current = island.as_ref().map(|island| self.phases.locate(self.block_number(&island.unique_id)).0.name.clone());
+        // The owner can go back to any phase the island has reached.
+        let reached = island
+            .filter(|island| island.owner.as_ref() == Some(player))
+            .and_then(|island| self.islands.lock().unwrap().get(&island.unique_id).map(|r| r.lifetime));
         let phases = &self.phases.phases;
         let pages = phases.len().div_ceil(PER_PAGE).max(1);
         let page = page.min(pages - 1);
@@ -348,6 +366,9 @@ impl OneBlock {
             }
             if !blocks.is_empty() {
                 item = item.lore(&line);
+            }
+            if reached.is_some_and(|lifetime| lifetime >= phase.start) && current.as_deref() != Some(phase.name.as_str()) {
+                item = item.lore(" ").lore(&tr("tips.click-to-change", &[])).id(&format!("phase:{}", phase.start));
             }
             items[slot] = item;
         }
@@ -477,6 +498,32 @@ impl GameMode for OneBlock {
         effects
     }
 
+    fn island_status(&self, bentobox: &BentoBox<Self>, island: &Island, language: &str) -> IslandStatus {
+        let record = self.islands.lock().unwrap().get(&island.unique_id).cloned().unwrap_or_default();
+        let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(language, &format!("aoneblock.{key}"), vars);
+        let bar = |title: String, progress: f32| {
+            self.config.bossbar.then(|| StatusBar { title, progress, color: tr("bossbar.color", &[]), style: tr("bossbar.style", &[]) })
+        };
+        // With a boss to beat there is no progress to show: its own bar is up during the
+        // fight, and before it the players are told what hitting the block will do.
+        if let Some(finale) = self.pending_finale(&record) {
+            if bentobox.boss_on(&island.unique_id).is_some() {
+                return IslandStatus::default();
+            }
+            let pending = tr("finale.pending", &[("name", &bentobox_core::text::to_plain(&finale.name))]);
+            return IslandStatus { bar: bar(pending.clone(), 1.0), action_bar: self.config.actionbar.then_some(pending) };
+        }
+        let (phase, done) = self.phases.locate(record.block_number);
+        let total = phase.length.max(1);
+        let percent = done as f64 * 100.0 / total as f64;
+        let numbers = [done.to_string(), total.to_string(), (total - done.min(total)).to_string(), format!("{}%", percent.round())];
+        let vars = [("done", numbers[0].as_str()), ("total", &numbers[1]), ("togo", &numbers[2]), ("percent-done", &numbers[3]), ("phase-name", &phase.name)];
+        IslandStatus {
+            bar: bar(tr("bossbar.status", &vars), (percent / 100.0) as f32),
+            action_bar: self.config.actionbar.then(|| tr("actionbar.status", &vars)),
+        }
+    }
+
     fn on_island_ambient(&self, island: &Island) -> Vec<Effect> {
         // Glyphs drift into the magic block, as they do into an enchanting table.
         let particle = self.config.magic_block_particle.clone();
@@ -514,6 +561,9 @@ impl GameMode for OneBlock {
             Root::Player => vec![
                 CommandSpec::game_mode("count", "count", true, "count", "aoneblock.commands.count"),
                 CommandSpec::game_mode("phases", "phases", false, "phases", "aoneblock.commands.phases"),
+                CommandSpec::game_mode("setcount", "island.setcount", true, "island-setcount", "aoneblock.commands.island.setcount"),
+                CommandSpec::game_mode("bossbar", "island.bossbar", true, "bossbar", "aoneblock.commands.island.bossbar"),
+                CommandSpec::game_mode("actionbar", "island.actionbar", true, "actionbar", "aoneblock.commands.island.actionbar"),
             ],
             Root::Admin => vec![CommandSpec::game_mode(
                 "setcount",
@@ -559,6 +609,44 @@ impl GameMode for OneBlock {
                     let blocks = bentobox.tr(&language, "aoneblock.commands.phases.description-syntax", &[(blocks[0].0, &blocks[0].1)]);
                     call.user.send_message(&format!("{name} <gray>-</gray> {blocks}"));
                 }
+                Ok(())
+            }
+            // Each turns one part of the progress display off or on for the player.
+            ("bossbar" | "actionbar", []) => {
+                let (setting, on) = if name == "bossbar" { (HIDE_BAR, self.config.bossbar) } else { (HIDE_ACTION_BAR, self.config.actionbar) };
+                if !on {
+                    return Err(Fail::key("aoneblock.actionbar.not-active", &[]));
+                }
+                let id = call.user.id();
+                let hide = bentobox.player_meta(&id, setting).as_deref() != Some("true");
+                bentobox.set_player_meta(&id, setting, hide.then_some("true"));
+                tell(&format!("island.{name}.status_{}", if hide { "off" } else { "on" }), &[]);
+                if let Ok(island) = bentobox.own_island(&id) {
+                    bentobox.show_status(call.platform, &island, None).await;
+                }
+                Ok(())
+            }
+            // A player may go back to a count their island has already reached.
+            ("island-setcount", [count]) => {
+                let id = call.user.id();
+                let island = bentobox.own_island(&id)?;
+                if island.owner.as_ref() != Some(&id) {
+                    return Err(Fail::key("general.errors.not-owner", &[]));
+                }
+                let count: u64 = count.parse().map_err(|_| Fail::key("general.errors.must-be-positive-number", &[("number", count)]))?;
+                let lifetime = self.islands.lock().unwrap().get(&island.unique_id).map_or(0, |r| r.lifetime);
+                if count > lifetime {
+                    return Err(Fail::key("aoneblock.commands.island.setcount.too-high", &[("number", &lifetime.to_string())]));
+                }
+                let (now, wait) = (call.platform.now_ms(), self.config.set_count_cooldown * 60_000);
+                let last = self.set_counts.lock().unwrap().get(&id).copied();
+                if let Some(left) = last.map(|last| (last + wait).saturating_sub(now)).filter(|left| *left > 0) {
+                    return Err(Fail::key("general.errors.you-must-wait", &[("number", &left.div_ceil(1000).to_string())]));
+                }
+                self.set_counts.lock().unwrap().insert(id.clone(), now);
+                self.set_count(&island.unique_id, count, None);
+                tell("island.setcount.set", &[("number", &count.to_string())]);
+                bentobox.show_status(call.platform, &island, Some(&id)).await;
                 Ok(())
             }
             ("setcount", [player, count, lifetime @ ..]) if lifetime.len() <= 1 => {
@@ -651,11 +739,21 @@ impl GameMode for OneBlock {
     }
 
     async fn on_panel_click<P: Platform>(&self, bentobox: &Arc<BentoBox<Self>>, platform: &P, player: &P::Player, panel: &Panel, id: &str, _click: Click) {
-        // The arrows of the phases menu.
-        if let ("phases", Some(page)) = (panel.name.as_str(), id.strip_prefix("page:").and_then(|p| p.parse().ok())) {
-            let panel = self.phases_panel(bentobox, &player.locale(), &player.id(), page);
-            bentobox.open_panel(platform, player, panel).await;
+        if panel.name != "phases" {
+            return;
         }
+        let page = if let Some(page) = id.strip_prefix("page:") {
+            // The arrows.
+            page.parse().unwrap_or(0)
+        } else if let Some(start) = id.strip_prefix("phase:") {
+            // A phase: the same as the setcount command.
+            bentobox.command(platform, player, Root::Player, &["setcount", start]).await;
+            panel.context.parse().unwrap_or(0)
+        } else {
+            return;
+        };
+        let panel = self.phases_panel(bentobox, &player.locale(), &player.id(), page);
+        bentobox.open_panel(platform, player, panel).await;
     }
 
     fn on_boss_defeated(&self, _bentobox: &BentoBox<Self>, island: &Island, tag: &str, _killer: Option<&PlayerId>) -> Vec<Effect> {
@@ -1078,6 +1176,70 @@ mod tests {
         assert_eq!(second.items[26].icon, "minecraft:black_stained_glass_pane", "no page after the last");
         let phases_on = |panel: &Panel| panel.items.iter().filter(|i| i.icon != "minecraft:black_stained_glass_pane" && i.icon != "minecraft:arrow").count();
         assert_eq!((phases_on(&first), phases_on(&second)), (21, total - 21));
+    }
+
+    #[test]
+    fn progress_shows_in_a_bar_and_above_the_hotbar_and_can_be_turned_off() {
+        let (bb, platform, alice, island) = loaded("status");
+        let plain = |text: &str| bentobox_core::text::to_plain(text);
+        let bar = || platform.bars.borrow().get(&format!("status:{}", island.unique_id)).cloned();
+        bb.game_mode.set_count(&island.unique_id, 70, None);
+        // The adapter shows the status after each break, with who broke the block.
+        block_on(bb.show_status_at(&platform, &island.world, island.center, Some(&alice.id())));
+        let (title, progress, viewers) = bar().unwrap();
+        assert_eq!((plain(&title), progress, viewers), ("Phase blocks 70 / 700".to_string(), 0.1, vec![alice.id()]));
+        assert_eq!(plain(alice.action_bars.borrow().last().unwrap()), "Phase: Plains | Blocks: 70 / 700 | Progression: 10%");
+
+        // Each player can turn the two off for themselves.
+        block_on(bb.command(&platform, &alice, Root::Player, &["bossbar"]));
+        assert_eq!(alice.last_message(), "Bossbar turned off");
+        assert_eq!(bar().unwrap().2, Vec::<PlayerId>::new());
+        block_on(bb.command(&platform, &alice, Root::Player, &["actionbar"]));
+        let lines = alice.action_bars.borrow().len();
+        block_on(bb.show_status_at(&platform, &island.world, island.center, Some(&alice.id())));
+        assert_eq!(alice.action_bars.borrow().len(), lines);
+        block_on(bb.command(&platform, &alice, Root::Player, &["bossbar"]));
+        assert_eq!(alice.last_message(), "Bossbar turned on");
+        assert_eq!(bar().unwrap().2, vec![alice.id()]);
+
+        // With the boss next, the bar says so; during the fight the boss's bar is alone.
+        bb.game_mode.set_count(&island.unique_id, 699, None);
+        block_on(bb.ambient(&platform));
+        assert_eq!(plain(&bar().unwrap().0), "Phase boss: The Colossus - hit the magic block to face it");
+        assert_eq!(mine(&bb, &platform, &alice, &island), Err(String::new()));
+        block_on(bb.ambient(&platform));
+        assert!(bar().is_none() && platform.bars.borrow().len() == 1);
+        // The bar goes when the last player leaves the island.
+        block_on(bb.stop_boss(&platform, &island.unique_id));
+        block_on(bb.ambient(&platform));
+        assert!(bar().is_some());
+        *alice.at.borrow_mut() = Some(("world".into(), [0.0, 64.0, 0.0]));
+        block_on(bb.ambient(&platform));
+        assert!(bar().is_none());
+    }
+
+    #[test]
+    fn the_owner_can_go_back_to_a_count_the_island_has_reached() {
+        let (bb, platform, alice, island) = loaded("setcount");
+        let said = |args: &[&str]| {
+            block_on(bb.command(&platform, &alice, Root::Player, args));
+            alice.last_message()
+        };
+        bb.game_mode.set_count(&island.unique_id, 900, Some(900));
+        assert_eq!(said(&["setcount", "1000"]), "The maximum you can set is 900!");
+        assert_eq!(said(&["setcount", "lots"]), "lots is not a valid positive number.");
+        assert_eq!(said(&["setcount", "10"]), "Count set to 10.");
+        assert_eq!(bb.game_mode.block_number(&island.unique_id), 10);
+        assert!(said(&["setcount", "20"]).starts_with("You must wait 300s"), "{}", alice.last_message());
+        // The phases menu offers the phases reached, other than the one the island is in.
+        bb.game_mode.set_counts.lock().unwrap().clear();
+        block_on(bb.command(&platform, &alice, Root::Player, &["phases"]));
+        let shown = || platform.panels.borrow()[&alice.id()].clone();
+        assert_eq!((shown().items[10].id.as_str(), shown().items[11].id.as_str(), shown().items[12].id.as_str()), ("", "phase:700", ""));
+        assert!(bb.panel_click(&platform, &alice.id(), 11, Click::Left));
+        platform.run_ticks();
+        assert_eq!(bb.game_mode.block_number(&island.unique_id), 700);
+        assert!(shown().items[11].glow && shown().items[10].id == "phase:0");
     }
 
     #[test]

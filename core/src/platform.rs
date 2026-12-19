@@ -139,6 +139,8 @@ pub trait PlayerHandle {
     fn name(&self) -> String;
     /// Sends a chat message, written in MiniMessage (see [`crate::text`]).
     fn send_message(&self, message: &str);
+    /// Shows a line above the hotbar for a moment.
+    fn send_action_bar(&self, _message: &str) {}
     /// Where the player is standing.
     fn position(&self) -> [f64; 3];
     /// The name of the world the player is in.
@@ -176,7 +178,9 @@ pub trait Platform: Sized + 'static {
 
     /// Shows a bar across the top of the screen to `viewers` and nobody else, making it if
     /// need be. `key` names the bar, `title` is MiniMessage and `progress` runs 0 to 1.
-    async fn show_bar(&self, _key: &str, _title: &str, _progress: f32, _viewers: &[PlayerId]) {}
+    /// `color` is RED, WHITE, PINK, BLUE, GREEN, YELLOW or PURPLE and `style` SOLID or
+    /// SEGMENTED_6, _10, _12 or _20; anything else gives a solid red bar.
+    async fn show_bar(&self, _key: &str, _title: &str, _progress: f32, _color: &str, _style: &str, _viewers: &[PlayerId]) {}
 
     async fn remove_bar(&self, _key: &str) {}
 
