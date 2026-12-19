@@ -21,6 +21,8 @@ pub enum Effect {
     Hologram { at: [f64; 3], text: String, ticks: Option<u64> },
     /// Removes the hologram at a spot.
     RemoveHologram { at: [f64; 3] },
+    /// Plays a sound, e.g. `minecraft:entity.zombie.ambient`, to everyone near a spot.
+    Sound { at: [f64; 3], sound: String, volume: f32, pitch: f32 },
     /// Sets the biome in the cube reaching `radius` blocks from `center` in every direction.
     Biome { center: BlockPos, radius: i32, biome: String },
 }
@@ -40,6 +42,11 @@ impl<G: GameMode> BentoBox<G> {
             match effect {
                 Effect::Hologram { at, text, ticks } => self.show_hologram(platform, world, at, &text, ticks).await,
                 Effect::RemoveHologram { at } => self.remove_hologram(platform, world, at),
+                Effect::Sound { at, sound, volume, pitch } => {
+                    if let Some(world) = platform.world(world) {
+                        world.play_sound(at, &sound, volume, pitch);
+                    }
+                }
                 Effect::Biome { center, radius, biome } => {
                     if let Some(world) = platform.world(world) {
                         set_biome_around(&world, center, radius, &biome);

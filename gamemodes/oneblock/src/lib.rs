@@ -3,7 +3,7 @@
 
 pub mod phases;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +26,9 @@ pub struct Config {
     pub hologram_offset: String,
     /// Seconds a phase hologram stays after being shown. 0 keeps it until it is replaced.
     pub hologram_duration: u64,
+    /// Players hear hostile mobs that are up to this many blocks away from appearing.
+    /// 0 gives no warning; the most is 5.
+    pub mob_warning: usize,
     pub world: WorldSettings,
 }
 
@@ -35,6 +38,7 @@ impl Default for Config {
             holograms: true,
             hologram_offset: "0.5, 1.1, 0.5".into(),
             hologram_duration: 10,
+            mob_warning: 5,
             world: WorldSettings {
                 friendly_name: "OneBlock".into(),
                 world_name: "oneblock_world".into(),
@@ -61,6 +65,27 @@ fn biome(center: BlockPos, biome: Option<&String>) -> Option<Effect> {
     biome.map(|biome| Effect::Biome { center, radius: BIOME_RADIUS, biome: biome.clone() })
 }
 
+/// How many blocks ahead random blocks are picked, as in Java AOneBlock.
+const MAX_LOOK_AHEAD: usize = 5;
+
+/// The hostile mobs Java AOneBlock warns about.
+const WARNING_MOBS: &[&str] = &[
+    "blaze", "cave_spider", "creeper", "drowned", "elder_guardian", "enderman", "endermite", "evoker", "ghast",
+    "guardian", "husk", "illusioner", "piglin", "piglin_brute", "zombified_piglin", "pillager", "ravager", "shulker",
+    "silverfish", "skeleton", "spider", "stray", "vex", "vindicator", "witch", "wither", "warden", "wither_skeleton",
+    "zoglin", "zombie", "zombie_villager",
+];
+
+/// The sound that warns of a mob, if it is one players are warned about.
+fn warning_sound(entity: &str) -> Option<String> {
+    let mob = entity.strip_prefix("minecraft:").unwrap_or(entity);
+    WARNING_MOBS.contains(&mob).then(|| match mob {
+        "creeper" => "minecraft:entity.creeper.primed".to_string(),
+        "cave_spider" => "minecraft:entity.spider.ambient".to_string(),
+        _ => format!("minecraft:entity.{mob}.ambient"),
+    })
+}
+
 /// OneBlock's own record for an island.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +105,8 @@ pub struct OneBlock {
     phases: Phases,
     storage: Arc<dyn Storage>,
     islands: Mutex<HashMap<String, OneBlockIsland>>,
+    /// Each island's coming random blocks, picked ahead of time. Not saved.
+    queues: Mutex<HashMap<String, VecDeque<Entry>>>,
     /// State of the random number generator.
     rng: Mutex<u64>,
 }
@@ -115,7 +142,7 @@ impl OneBlock {
     pub fn new(config: Config, phases: Phases, storage: Arc<dyn Storage>, seed: u64) -> Result<Self, String> {
         let saved = storage::load_all::<OneBlockIsland>(&*storage, TABLE).map_err(|e| format!("loading {TABLE}: {e}"))?;
         let islands = saved.into_iter().map(|i| (i.unique_id.clone(), i)).collect();
-        Ok(Self { config, phases, storage, islands: Mutex::new(islands), rng: Mutex::new(seed) })
+        Ok(Self { config, phases, storage, islands: Mutex::new(islands), queues: Default::default(), rng: Mutex::new(seed) })
     }
 
     pub fn phases(&self) -> &Phases {
@@ -161,12 +188,24 @@ impl OneBlock {
             .then(|| Effect::Hologram { at: self.hologram_spot(center), text: text.to_string(), ticks })
     }
 
-    fn replacement(&self, block_number: u64, center: BlockPos) -> Replacement {
+    fn replacement(&self, island: &Island, block_number: u64) -> Replacement {
+        let center = island.center;
+        let mut queues = self.queues.lock().unwrap();
+        let queue = queues.entry(island.unique_id.clone()).or_default();
         let selection = {
             let mut rng = self.rng.lock().unwrap();
-            self.phases.select(block_number, || next_random(&mut rng))
+            self.phases.select_ahead(block_number, queue, MAX_LOOK_AHEAD, || next_random(&mut rng))
         };
         let mut out = Replacement { lift_drops: true, contents: selection.chest, ..Default::default() };
+        // Players hear the hostile mobs that are about to appear.
+        let block = [f64::from(center.x) + 0.5, f64::from(center.y) + 0.5, f64::from(center.z) + 0.5];
+        for entry in queue.iter().take(self.config.mob_warning.min(MAX_LOOK_AHEAD)) {
+            if let Entry::Mob { entity, .. } = entry
+                && let Some(sound) = warning_sound(entity)
+            {
+                out.effects.push(Effect::Sound { at: block, sound, volume: 1.0, pitch: 1.0 });
+            }
+        }
         match selection.entry {
             Entry::Block(block) => out.block = block,
             Entry::Chest | Entry::ChestWith(_) => out.block = "minecraft:chest".into(),
@@ -207,7 +246,7 @@ impl GameMode for OneBlock {
 
     async fn create_island<W: WorldAccess>(&self, world: &W, island: &Island) -> Result<(), PlatformError> {
         // The first block must be something to stand on, whatever the phase file says.
-        let first = self.replacement(0, island.center);
+        let first = self.replacement(island, 0);
         let block = if first.contents.is_empty() && first.spawn.is_none() { first.block } else { "minecraft:grass_block".into() };
         world.set_block(island.center, &block).await
     }
@@ -225,13 +264,14 @@ impl GameMode for OneBlock {
     }
 
     async fn remove_island<W: WorldAccess>(&self, world: &W, island: &Island) {
-        // Take the magic block away so that the old island cannot be played on. Whatever
-        // the player built around it stays.
+        // Take the magic block away at once so that the old island cannot be played on.
+        // The framework then deletes the island's chunks.
         let chunk = (island.center.x >> 4, island.center.z >> 4);
         if world.chunks_loaded(chunk, chunk) {
             let _ = world.set_block(island.center, "minecraft:air").await;
         }
         self.islands.lock().unwrap().remove(&island.unique_id);
+        self.queues.lock().unwrap().remove(&island.unique_id);
         let _ = self.storage.delete(TABLE, &island.unique_id);
     }
 
@@ -322,7 +362,7 @@ impl GameMode for OneBlock {
         };
         // A failed save only loses the count for this one block; the game goes on.
         let _ = storage::save(&*self.storage, TABLE, &record.unique_id, &record);
-        BreakOutcome::Replace(self.replacement(record.block_number, island.center))
+        BreakOutcome::Replace(self.replacement(island, record.block_number))
     }
 }
 
@@ -455,13 +495,20 @@ mod tests {
         let (line, text) = phase.holograms.iter().next().expect("the first phase has a hologram");
         let spot = [f64::from(island.center.x) + 0.5, f64::from(island.center.y) + 1.1, f64::from(island.center.z) + 0.5];
 
-        let at_line = ob.replacement(phase.start + line, island.center);
+        let at_line = ob.replacement(&island, phase.start + line);
         assert!(at_line.effects.contains(&Effect::Hologram { at: spot, text: text.clone(), ticks: Some(200) }));
-        let start = ob.replacement(phase.start, island.center);
+        let start = ob.replacement(&island, phase.start);
         let biome = Effect::Biome { center: island.center, radius: 4, biome: phase.biome.clone().unwrap() };
         assert!(start.effects.contains(&biome), "{:?}", start.effects);
+        // A hostile mob waiting in the queue is heard before it appears.
+        ob.queues.lock().unwrap().get_mut(&island.unique_id).unwrap()[1] =
+            Entry::Mob { entity: "minecraft:creeper".into(), underlying: "minecraft:stone".into() };
+        let warned = ob.replacement(&island, phase.start + 30);
+        let sound = "minecraft:entity.creeper.primed".to_string();
+        assert!(warned.effects.iter().any(|e| matches!(e, Effect::Sound { sound: s, .. } if *s == sound)), "{:?}", warned.effects);
+        ob.queues.lock().unwrap().clear();
         // Blocks with neither leave the world alone.
-        let plain = (1..50).map(|n| ob.replacement(phase.start + n, island.center)).find(|r| r.effects.is_empty());
+        let plain = (1..50).map(|n| ob.replacement(&island, phase.start + n)).find(|r| r.effects.is_empty());
         assert!(plain.is_some());
     }
 

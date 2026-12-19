@@ -4,7 +4,7 @@
 //! `<name>.yml` plus an optional `<name>_chests.yml` per phase. Parts of the Java format
 //! that are not supported yet are skipped and reported in [`Phases::warnings`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 pub use bentobox_core::ChestItem;
 use serde_yaml_ng::Value;
@@ -444,28 +444,50 @@ impl Phases {
     }
 
     /// What the magic block becomes at this block count. `roll` supplies the randomness.
-    pub fn select(&self, block_number: u64, mut roll: impl FnMut() -> u64) -> Selection<'_> {
+    pub fn select(&self, block_number: u64, roll: impl FnMut() -> u64) -> Selection<'_> {
+        self.select_ahead(block_number, &mut VecDeque::new(), 0, roll)
+    }
+
+    /// One random pick from a phase's pool.
+    fn random_entry(phase: &Phase, roll: &mut impl FnMut() -> u64) -> Entry {
+        let total = phase.total_weight();
+        if total == 0 {
+            return Entry::Block("minecraft:stone".into());
+        }
+        let mut n = roll() % total;
+        for (entry, weight) in &phase.pool {
+            if n < *weight {
+                return entry.clone();
+            }
+            n -= weight;
+        }
+        phase.pool[0].0.clone()
+    }
+
+    /// Like [`select`](Self::select), but random picks are made `look_ahead` blocks early
+    /// and wait in `queue`, as in Java AOneBlock, so that what is coming can be known (and
+    /// warned about). The queue starts afresh with each phase. Fixed blocks do not use it.
+    pub fn select_ahead(
+        &self,
+        block_number: u64,
+        queue: &mut VecDeque<Entry>,
+        look_ahead: usize,
+        mut roll: impl FnMut() -> u64,
+    ) -> Selection<'_> {
         let (phase, position) = self.locate(block_number);
+        if position == 0 {
+            queue.clear();
+        }
+        while queue.len() < look_ahead {
+            queue.push_back(Self::random_entry(phase, &mut roll));
+        }
         let entry = if let Some(fixed) = phase.fixed.get(&position) {
             fixed.clone()
         } else if let (0, Some(first)) = (position, &phase.first_block) {
             first.clone()
         } else {
-            let total = phase.total_weight();
-            if total == 0 {
-                Entry::Block("minecraft:stone".into())
-            } else {
-                let mut n = roll() % total;
-                let mut chosen = &phase.pool[0].0;
-                for (entry, weight) in &phase.pool {
-                    if n < *weight {
-                        chosen = entry;
-                        break;
-                    }
-                    n -= weight;
-                }
-                chosen.clone()
-            }
+            queue.push_back(Self::random_entry(phase, &mut roll));
+            queue.pop_front().unwrap_or_else(|| Entry::Block("minecraft:stone".into()))
         };
         let chest = match &entry {
             Entry::Chest => Self::pick_chest(phase, &mut roll),

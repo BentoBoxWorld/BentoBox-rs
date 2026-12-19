@@ -25,6 +25,7 @@ use pumpkin_plugin_api::host::event::InteractAction;
 use pumpkin_plugin_api::host::permission::PermissionLevel;
 use pumpkin_plugin_api::host::common::{BlockPos as HostPos, GameMode as GameModeKind, Hand, NbtEntry, NbtTag, NbtTree};
 use pumpkin_plugin_api::host::permission::{Permission, PermissionDefault};
+use pumpkin_plugin_api::host::sounds::SoundCategory;
 use pumpkin_plugin_api::host::world::BlockFlags;
 use pumpkin_plugin_api::worldgen::{ChunkGenerator, register_chunk_generator};
 use pumpkin_plugin_api::{BillboardMode, TextAlignment, TextDisplayEntity};
@@ -285,6 +286,10 @@ impl WorldAccess for PumpkinWorld {
                 entity.remove();
             }
         }
+    }
+
+    fn play_sound(&self, at: [f64; 3], sound: &str, volume: f32, pitch: f32) {
+        self.world.play_custom_sound(sound, SoundCategory::Master, (at[0], at[1], at[2]), volume, pitch);
     }
 
     fn set_biome(&self, pos: BlockPos, biome: &str) -> bool {

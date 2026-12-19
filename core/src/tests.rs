@@ -29,6 +29,7 @@ struct FakeWorld {
     /// Floating text on show.
     texts: Rc<RefCell<Vec<([f64; 3], String)>>>,
     biomes: Rc<RefCell<HashMap<BlockPos, String>>>,
+    sounds: Rc<RefCell<Vec<String>>>,
 }
 
 impl WorldAccess for FakeWorld {
@@ -55,6 +56,9 @@ impl WorldAccess for FakeWorld {
     }
     fn remove_text(&self, at: [f64; 3]) {
         self.texts.borrow_mut().retain(|(pos, _)| *pos != at);
+    }
+    fn play_sound(&self, _at: [f64; 3], sound: &str, _volume: f32, _pitch: f32) {
+        self.sounds.borrow_mut().push(sound.to_string());
     }
     fn set_biome(&self, pos: BlockPos, biome: &str) -> bool {
         self.biomes.borrow_mut().insert(pos, biome.to_string());
@@ -753,6 +757,10 @@ fn holograms_replace_each_other_and_expire_on_their_own_timer() {
     block_on(bb.show_hologram(&platform, w, at, "fourth", None));
     block_on(bb.apply(&platform, w, vec![Effect::RemoveHologram { at }]));
     assert!(shown().is_empty());
+
+    let sound = Effect::Sound { at, sound: "minecraft:entity.zombie.ambient".into(), volume: 1.0, pitch: 1.0 };
+    block_on(bb.apply(&platform, w, vec![sound]));
+    assert_eq!(*world.sounds.borrow(), ["minecraft:entity.zombie.ambient"]);
 }
 
 #[test]

@@ -59,6 +59,9 @@ pub trait WorldAccess {
     /// Removes floating text put within a block of a spot by [`show_text`](Self::show_text).
     fn remove_text(&self, _at: [f64; 3]) {}
 
+    /// Plays a sound by id, e.g. `minecraft:entity.zombie.ambient`, to everyone near a spot.
+    fn play_sound(&self, _at: [f64; 3], _sound: &str, _volume: f32, _pitch: f32) {}
+
     /// Sets the biome where `pos` is, e.g. `minecraft:plains`. The server may apply it to
     /// a small cell of blocks around it. Returns false if it cannot or the biome is unknown.
     fn set_biome(&self, _pos: BlockPos, _biome: &str) -> bool {
