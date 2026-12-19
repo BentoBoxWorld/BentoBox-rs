@@ -1,0 +1,76 @@
+# Roadmap
+
+What is left to bring BentoBox-rs to parity with Java BentoBox and its addons, in the order
+it will be done. Each item is done when it has native tests, works on the test server and
+is described in the README.
+
+Two rules hold throughout:
+
+- Anything a second game mode or addon could use goes in `core` as a framework service.
+- Behaviour, commands, permissions, locale keys and file layouts match Java BentoBox unless
+  something is clearly better, and then the difference is written down.
+
+Every item also depends on what the Pumpkin plugin API offers. Where an event or call is
+missing the item is done as far as it can be and the gap goes in the Pumpkin bug record.
+
+## Tier 1: next
+
+| # | Item | Notes |
+|---|------|-------|
+| 1 | **Addon API** | Addons that are not game modes: their own commands under the game mode's command trees, config, locales, panels, saved data, and hooks for island and player events. Needed by everything below. |
+| 2 | **Level and Top Ten** | Island level from block values (`blockconfig.yml`), the level command, the top ten panel, level placeholders, and the hook OneBlock's phase requirements wait for. |
+| 3 | **Welcome Warp Signs** | A sign that makes a warp, the warps panel, `warp <player>`, removing warps when signs break or players leave. |
+| 4 | **Challenges** | Challenge and level files, the challenges panel, inventory, island and statistic requirements, rewards, repeats, admin editing. The largest of the three. |
+| 5 | **Full settings** | All three kinds of flag (protection, island settings, world settings) with their own tabs; `LOCK` and `CHANGE_SETTINGS`; hiding flags by shift-click; the basic, advanced and expert modes; default flags and hidden flags in the config; `COMMAND_RANKS` and its panel; the admin world settings panel. Java has 150 flags and this has 17: they are added in the groups below as their events allow. |
+
+Flags, in the order they will be added:
+
+1. Containers and work blocks: chest, barrel, hopper, dispenser, dropper, shulker box,
+   trapped chest, composter, flower pot, crafter, enchanting, cartography, grindstone,
+   smithing, stonecutting, loom, lectern, bookshelf, ender chest, cake, hive, redstone,
+   pressure plate, sculk.
+2. Entities: hurt animals, monsters, villagers and tamed animals; breeding, shearing,
+   milking, leash, name tag, riding, trading, armor stands, item frames, minecarts, boats,
+   allay, scooping.
+3. Items and movement: item drop and pickup, experience pickup, eggs, potions, ender pearl,
+   chorus fruit, elytra, fishing, spawn eggs, flint and steel, fire extinguish, crop
+   trample, harvest, planting, sign editing, dye.
+4. Island settings: PvP in each dimension, animal and monster spawning, fire, leaf decay,
+   TNT and creeper damage, enderman griefing, piston push, liquids leaving the island.
+5. World settings: invincible visitors, visitor keep inventory, island respawn, offline
+   redstone and growth, enter and exit messages, mob limits, remove mobs on teleport.
+
+## Tier 2: the rest of the framework
+
+| # | Item | Notes |
+|---|------|-------|
+| 6 | **Remaining player commands** | `lock`, `near`, `spawn`, `language` (with its panel), `renamehome`, `team uninvite`, the team and invite panels, the homes panel. |
+| 7 | **Remaining admin commands** | `register`, `unregister`, `switch`, `why`, `tpuser`, `setspawn`, `setspawnpoint`, `setprotectionlocation`, `maxhomes`, `resethome`, `deletehomes`, `reload`, the `range`, `resets`, `deaths` and `purge` groups, `team setmaxsize`, `team disbandall`. |
+| 8 | **Limits kept per island and player** | Reset limits, death counts, team, coop and trust size limits by permission, home limits by permission, protection range bonuses. |
+| 9 | **Dialogs** | A dialog service in core for confirmations and text entry, replacing chat prompts where Java BentoBox has moved to dialogs. Java Edition only; chat stays as the fallback. |
+| 10 | **Placeholders** | The island, team and game mode placeholders Java BentoBox registers, usable in locale text, panels and holograms, with a way for addons to add their own. |
+| 11 | **Things lost at restart** | Team invitations, the look-ahead queue of blocks, pending confirmations. |
+
+## Tier 3: worlds, islands made from files, more game modes and addons
+
+| # | Item | Notes |
+|---|------|-------|
+| 12 | **Blueprints and bundles** | Reading Java BentoBox's `.blu` files, pasting islands from them, the island creation panel, the admin blueprint commands. Needed by every game mode but OneBlock. |
+| 13 | **Nether and End islands** | The three linked worlds, portals between them, per-dimension homes and flags. |
+| 14 | **Island spawn and world spawn** | A spawn island, spawn protection, `spawn`. |
+| 15 | **More game modes** | BSkyBlock first, then AcidIsland, CaveBlock, SkyGrid, Boxed. Each should be small once blueprints and the worlds are in. |
+| 16 | **More addons** | Border, Limits, Biomes, Magic Cobblestone Generator, Bank, Likes, Visit, Island Fly, Upgrades, Control Panel, Inventory Switcher, Greenhouses, Check Me Out. In the order server owners ask for them. |
+| 17 | **OneBlock leftovers** | `setchest`, the phase order editor, level, bank and economy requirements (after items 2 and the Bank addon), finale bosses that cannot break blocks. |
+
+## Tier 4: to discuss before doing
+
+These either depend on things Pumpkin does not have, or cost more than they seem to return.
+
+| Item | Why it is here |
+|------|----------------|
+| Database backends other than JSON files (MySQL, MariaDB, PostgreSQL, MongoDB, SQLite) | A WASM plugin has no network sockets or native drivers today. JSON files in Java BentoBox's layout are kept, so data can move between the two. |
+| Hooks into Bukkit plugins (Vault, PlaceholderAPI, Multiverse, dynmap, MythicMobs, ItemsAdder, Slimefun, FAWE) | None exist for Pumpkin. Each needs a Pumpkin counterpart first; an economy is the one that matters most, for Bank, Challenges rewards and blueprint costs. |
+| Loading addons as separate files | Java BentoBox loads addon jars at run time. Here game modes and addons are compiled into the one plugin, chosen by config. Separate WASM addons would need plugins to call each other, which Pumpkin does not offer. |
+| The web catalog, update checker and metrics | Depend on outbound HTTP from the plugin. |
+| Converters from other skyblock plugins | No such plugins exist on Pumpkin. |
+| Bedrock forms | Pumpkin has Bedrock form packets; panels and dialogs could be shown as forms to Bedrock players. Worth doing only once there are Bedrock players. |
