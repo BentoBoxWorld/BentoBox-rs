@@ -441,6 +441,11 @@ impl Platform for PumpkinPlatform {
         };
         // Someone who is falling keeps their speed through a teleport and would land hard.
         player.player.set_velocity((0.0, 0.0, 0.0));
+        // The server also keeps how far they have fallen, and nothing a plugin can call
+        // clears it, so the landing that follows is made harmless instead.
+        let id = player.player.as_entity().get_id() as i32;
+        let until = self.now_ms() + SOFT_LANDING_MS;
+        SOFT_LANDINGS.with(|landings| landings.borrow_mut().insert(id, until));
         player.player.teleport_world(world, (pos[0], pos[1], pos[2]), None, None).await;
         Ok(())
     }
@@ -474,6 +479,11 @@ impl<T: Default> Shared<T> {
         f(&self.0.0)
     }
 }
+
+/// How long after a teleport a player's fall does no harm.
+const SOFT_LANDING_MS: u64 = 5000;
+/// Players just teleported, by entity number, with when their fall starts to hurt again.
+static SOFT_LANDINGS: Shared<HashMap<i32, u64>> = Shared::new();
 
 /// The bars on show, by key, with who sees each and its title.
 static BARS: Shared<HashMap<String, (Rc<BossBar>, Vec<PlayerId>, String)>> = Shared::new();
@@ -1164,6 +1174,19 @@ fn dealt_by_entity(kind: DamageType) -> bool {
 impl<G: GameMode> EventHandler<EntityDamageEvent> for BossGuard<G> {
     async fn handle(&self, server: Server, event: EventRef<'_, EntityDamageEvent>) {
         let Ok(data) = event.get() else { return };
+        // The fall a player was in when they were teleported.
+        if matches!(data.damage_type, DamageType::Fall) {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            let soft = SOFT_LANDINGS.with(|landings| {
+                let mut landings = landings.borrow_mut();
+                landings.retain(|_, until| *until > now);
+                landings.remove(&data.entity_id).is_some()
+            });
+            if soft {
+                let _ = event.update(|e| e.cancelled = true);
+                return;
+            }
+        }
         if !self.bentobox.is_boss(data.entity_id) {
             return;
         }
