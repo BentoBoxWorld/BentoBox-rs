@@ -57,6 +57,7 @@ impl Default for Config {
                 player_command_aliases: vec!["ob".into(), "oneblock".into()],
                 admin_command_aliases: vec!["oba".into()],
                 max_team_size: 4,
+                max_homes: 1,
                 default_game_mode: "SURVIVAL".into(),
             },
         }

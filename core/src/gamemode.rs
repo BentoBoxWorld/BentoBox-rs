@@ -30,6 +30,8 @@ pub struct WorldSettings {
     pub admin_command_aliases: Vec<String>,
     /// The most players an island can have, the owner included.
     pub max_team_size: usize,
+    /// The most homes an island can have, the default one included. At least 1.
+    pub max_homes: usize,
     /// The game mode players are put in when they start an island or join a team:
     /// SURVIVAL, CREATIVE, ADVENTURE or SPECTATOR.
     pub default_game_mode: String,
@@ -48,6 +50,7 @@ impl Default for WorldSettings {
             player_command_aliases: vec!["island".into()],
             admin_command_aliases: vec!["bbox".into()],
             max_team_size: 4,
+            max_homes: 1,
             default_game_mode: "SURVIVAL".into(),
         }
     }

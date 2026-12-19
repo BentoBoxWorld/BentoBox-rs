@@ -227,7 +227,7 @@ impl GameMode for TestMode {
         &self.0
     }
     fn load(_env: &Env) -> Result<Self, String> {
-        Ok(Self(WorldSettings { world_name: "test_world".into(), ..Default::default() }))
+        Ok(Self(WorldSettings { world_name: "test_world".into(), max_homes: 3, ..Default::default() }))
     }
     async fn create_island<W: WorldAccess>(&self, world: &W, island: &Island) -> Result<(), PlatformError> {
         world.set_block(island.center, "minecraft:bedrock").await
@@ -508,6 +508,13 @@ fn run(bb: &Arc<BentoBox<TestMode>>, platform: &FakePlatform, player: &FakePlaye
     player.last_message()
 }
 
+/// Runs a player command and returns everything it told the player.
+fn said(bb: &Arc<BentoBox<TestMode>>, platform: &FakePlatform, player: &FakePlayer, args: &[&str]) -> String {
+    player.messages.borrow_mut().clear();
+    run(bb, platform, player, args);
+    player.heard()
+}
+
 fn admin(bb: &Arc<BentoBox<TestMode>>, platform: &FakePlatform, player: &FakePlayer, args: &[&str]) -> String {
     block_on(bb.command(platform, player, Root::Admin, args));
     platform.run_ticks();
@@ -529,6 +536,41 @@ fn sethome_moves_where_go_takes_you_and_only_works_on_your_island() {
 }
 
 #[test]
+fn homes_can_be_named_up_to_the_limit_gone_to_listed_and_deleted() {
+    let (bb, platform, alice, _bob, _) = two_islands();
+    let stand = |x: f64| *alice.at.borrow_mut() = Some(("test_world".into(), [x, 130.0, 0.5]));
+    let at = || alice.at.borrow().clone().unwrap().1[0];
+    stand(5.5);
+    let heard = said(&bb, &platform, &alice, &["sethome", "farm"]);
+    assert!(heard.contains("home has been set") && heard.ends_with("farm"), "{heard}");
+    stand(9.5);
+    run(&bb, &platform, &alice, &["sethome", "mine"]);
+    // The default home counts as one of the three.
+    stand(12.5);
+    let heard = said(&bb, &platform, &alice, &["sethome", "tower"]);
+    assert!(heard.contains("maximum of 3 homes"), "{heard}");
+    // A home that exists can still be moved.
+    assert!(!said(&bb, &platform, &alice, &["sethome", "mine"]).contains("maximum"));
+
+    run(&bb, &platform, &alice, &["go", "farm"]);
+    assert_eq!(at(), 5.5);
+    assert_eq!(alice.last_message(), "Teleported you to home farm.");
+    run(&bb, &platform, &alice, &["go", "mine"]);
+    assert_eq!(at(), 12.5);
+    assert!(said(&bb, &platform, &alice, &["go", "nowhere"]).contains("Unknown home name!"));
+    assert_eq!(at(), 12.5, "an unknown home takes you nowhere");
+    assert_eq!(bb.tab_complete(&platform, &alice, Root::Player, &["go"], 0, ""), vec!["farm", "mine"]);
+
+    let heard = said(&bb, &platform, &alice, &["homes"]);
+    assert!(heard.ends_with("farm\nmine"), "{heard}");
+    // Deleting is confirmed by repeating the command.
+    run(&bb, &platform, &alice, &["deletehome", "farm"]);
+    assert_eq!(run(&bb, &platform, &alice, &["deletehome", "farm"]), "Success!");
+    assert_eq!(bb.tab_complete(&platform, &alice, Root::Player, &["go"], 0, ""), vec!["mine"]);
+    assert!(said(&bb, &platform, &alice, &["deletehome", "farm"]).contains("Unknown home name!"));
+}
+
+#[test]
 fn wrong_arguments_show_the_commands_help_line() {
     let (bb, platform, alice, _bob, _) = two_islands();
     assert_eq!(
@@ -536,7 +578,7 @@ fn wrong_arguments_show_the_commands_help_line() {
         "/island team invite <player>: invite a player to join your island"
     );
     assert!(run(&bb, &platform, &alice, &["nonsense"]).starts_with("/island: the main island command"));
-    assert!(run(&bb, &platform, &alice, &["sethome", "extra"]).contains("/island sethome"));
+    assert!(run(&bb, &platform, &alice, &["sethome", "one", "two"]).contains("/island sethome"));
 }
 
 #[test]

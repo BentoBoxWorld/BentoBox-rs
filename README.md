@@ -18,7 +18,7 @@ commands do not exist yet.
   and names on their items), version gating, and the
   jump back at the end. Shipped phase files are written to the plugin's data folder on
   first run and can be edited there.
-- Player commands: `/ob go`, `sethome`, `reset`, `info`, `help`, and teams (`team`, `team invite`,
+- Player commands: `/ob go [home]`, `sethome [home]`, `homes`, `deletehome`, `reset`, `info`, `help`, and teams (`team`, `team invite`,
   `accept`, `reject`, `leave`, `kick`, `trust`, `untrust`, `coop`, `uncoop`, `promote`,
   `demote`, `setowner`).
 - Admin commands: `/oba info`, `delete`, `setrange`, `help`. They also work from the console.

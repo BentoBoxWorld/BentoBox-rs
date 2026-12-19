@@ -51,6 +51,8 @@ struct Arrival {
     /// True if no island had ever been made in this game mode before this one.
     first_ever: bool,
     player: PlayerId,
+    /// The name of the home to arrive at; empty for the default one.
+    home: String,
     tries: u32,
 }
 
@@ -129,12 +131,17 @@ impl<G: GameMode> BentoBox<G> {
     /// This returns at once. The island's chunk is requested here and the rest happens in
     /// later callbacks, once the chunk has loaded.
     pub fn island_command<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U) {
-        if let Err(error) = self.start_go_or_create(platform, player) {
+        self.go_home(platform, player, "");
+    }
+
+    /// The island command, arriving at the named home. An unknown name gives the default.
+    pub fn go_home<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U, home: &str) {
+        if let Err(error) = self.start_go_or_create(platform, player, home) {
             self.tell(player, "bentobox-rs.errors.general", &[("error", &error)]);
         }
     }
 
-    fn start_go_or_create<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U) -> Result<(), String> {
+    fn start_go_or_create<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U, home: &str) -> Result<(), String> {
         let gm = self.game_mode.name();
         let settings = self.game_mode.settings();
         let id = player.id();
@@ -167,7 +174,7 @@ impl<G: GameMode> BentoBox<G> {
         };
         let chunk = (island.center.x >> 4, island.center.z >> 4);
         world.request_chunks(chunk, chunk);
-        self.finish_later(platform, Arrival { island, is_new, first_ever, player: id, tries: 0 });
+        self.finish_later(platform, Arrival { island, is_new, first_ever, player: id, home: home.to_string(), tries: 0 });
         Ok(())
     }
 
@@ -205,7 +212,8 @@ impl<G: GameMode> BentoBox<G> {
                         }
                     }
                     if let Some(player) = &player {
-                        let home = island.homes.get("").copied().unwrap_or_else(|| self.game_mode.spawn_point(island));
+                        let home = island.homes.get(&arrival.home).or_else(|| island.homes.get("")).copied();
+                        let home = home.unwrap_or_else(|| self.game_mode.spawn_point(island));
                         platform.teleport(player, &island.world, home).await?;
                         if arrival.is_new {
                             player.set_game_mode(&self.game_mode.settings().default_game_mode).await;
@@ -226,6 +234,9 @@ impl<G: GameMode> BentoBox<G> {
         if let Some(player) = &player {
             match result {
                 Ok(()) if arrival.is_new => self.tell(player, "commands.island.create.pasting.done", &[]),
+                Ok(()) if island.homes.contains_key(&arrival.home) && !arrival.home.is_empty() => {
+                    self.tell(player, "commands.island.go.teleported", &[("number", &arrival.home)]);
+                }
                 Ok(()) => self.tell(player, "commands.island.go.teleport", &[]),
                 Err(error) => self.tell(player, "bentobox-rs.errors.general", &[("error", &error)]),
             }

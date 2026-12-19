@@ -38,8 +38,12 @@ pub enum Root {
 /// What a command does. One per command in the trees.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// The bare island command: go home, or make an island.
+    Island,
     Go,
     SetHome,
+    Homes,
+    DeleteHome,
     Reset,
     Team,
     /// A command that changes one player's rank on the sender's island.
@@ -98,6 +102,8 @@ pub enum Completes {
     Players,
     /// The other members of the sender's island.
     TeamMembers,
+    /// The named homes of the sender's island.
+    Homes,
     /// Whatever the game mode's [`complete`](crate::GameMode::complete) returns.
     GameMode,
 }
@@ -146,9 +152,11 @@ impl CommandSpec {
     /// The player command tree.
     pub fn player_root() -> Self {
         let c = Self::new;
-        c("", "island", true, Action::Go).key("commands.island.help").with(vec![
-            c("go", "island.go", true, Action::Go),
-            c("sethome", "island.sethome", true, Action::SetHome),
+        c("", "island", true, Action::Island).key("commands.island.help").with(vec![
+            c("go", "island.go", true, Action::Go).completing(&[Completes::Homes]),
+            c("sethome", "island.sethome", true, Action::SetHome).completing(&[Completes::Homes]),
+            c("homes", "island.homes", true, Action::Homes),
+            c("deletehome", "island.deletehome", true, Action::DeleteHome).completing(&[Completes::Homes]),
             c("reset", "island.reset", true, Action::Reset),
             c("team", "island.team", true, Action::Team).with(vec![
                 c("invite", "island.team.invite", true, Action::TeamInvite).completing(&[Completes::Players]),
@@ -318,6 +326,10 @@ impl<G: GameMode> BentoBox<G> {
                 let island = self.island_of(&me);
                 island.map(|i| i.team().filter(|m| **m != me).map(|m| self.name_of(m)).collect()).unwrap_or_default()
             }
+            Some(Completes::Homes) => {
+                let island = self.island_of(&user.id());
+                island.map(|i| i.homes.keys().filter(|h| !h.is_empty()).cloned().collect()).unwrap_or_default()
+            }
             Some(Completes::GameMode) => match spec.action {
                 Action::GameMode(name) => self.game_mode.complete(name, index),
                 _ => Vec::new(),
@@ -372,8 +384,15 @@ impl<G: GameMode> BentoBox<G> {
 
     async fn run<P: Platform, U: PlayerHandle>(self: &Arc<Self>, action: Action, root: Root, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         match action {
+            Action::Island if !call.args.is_empty() => Err(Fail::Usage),
+            Action::Island => {
+                self.island_command(call.platform, call.user);
+                Ok(())
+            }
             Action::Go => self.go(call),
             Action::SetHome => self.set_home(call),
+            Action::Homes => self.homes(call),
+            Action::DeleteHome => self.delete_home(call),
             Action::Reset => self.reset(call).await,
             Action::Team => self.team_info(call),
             Action::TeamInvite => self.team_invite(call),
@@ -564,26 +583,83 @@ impl<G: GameMode> BentoBox<G> {
     // ----- player commands -------------------------------------------------------------
 
     fn go<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        match call.args {
+            [] => self.island_command(call.platform, call.user),
+            [home] => {
+                let island = self.own_island(&call.user.id())?;
+                if !island.homes.contains_key(*home) {
+                    self.tell(call.user, "commands.island.go.unknown-home", &[]);
+                    self.list_homes(call.user, &island);
+                    return Ok(());
+                }
+                self.go_home(call.platform, call.user, home);
+            }
+            _ => return Err(Fail::Usage),
+        }
+        Ok(())
+    }
+
+    /// Tells the player the names of the island's homes, each one a click away.
+    fn list_homes<U: PlayerHandle>(&self, user: &U, island: &Island) {
+        self.tell(user, "commands.island.sethome.homes-are", &[]);
+        let label = self.game_mode.settings().player_command_aliases.first().cloned().unwrap_or_default();
+        for name in island.homes.keys().filter(|name| !name.is_empty()) {
+            let line = self.tr(&user.locale(), "commands.island.sethome.home-list-syntax", &[("name", name)]);
+            let hover = self.tr(&user.locale(), "commands.island.sethome.click-to-teleport", &[]).replace('\'', "\u{2019}");
+            user.send_message(&format!("<click:run_command:'/{label} go {name}'><hover:show_text:'{hover}'>{line}</hover></click>"));
+        }
+    }
+
+    fn homes<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         if !call.args.is_empty() {
             return Err(Fail::Usage);
         }
-        self.island_command(call.platform, call.user);
+        let island = self.own_island(&call.user.id())?;
+        self.list_homes(call.user, &island);
+        Ok(())
+    }
+
+    fn delete_home<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        let [name] = call.args else { return Err(Fail::Usage) };
+        let mut island = self.own_island(&call.user.id())?;
+        if name.is_empty() || !island.homes.contains_key(*name) {
+            self.tell(call.user, "commands.island.go.unknown-home", &[]);
+            self.list_homes(call.user, &island);
+            return Ok(());
+        }
+        self.ask_confirmation(&call, None)?;
+        island.homes.remove(*name);
+        self.save_island(island)?;
+        self.tell(call.user, "general.success", &[]);
         Ok(())
     }
 
     fn set_home<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
-        if !call.args.is_empty() {
-            return Err(Fail::Usage);
-        }
+        let name = match call.args {
+            [] => String::new(),
+            [name] => name.to_string(),
+            _ => return Err(Fail::Usage),
+        };
         let mut island = self.own_island(&call.user.id())?;
         let at = call.user.position();
         let (x, z) = (at[0].floor() as i32, at[2].floor() as i32);
         if call.user.world() != island.world || !island.on_island(x, z) {
             return Err(Fail::key("commands.island.sethome.must-be-on-your-island", &[]));
         }
-        island.homes.insert(String::new(), at);
-        self.save_island(island)?;
+        // As in Java BentoBox the default home counts as one, whether or not it was moved.
+        let max = self.game_mode.settings().max_homes.max(1);
+        let named = island.homes.keys().filter(|h| !h.is_empty()).count();
+        if !name.is_empty() && !island.homes.contains_key(&name) && named + 2 > max {
+            self.tell(call.user, "commands.island.sethome.too-many-homes", &[("number", &max.to_string())]);
+            self.list_homes(call.user, &island);
+            return Ok(());
+        }
+        island.homes.insert(name, at);
+        self.save_island(island.clone())?;
         self.tell(call.user, "commands.island.sethome.home-set", &[]);
+        if island.homes.keys().any(|h| !h.is_empty()) {
+            self.list_homes(call.user, &island);
+        }
         Ok(())
     }
 
@@ -595,7 +671,7 @@ impl<G: GameMode> BentoBox<G> {
         let island = self.owned_island(&id)?;
         self.ask_confirmation(&call, Some("commands.island.reset.confirmation"))?;
         // As in Java BentoBox, the team goes with the island.
-        for member in island.members.keys().filter(|m| **m != id) {
+        for member in island.team().filter(|m| **m != id) {
             if let Some(member) = call.platform.player(member) {
                 self.tell(&member, "commands.island.reset.kicked-from-island", &[("gamemode", &self.game_mode.settings().friendly_name)]);
             }
