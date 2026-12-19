@@ -1,0 +1,541 @@
+//! The Pumpkin adapter. This is the only crate that may name Pumpkin plugin API types.
+//!
+//! A plugin crate calls [`export_plugin!`] with a game mode type; everything else happens
+//! here: loading, the void world, commands and events.
+
+use std::sync::Arc;
+
+use bentobox_core::{
+    BentoBox, BlockPos, BreakOutcome, ChestItem, Env, Flag, GameMode, JsonFileStorage, Platform, PlatformError, PlayerHandle, PlayerId,
+    Task, WorldAccess,
+};
+use pumpkin_plugin_api::command::{Command, CommandError, CommandSender, ConsumedArgs};
+use pumpkin_plugin_api::commands::CommandHandler;
+use pumpkin_plugin_api::events::{
+    BlockBreakEvent, BlockExplodeEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent,
+    BlockPlaceEvent, EntityChangeBlockEvent, EntityExplodeEvent, EventHandler, EventPriority, EventRef,
+    PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, PlayerSpawnLocationEvent,
+};
+use pumpkin_plugin_api::host::event::InteractAction;
+use pumpkin_plugin_api::host::permission::PermissionLevel;
+use pumpkin_plugin_api::host::common::{BlockPos as HostPos, Hand};
+use pumpkin_plugin_api::host::permission::{Permission, PermissionDefault};
+use pumpkin_plugin_api::host::world::BlockFlags;
+use pumpkin_plugin_api::worldgen::{ChunkGenerator, register_chunk_generator};
+use pumpkin_plugin_api::{Context, Dimension, Player, PluginMetadata, Server, World, scheduler, text::TextComponent};
+use tracing::{error, info, warn};
+
+mod entity_types;
+
+/// Re-export for [`export_plugin!`]. Not for use elsewhere.
+#[doc(hidden)]
+pub use pumpkin_plugin_api as api;
+
+/// Exports the Pumpkin plugin for one game mode type.
+///
+/// ```ignore
+/// bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlock);
+/// ```
+#[macro_export]
+macro_rules! export_plugin {
+    ($game_mode:ty) => {
+        struct BentoBoxPlugin;
+
+        impl $crate::api::Plugin for BentoBoxPlugin {
+            fn new() -> Self {
+                BentoBoxPlugin
+            }
+
+            fn metadata(&self) -> $crate::api::PluginMetadata {
+                $crate::metadata()
+            }
+
+            async fn on_load(&self, context: $crate::api::Context) -> $crate::api::Result<()> {
+                $crate::on_load::<$game_mode>(context).await
+            }
+
+            async fn on_unload(&self, _context: $crate::api::Context) -> $crate::api::Result<()> {
+                Ok(())
+            }
+        }
+
+        $crate::api::register_plugin!(BentoBoxPlugin);
+    };
+}
+
+#[doc(hidden)]
+pub fn metadata() -> PluginMetadata {
+    PluginMetadata {
+        name: "bentobox".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        authors: vec!["tastybento".into()],
+        description: "BentoBox island framework".into(),
+        dependencies: vec![],
+        // Island data and config live in the plugin's data folder.
+        permissions: vec![pumpkin_plugin_api::permissions::FS_WRITE_DATA.into()],
+    }
+}
+
+fn text(message: &str) -> TextComponent {
+    TextComponent::from_legacy_string_with_code(message, '&')
+}
+
+fn host_pos(p: BlockPos) -> HostPos {
+    HostPos { x: p.x, y: p.y, z: p.z }
+}
+
+/// A void world: every generation phase leaves the chunk empty.
+///
+/// Known problem: on Pumpkin 0.3.0 clients draw blocks in these chunks dark although the
+/// server's own light values are right. The cause is not pinned down; a layer of structure
+/// void at the bottom of each chunk was tried and made no difference.
+struct VoidGenerator;
+impl ChunkGenerator for VoidGenerator {}
+
+#[doc(hidden)]
+pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
+    let data_dir = std::path::PathBuf::from(context.get_data_folder());
+    std::fs::create_dir_all(&data_dir).map_err(|e| {
+        format!("cannot use the data folder ({e}). Approve the fs.write.data permission for bentobox.")
+    })?;
+    let server = context.get_server();
+    let env = Env {
+        storage: Arc::new(JsonFileStorage::new(data_dir.join("database"))),
+        data_dir,
+        minecraft_version: server.get_minecraft_version(),
+    };
+    let bentobox = Arc::new(BentoBox::<G>::load(&env)?);
+    let gm = bentobox.game_mode.name().to_string();
+    let settings = bentobox.game_mode.settings().clone();
+
+    // The world and its generator must be set up on every start, before any chunk loads.
+    let world = server.create_world(settings.world_name.clone(), Dimension::Overworld).await;
+    world.set_chunk_generator(register_chunk_generator(VoidGenerator));
+
+    let node = format!("bentobox:{}.island", gm.to_lowercase());
+    if let Err(e) = context.register_permission(&Permission {
+        node: node.clone(),
+        description: format!("Use the {gm} island command"),
+        default: PermissionDefault::Allow,
+        children: vec![],
+    }) {
+        warn!("could not register permission {node}: {e}");
+    }
+    let command = Command::new(&settings.player_command_aliases, &format!("{gm} island command"))
+        .execute(IslandCommand { bentobox: bentobox.clone() });
+    context.register_command(command, node).await;
+
+    context.register_event_handler(BreakHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler(PhysicsHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler(ChangeBlockHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler(RespawnHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    // Protection runs first, so nothing else acts on an event that is going to be refused.
+    macro_rules! protect {
+        ($($event:ty),*) => {$(
+            context.register_event_handler::<$event, _>(Protection { bentobox: bentobox.clone() }, EventPriority::Lowest, true);
+        )*};
+    }
+    protect!(
+        BlockPlaceEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, BlockExplodeEvent,
+        EntityExplodeEvent, BlockPistonExtendEvent, BlockPistonRetractEvent
+    );
+
+    for warning in bentobox.game_mode.load_warnings() {
+        warn!("{gm}: {warning}");
+    }
+
+    info!(
+        "BentoBox loaded {gm}: world {}, {} islands, command /{}",
+        settings.world_name,
+        bentobox.islands.lock().unwrap().len(),
+        settings.player_command_aliases.first().map_or("?", String::as_str)
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------
+// Platform traits
+// ---------------------------------------------------------------------------------------
+
+struct PumpkinPlatform {
+    server: Server,
+}
+
+impl Platform for PumpkinPlatform {
+    type World = PumpkinWorld;
+    type Player = PumpkinPlayer;
+
+    fn world(&self, name: &str) -> Option<PumpkinWorld> {
+        self.server.get_world_by_name(name).map(|world| PumpkinWorld { world })
+    }
+
+    fn player(&self, id: &PlayerId) -> Option<PumpkinPlayer> {
+        let uuid = pumpkin_plugin_api::uuid::parse(&id.0)?;
+        self.server.get_player_by_uuid(uuid).map(|player| PumpkinPlayer { player })
+    }
+
+    async fn teleport(&self, player: &PumpkinPlayer, world: &str, pos: [f64; 3]) -> Result<(), PlatformError> {
+        let Some(world) = self.server.get_world_by_name(world) else {
+            return Err(PlatformError(format!("world {world} is not loaded")));
+        };
+        player.player.teleport_world(world, (pos[0], pos[1], pos[2]), None, None).await;
+        Ok(())
+    }
+
+    fn now_ms(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64)
+    }
+
+    fn run_later(&self, ticks: u64, task: Task<Self>) {
+        scheduler::schedule_delayed_task(ticks.max(1), move |server| task(PumpkinPlatform { server }));
+    }
+}
+
+struct PumpkinWorld {
+    world: World,
+}
+
+fn chunk_range(min: (i32, i32), max: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
+    (min.0..=max.0).flat_map(move |x| (min.1..=max.1).map(move |z| (x, z)))
+}
+
+impl WorldAccess for PumpkinWorld {
+    fn request_chunks(&self, min: (i32, i32), max: (i32, i32)) {
+        // Never await world.load_chunk here: it deadlocks against our own generator, which
+        // Pumpkin cannot call while this callback is unfinished. Force-loading is a plain
+        // request; the caller checks for the chunk on a later tick.
+        for (x, z) in chunk_range(min, max) {
+            self.world.set_chunk_force_loaded(x, z, true);
+        }
+    }
+
+    fn chunks_loaded(&self, min: (i32, i32), max: (i32, i32)) -> bool {
+        chunk_range(min, max).all(|(x, z)| self.world.is_chunk_loaded(x, z))
+    }
+
+    fn release_chunks(&self, min: (i32, i32), max: (i32, i32)) {
+        for (x, z) in chunk_range(min, max) {
+            self.world.set_chunk_force_loaded(x, z, false);
+        }
+    }
+
+    async fn set_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
+        let flags = BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS;
+        if self.world.set_block_by_name(host_pos(pos), block.to_string(), flags).await {
+            Ok(())
+        } else {
+            Err(PlatformError(format!("unknown block {block}")))
+        }
+    }
+
+    fn get_block(&self, pos: BlockPos) -> String {
+        self.world.get_block(host_pos(pos)).name
+    }
+
+    fn set_time_of_day(&self, ticks: u64) {
+        self.world.set_time_of_day(ticks);
+    }
+}
+
+struct PumpkinPlayer {
+    player: Player,
+}
+
+impl PlayerHandle for PumpkinPlayer {
+    fn id(&self) -> PlayerId {
+        PlayerId(self.player.get_id().to_string())
+    }
+
+    fn name(&self) -> String {
+        self.player.get_name()
+    }
+
+    fn send_message(&self, message: &str) {
+        self.player.send_system_message(text(message), false);
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Commands and events
+// ---------------------------------------------------------------------------------------
+
+struct IslandCommand<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+}
+
+impl<G: GameMode> CommandHandler for IslandCommand<G> {
+    async fn handle(&self, sender: CommandSender, server: Server, _args: ConsumedArgs) -> Result<i32, CommandError> {
+        let Some(player) = sender.as_player() else {
+            return Err(CommandError::CommandFailed(text(&self.bentobox.locale.get("general.errors.use-in-game", &[]))));
+        };
+        self.bentobox.island_command(&PumpkinPlatform { server }, &PumpkinPlayer { player });
+        Ok(1)
+    }
+}
+
+struct BreakHandler<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+}
+
+impl<G: GameMode> EventHandler<BlockBreakEvent> for BreakHandler<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, BlockBreakEvent>) {
+        let Ok(data) = event.get() else { return };
+        if data.cancelled {
+            return;
+        }
+        let world_name = data.target_world.get_name();
+        let pos = BlockPos::new(data.block_pos.x, data.block_pos.y, data.block_pos.z);
+        if let Some(player) = &data.player
+            && let Err(message) = check(&self.bentobox, player, &world_name, pos, Flag::BreakBlocks)
+        {
+            player.show_actionbar(text(&message));
+            let _ = event.update(|e| e.cancelled = true);
+            return;
+        }
+        match self.bentobox.block_break(&world_name, pos) {
+            BreakOutcome::Allow => {}
+            BreakOutcome::Cancel => {
+                let _ = event.update(|e| e.cancelled = true);
+            }
+            BreakOutcome::Replace(new) => {
+                // Do the whole break ourselves so there is never a tick with no block:
+                // work out the drops, cancel the vanilla break, place the new block at once.
+                let world = &data.target_world;
+                let mut drops = Vec::new();
+                if new.lift_drops && data.should_drop {
+                    let tool = data.player.as_ref().and_then(|p| p.get_item_in_hand(Hand::Right));
+                    let entity = data.player.as_ref().map(|p| p.as_entity());
+                    drops = world.get_block_drops(data.block_pos, tool, entity).await;
+                }
+                let _ = event.update(|e| e.cancelled = true);
+                let flags = BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS | BlockFlags::FORCE_STATE;
+                if !world.set_block_by_name(data.block_pos, new.block.clone(), flags).await {
+                    error!("unknown magic block {}", new.block);
+                }
+                if !new.contents.is_empty() {
+                    fill_container(world, data.block_pos, &new.contents).await;
+                }
+                let on_top = (f64::from(pos.x) + 0.5, f64::from(pos.y) + 1.0, f64::from(pos.z) + 0.5);
+                if let Some(id) = &new.spawn {
+                    match entity_types::entity_type(id) {
+                        Some(kind) => {
+                            world.spawn_entity(kind, on_top).await;
+                        }
+                        None => warn!("unknown mob {id} in a phase file"),
+                    }
+                }
+                if let (Some(title), Some(player)) = (&new.title, &data.player) {
+                    player.show_title(text(title));
+                }
+                if let Some(player) = &data.player {
+                    player.damage_held_item(1).await;
+                }
+                // Drop the items a tick later, well above the block and moving up. Dropped in
+                // the same tick they often ended up under the new block on the client.
+                let exp = data.exp;
+                let host = data.block_pos;
+                let fixed = self.bentobox.is_fixed_block(&world_name, pos);
+                scheduler::schedule_delayed_task(1, move |server| async move {
+                    let Some(world) = server.get_world_by_name(&world_name) else { return };
+                    // Safety net: if the new block has gone already (sand that fell before
+                    // we could stop it), put something solid there.
+                    if fixed && world.get_block(host).name.ends_with("air") {
+                        let flags = BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS;
+                        world.set_block_by_name(host, "minecraft:stone".into(), flags).await;
+                    }
+                    let above = (f64::from(pos.x) + 0.5, f64::from(pos.y) + 1.5, f64::from(pos.z) + 0.5);
+                    for item in drops {
+                        world.drop_item(above, item).await.set_velocity((0.0, 0.2, 0.0));
+                    }
+                    if exp > 0 {
+                        world.spawn_experience_orb(above, exp).await;
+                    }
+                });
+            }
+        }
+    }
+}
+
+fn pos_of(p: HostPos) -> BlockPos {
+    BlockPos::new(p.x, p.y, p.z)
+}
+
+/// Asks the core whether `player` may do what `flag` guards at `pos`. Operators may.
+fn check<G: GameMode>(bentobox: &BentoBox<G>, player: &Player, world: &str, pos: BlockPos, flag: Flag) -> Result<(), String> {
+    let bypass = !matches!(player.get_permission_level(), PermissionLevel::Zero | PermissionLevel::One);
+    bentobox.check(world, pos, &PlayerId(player.get_id().to_string()), bypass, flag)
+}
+
+/// One handler type for every protection event; each event gets its own impl.
+struct Protection<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+}
+
+impl<G: GameMode> Protection<G> {
+    /// Returns true, after telling the player, if the action must be stopped.
+    fn refused(&self, player: &Player, world: &str, pos: HostPos, flag: Flag) -> bool {
+        match check(&self.bentobox, player, world, pos_of(pos), flag) {
+            Ok(()) => false,
+            Err(message) => {
+                player.show_actionbar(text(&message));
+                true
+            }
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<BlockPlaceEvent> for Protection<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, BlockPlaceEvent>) {
+        let Ok(data) = event.get() else { return };
+        // This event carries no world; the player is in the world they are building in.
+        let world = data.player.get_world().get_name();
+        if !data.cancelled && self.refused(&data.player, &world, data.block_pos, Flag::PlaceBlocks) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<PlayerBucketEmptyEvent> for Protection<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerBucketEmptyEvent>) {
+        let Ok(data) = event.get() else { return };
+        if !data.cancelled && self.refused(&data.player, &data.target_world.get_name(), data.block_pos, Flag::Bucket) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<PlayerBucketFillEvent> for Protection<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerBucketFillEvent>) {
+        let Ok(data) = event.get() else { return };
+        if !data.cancelled && self.refused(&data.player, &data.target_world.get_name(), data.block_pos, Flag::Bucket) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<PlayerInteractEvent> for Protection<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerInteractEvent>) {
+        let Ok(data) = event.get() else { return };
+        let (Some(pos), InteractAction::RightClickBlock) = (data.clicked_pos, data.action) else { return };
+        let Some(flag) = Flag::for_use_of(&data.block) else { return };
+        let world = data.player.get_world().get_name();
+        if !data.cancelled && self.refused(&data.player, &world, pos, flag) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+/// Explosions leave fixed blocks (the magic block) standing.
+macro_rules! keep_fixed_blocks_in_explosion {
+    ($event:ty) => {
+        impl<G: GameMode> EventHandler<$event> for Protection<G> {
+            async fn handle(&self, _server: Server, event: EventRef<'_, $event>) {
+                let Ok(data) = event.get() else { return };
+                let world = data.target_world.get_name();
+                let mut blocks: Vec<BlockPos> = data.affected_blocks.iter().copied().map(pos_of).collect();
+                if !data.cancelled && self.bentobox.remove_fixed_blocks(&world, &mut blocks) {
+                    let keep: Vec<HostPos> = blocks.into_iter().map(host_pos).collect();
+                    let _ = event.update(move |e| e.affected_blocks = keep);
+                }
+            }
+        }
+    };
+}
+keep_fixed_blocks_in_explosion!(BlockExplodeEvent);
+keep_fixed_blocks_in_explosion!(EntityExplodeEvent);
+
+/// A piston that would move a fixed block does not move at all.
+macro_rules! stop_piston_moving_fixed_blocks {
+    ($event:ty) => {
+        impl<G: GameMode> EventHandler<$event> for Protection<G> {
+            async fn handle(&self, _server: Server, event: EventRef<'_, $event>) {
+                let Ok(data) = event.get() else { return };
+                let world = data.target_world.get_name();
+                let mut blocks: Vec<BlockPos> = data.blocks.iter().copied().map(pos_of).collect();
+                if !data.cancelled && self.bentobox.remove_fixed_blocks(&world, &mut blocks) {
+                    let _ = event.update(|e| e.cancelled = true);
+                }
+            }
+        }
+    };
+}
+stop_piston_moving_fixed_blocks!(BlockPistonExtendEvent);
+stop_piston_moving_fixed_blocks!(BlockPistonRetractEvent);
+
+/// Stops fixed blocks (the magic block) reacting to block updates, e.g. sand starting to fall.
+struct PhysicsHandler<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+}
+
+impl<G: GameMode> EventHandler<BlockPhysicsEvent> for PhysicsHandler<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, BlockPhysicsEvent>) {
+        let Ok(data) = event.get() else { return };
+        let pos = BlockPos::new(data.block_pos.x, data.block_pos.y, data.block_pos.z);
+        if !data.cancelled && self.bentobox.is_fixed_block(&data.target_world.get_name(), pos) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+/// Stops entities changing fixed blocks, e.g. a block turning into a falling block.
+struct ChangeBlockHandler<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+}
+
+impl<G: GameMode> EventHandler<EntityChangeBlockEvent> for ChangeBlockHandler<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, EntityChangeBlockEvent>) {
+        let Ok(data) = event.get() else { return };
+        // This event carries no world, so the position is checked against the game world.
+        let world = self.bentobox.game_mode.settings().world_name.clone();
+        let pos = BlockPos::new(data.block_pos.x, data.block_pos.y, data.block_pos.z);
+        if !data.cancelled && self.bentobox.is_fixed_block(&world, pos) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+/// Sends players who die in the game world back to their island.
+///
+/// A player who dies respawns in the world they died in unless their respawn point is in
+/// another dimension, so only the position needs changing. Pumpkin applies changes to this
+/// event; `PlayerRespawnEvent` is notify-only.
+struct RespawnHandler<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+}
+
+impl<G: GameMode> EventHandler<PlayerSpawnLocationEvent> for RespawnHandler<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerSpawnLocationEvent>) {
+        let Ok(data) = event.get() else { return };
+        // Only deaths: the event also fires when a living player comes back from the End.
+        if data.cancelled || data.player.get_health() > 0.0 {
+            return;
+        }
+        let id = PlayerId(data.player.get_id().to_string());
+        let died_in = data.player.get_world().get_name();
+        if let Some((_, pos)) = self.bentobox.respawn_point(&died_in, &id) {
+            let _ = event.update(move |e| e.spawn_pos = (pos[0], pos[1], pos[2]));
+        }
+    }
+}
+
+/// Puts items in the container block at `pos`, if there is one.
+async fn fill_container(world: &World, pos: HostPos, items: &[ChestItem]) {
+    use pumpkin_plugin_api::block_entity::BlockEntityType;
+    let container = match world.get_block_entity(pos) {
+        Some(BlockEntityType::ChestBlockEntity(chest)) => chest.get_container(),
+        Some(BlockEntityType::TrappedChestBlockEntity(chest)) => chest.get_container(),
+        Some(BlockEntityType::BarrelBlockEntity(barrel)) => barrel.get_container(),
+        _ => {
+            warn!("no container at {},{},{} to fill", pos.x, pos.y, pos.z);
+            return;
+        }
+    };
+    let inventory = container.get_inventory();
+    let size = inventory.get_size();
+    for item in items.iter().filter(|i| i.slot < size) {
+        let stack = pumpkin_plugin_api::ItemStack::new(&item.item, item.count);
+        inventory.set_item(item.slot, Some(stack)).await;
+    }
+}

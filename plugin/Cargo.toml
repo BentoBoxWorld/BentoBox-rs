@@ -1,0 +1,19 @@
+[package]
+name = "bentobox-plugin"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "The BentoBox plugin for Pumpkin (bentobox.wasm)"
+
+[lib]
+name = "bentobox"
+crate-type = ["cdylib"]
+
+[features]
+default = ["oneblock"]
+oneblock = ["dep:bentobox-oneblock"]
+
+[dependencies]
+bentobox-pumpkin.workspace = true
+bentobox-oneblock = { workspace = true, optional = true }

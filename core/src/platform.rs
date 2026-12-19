@@ -1,0 +1,84 @@
+//! What the core needs from the server. The adapter implements these; tests use fakes.
+//!
+//! Methods that take server time are `async`. Their futures are not `Send`: a plugin runs
+//! on one thread. Never hold a lock across an `.await`, because callbacks can overlap.
+//! Never wait for a later tick inside a callback: use [`Platform::run_later`].
+
+use std::future::Future;
+use std::pin::Pin;
+
+use crate::types::{BlockPos, PlayerId};
+
+/// An error reported by the server side.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlatformError(pub String);
+
+impl std::fmt::Display for PlatformError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PlatformError {}
+
+/// Access to one world.
+#[allow(async_fn_in_trait)]
+pub trait WorldAccess {
+    /// Asks the server to load (generating if needed) every chunk from `min` to `max`
+    /// inclusive, in chunk coordinates, and to keep them loaded until
+    /// [`release_chunks`](Self::release_chunks). This only asks: the chunks arrive on a
+    /// later tick, after the current callback has returned.
+    fn request_chunks(&self, min: (i32, i32), max: (i32, i32));
+
+    /// True when every chunk in the range is loaded. Block writes to chunks that are not
+    /// loaded are lost, so check this before building.
+    fn chunks_loaded(&self, min: (i32, i32), max: (i32, i32)) -> bool;
+
+    /// Lets chunks held by [`request_chunks`](Self::request_chunks) unload again.
+    fn release_chunks(&self, min: (i32, i32), max: (i32, i32));
+
+    /// Sets a block by name, e.g. `minecraft:grass_block`, in its default state.
+    async fn set_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError>;
+
+    /// The name of the block at `pos`.
+    fn get_block(&self, pos: BlockPos) -> String;
+
+    /// Sets the time of day in ticks (1000 is morning). Platforms without it do nothing.
+    fn set_time_of_day(&self, _ticks: u64) {}
+}
+
+/// An online player.
+pub trait PlayerHandle {
+    fn id(&self) -> PlayerId;
+    fn name(&self) -> String;
+    /// Sends a chat message. `&` colour codes are allowed.
+    fn send_message(&self, message: &str);
+}
+
+/// Work to run later in a callback of its own. It is given a fresh platform.
+pub type Task<P> = Box<dyn FnOnce(P) -> Pin<Box<dyn Future<Output = ()>>> + Send>;
+
+/// The server as a whole.
+#[allow(async_fn_in_trait)]
+pub trait Platform: Sized + 'static {
+    type World: WorldAccess;
+    type Player: PlayerHandle;
+
+    fn world(&self, name: &str) -> Option<Self::World>;
+
+    /// The player, if they are online.
+    fn player(&self, id: &PlayerId) -> Option<Self::Player>;
+
+    async fn teleport(&self, player: &Self::Player, world: &str, pos: [f64; 3]) -> Result<(), PlatformError>;
+
+    /// Milliseconds since the Unix epoch.
+    fn now_ms(&self) -> u64;
+
+    /// Runs `task` after `ticks` server ticks, in a new callback.
+    ///
+    /// Anything that must wait for the server (a chunk to load, a block to finish
+    /// breaking) has to be done this way. The server cannot call back into the plugin
+    /// while one of the plugin's callbacks is still waiting, so waiting inside a callback
+    /// locks the plugin up.
+    fn run_later(&self, ticks: u64, task: Task<Self>);
+}

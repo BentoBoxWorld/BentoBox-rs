@@ -1,0 +1,30 @@
+//! BentoBox-rs core: islands, grid, ranks, storage and locales.
+//!
+//! This crate knows nothing about Pumpkin. The server is reached only through the traits
+//! in [`platform`], which the adapter crate implements and tests replace with fakes.
+
+pub mod bentobox;
+pub mod flags;
+pub mod gamemode;
+pub mod grid;
+pub mod island;
+pub mod islands_manager;
+pub mod locale;
+pub mod platform;
+pub mod ranks;
+pub mod storage;
+pub mod types;
+
+#[cfg(test)]
+mod tests;
+
+pub use bentobox::BentoBox;
+pub use flags::Flag;
+pub use gamemode::{BreakOutcome, ChestItem, Env, GameMode, Replacement, WorldSettings};
+pub use island::Island;
+pub use islands_manager::IslandsManager;
+pub use locale::Locale;
+pub use platform::{Platform, PlatformError, PlayerHandle, Task, WorldAccess};
+pub use ranks::RanksManager;
+pub use storage::{JsonFileStorage, MemoryStorage, Storage};
+pub use types::{BlockPos, PlayerId};

@@ -1,0 +1,167 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::island::Island;
+use crate::platform::{PlatformError, WorldAccess};
+use crate::storage::Storage;
+use crate::types::BlockPos;
+
+/// The world settings every game mode has. Names follow Java BentoBox's config.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct WorldSettings {
+    pub friendly_name: String,
+    pub world_name: String,
+    /// Half the gap between island centres; centres are twice this apart.
+    pub distance_between_islands: i32,
+    pub protection_range: i32,
+    pub start_x: i32,
+    pub start_z: i32,
+    pub island_height: i32,
+    /// Player command and its aliases, e.g. `["ob", "oneblock"]`.
+    pub player_command_aliases: Vec<String>,
+    pub admin_command_aliases: Vec<String>,
+}
+
+impl Default for WorldSettings {
+    fn default() -> Self {
+        Self {
+            friendly_name: "BentoBox".into(),
+            world_name: "bentobox_world".into(),
+            distance_between_islands: 400,
+            protection_range: 50,
+            start_x: 0,
+            start_z: 0,
+            island_height: 120,
+            player_command_aliases: vec!["island".into()],
+            admin_command_aliases: vec!["bbox".into()],
+        }
+    }
+}
+
+/// What a game mode is given when it loads.
+pub struct Env {
+    /// The plugin's data folder.
+    pub data_dir: PathBuf,
+    pub storage: Arc<dyn Storage>,
+    /// The server's Minecraft version, e.g. `26.4`.
+    pub minecraft_version: String,
+}
+
+/// One stack of items in a container.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChestItem {
+    pub slot: u32,
+    /// Item id, e.g. `minecraft:oak_fence`.
+    pub item: String,
+    pub count: u8,
+}
+
+/// A block that takes the place of a broken one, and what comes with it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Replacement {
+    /// Block id, e.g. `minecraft:stone`.
+    pub block: String,
+    /// Put the old block's drops on top of the new block.
+    pub lift_drops: bool,
+    /// Items to put in the new block, when it is a container.
+    pub contents: Vec<ChestItem>,
+    /// Entity id to spawn on top of the new block.
+    pub spawn: Option<String>,
+    /// Title to show the player who broke the block. `&` colour codes are allowed.
+    pub title: Option<String>,
+}
+
+/// What should happen to a block break.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BreakOutcome {
+    /// Let the break happen as normal.
+    Allow,
+    /// Stop the break.
+    Cancel,
+    /// Put a new block in its place in the same tick, so a player standing on it does
+    /// not fall.
+    Replace(Replacement),
+}
+
+/// A game mode: it owns a world and decides what an island is.
+#[allow(async_fn_in_trait)]
+pub trait GameMode: Send + Sync + Sized + 'static {
+    /// The game mode's name, e.g. `OneBlock`. Used in island ids and permissions.
+    fn name(&self) -> &str;
+
+    fn settings(&self) -> &WorldSettings;
+
+    /// Loads config and saved state.
+    fn load(env: &Env) -> Result<Self, String>;
+
+    /// Builds a new island's blocks. The island's centre chunk is loaded.
+    async fn create_island<W: WorldAccess>(&self, world: &W, island: &Island) -> Result<(), PlatformError>;
+
+    /// Where a player lands when they go to the island and it has no home set.
+    fn spawn_point(&self, island: &Island) -> [f64; 3] {
+        let c = island.center;
+        [f64::from(c.x) + 0.5, f64::from(c.y) + 1.0, f64::from(c.z) + 0.5]
+    }
+
+    /// True if the block at `pos` must never move or change by itself: it must not fall,
+    /// be pushed by a piston or be blown up.
+    fn is_fixed_block(&self, _island: &Island, _pos: BlockPos) -> bool {
+        false
+    }
+
+    /// Problems found while loading that an admin should see in the log.
+    fn load_warnings(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Called when a block is broken on one of this game mode's islands.
+    fn on_block_break(&self, _island: &Island, _pos: BlockPos) -> BreakOutcome {
+        BreakOutcome::Allow
+    }
+}
+
+fn overlay(base: &mut toml::Value, over: toml::Value) {
+    match (base, over) {
+        (toml::Value::Table(base), toml::Value::Table(over)) => {
+            for (key, value) in over {
+                match base.get_mut(&key) {
+                    Some(slot) => overlay(slot, value),
+                    None => {
+                        base.insert(key, value);
+                    }
+                }
+            }
+        }
+        (slot, value) => *slot = value,
+    }
+}
+
+/// Parses TOML config text on top of `T::default()`, so a file may leave settings out.
+pub fn parse_config<T: Serialize + DeserializeOwned + Default>(text: &str) -> Result<T, String> {
+    let mut merged = toml::Value::try_from(T::default()).map_err(|e| e.to_string())?;
+    overlay(&mut merged, toml::from_str(text).map_err(|e| e.to_string())?);
+    merged.try_into().map_err(|e| e.to_string())
+}
+
+/// Loads a TOML config file. If the file does not exist it is written with the defaults,
+/// so admins have something to edit.
+pub fn load_config<T: Serialize + DeserializeOwned + Default>(path: &Path) -> Result<T, String> {
+    let in_file = |e: String| format!("{}: {e}", path.display());
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse_config(&text).map_err(in_file),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let config = T::default();
+            let text = toml::to_string_pretty(&config).map_err(|e| in_file(e.to_string()))?;
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| in_file(e.to_string()))?;
+            }
+            std::fs::write(path, text).map_err(|e| in_file(e.to_string()))?;
+            Ok(config)
+        }
+        Err(e) => Err(in_file(e.to_string())),
+    }
+}

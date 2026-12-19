@@ -1,0 +1,65 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::ranks::RanksManager;
+use crate::types::{BlockPos, PlayerId};
+
+/// One island. Field names follow Java BentoBox's JSON where they have an equivalent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Island {
+    pub unique_id: String,
+    /// Name of the game mode that owns this island, e.g. `OneBlock`.
+    pub game_mode: String,
+    pub world: String,
+    pub owner: Option<PlayerId>,
+    /// Every player with a rank on this island, the owner included.
+    #[serde(default)]
+    pub members: BTreeMap<PlayerId, i32>,
+    pub center: BlockPos,
+    /// Half the side of the island's grid square (the island distance).
+    pub range: i32,
+    /// Half the side of the protected square around the centre.
+    pub protection_range: i32,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub created_date: u64,
+    /// Named homes as `[x, y, z]`. The default home has the empty name.
+    #[serde(default)]
+    pub homes: BTreeMap<String, [f64; 3]>,
+    /// Lowest rank allowed per flag id, where the island differs from the default.
+    #[serde(default)]
+    pub flags: BTreeMap<String, i32>,
+}
+
+impl Island {
+    /// True if the column is inside this island's grid square.
+    pub fn in_island_space(&self, x: i32, z: i32) -> bool {
+        (x - self.center.x).abs() < self.range && (z - self.center.z).abs() < self.range
+    }
+
+    /// True if the column is inside the protected area.
+    pub fn on_island(&self, x: i32, z: i32) -> bool {
+        (x - self.center.x).abs() <= self.protection_range
+            && (z - self.center.z).abs() <= self.protection_range
+    }
+
+    /// The player's rank here. Players with no entry are visitors.
+    pub fn rank_of(&self, player: &PlayerId) -> i32 {
+        self.members.get(player).copied().unwrap_or(RanksManager::VISITOR_RANK)
+    }
+
+    /// True if `player` may do what `flag` guards here.
+    pub fn is_allowed(&self, player: &PlayerId, flag: crate::flags::Flag) -> bool {
+        let needed = self.flags.get(flag.id()).copied().unwrap_or_else(|| flag.default_rank());
+        self.rank_of(player) >= needed
+    }
+
+    /// True for the owner and team members (member rank and above).
+    pub fn is_team_member(&self, player: &PlayerId) -> bool {
+        self.rank_of(player) >= RanksManager::MEMBER_RANK
+    }
+}

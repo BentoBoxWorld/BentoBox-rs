@@ -1,0 +1,428 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::pin;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
+
+use crate::*;
+
+/// Runs a future that never really waits (all fakes are ready at once).
+pub fn block_on<F: Future>(f: F) -> F::Output {
+    let mut f = pin!(f);
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct FakeWorld {
+    blocks: Rc<RefCell<HashMap<BlockPos, String>>>,
+    requested: Rc<RefCell<Vec<(i32, i32)>>>,
+    loaded: Rc<RefCell<Vec<(i32, i32)>>>,
+    /// When set, requested chunks never arrive.
+    never_loads: bool,
+}
+
+impl WorldAccess for FakeWorld {
+    fn request_chunks(&self, min: (i32, i32), _max: (i32, i32)) {
+        self.requested.borrow_mut().push(min);
+    }
+    fn chunks_loaded(&self, min: (i32, i32), _max: (i32, i32)) -> bool {
+        self.loaded.borrow().contains(&min)
+    }
+    fn release_chunks(&self, min: (i32, i32), _max: (i32, i32)) {
+        self.requested.borrow_mut().retain(|c| *c != min);
+        self.loaded.borrow_mut().retain(|c| *c != min);
+    }
+    async fn set_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
+        if !self.loaded.borrow().contains(&(pos.x >> 4, pos.z >> 4)) {
+            return Err(PlatformError("write to unloaded chunk".into()));
+        }
+        self.blocks.borrow_mut().insert(pos, block.to_string());
+        Ok(())
+    }
+    fn get_block(&self, pos: BlockPos) -> String {
+        self.blocks.borrow().get(&pos).cloned().unwrap_or_else(|| "minecraft:air".into())
+    }
+}
+
+#[derive(Clone, Default)]
+struct FakePlayer {
+    id: &'static str,
+    messages: Rc<RefCell<Vec<String>>>,
+    at: Rc<RefCell<Option<(String, [f64; 3])>>>,
+}
+
+impl FakePlayer {
+    fn named(id: &'static str) -> Self {
+        Self { id, ..Default::default() }
+    }
+    fn last_message(&self) -> String {
+        self.messages.borrow().last().cloned().unwrap_or_default()
+    }
+}
+
+impl PlayerHandle for FakePlayer {
+    fn id(&self) -> PlayerId {
+        PlayerId(self.id.into())
+    }
+    fn name(&self) -> String {
+        self.id.into()
+    }
+    fn send_message(&self, message: &str) {
+        self.messages.borrow_mut().push(message.into());
+    }
+}
+
+#[derive(Clone, Default)]
+struct FakePlatform {
+    world: Option<FakeWorld>,
+    online: Rc<RefCell<Vec<FakePlayer>>>,
+    tasks: Rc<RefCell<Vec<Task<FakePlatform>>>>,
+}
+
+impl FakePlatform {
+    fn with_world(world: FakeWorld) -> Self {
+        Self { world: Some(world), ..Default::default() }
+    }
+
+    fn join(&self, id: &'static str) -> FakePlayer {
+        let player = FakePlayer::named(id);
+        self.online.borrow_mut().push(player.clone());
+        player
+    }
+
+    /// Plays server ticks until no scheduled work is left. Requested chunks arrive at the
+    /// start of each tick, between callbacks, as on the real server.
+    fn run_ticks(&self) -> u32 {
+        let mut ticks = 0;
+        loop {
+            if let Some(world) = self.world.as_ref().filter(|w| !w.never_loads) {
+                let requested = world.requested.borrow().clone();
+                world.loaded.borrow_mut().extend(requested);
+            }
+            let due = std::mem::take(&mut *self.tasks.borrow_mut());
+            if due.is_empty() {
+                return ticks;
+            }
+            for task in due {
+                block_on(task(self.clone()));
+            }
+            ticks += 1;
+            assert!(ticks < 1000, "scheduled work never finished");
+        }
+    }
+}
+
+impl Platform for FakePlatform {
+    type World = FakeWorld;
+    type Player = FakePlayer;
+    fn world(&self, _name: &str) -> Option<FakeWorld> {
+        self.world.clone()
+    }
+    fn player(&self, id: &PlayerId) -> Option<FakePlayer> {
+        self.online.borrow().iter().find(|p| p.id == id.0).cloned()
+    }
+    async fn teleport(&self, player: &FakePlayer, world: &str, pos: [f64; 3]) -> Result<(), PlatformError> {
+        *player.at.borrow_mut() = Some((world.into(), pos));
+        Ok(())
+    }
+    fn now_ms(&self) -> u64 {
+        1_800_000_000_000
+    }
+    fn run_later(&self, _ticks: u64, task: Task<Self>) {
+        self.tasks.borrow_mut().push(task);
+    }
+}
+
+/// A game mode that puts one bedrock block at the island centre.
+struct TestMode(WorldSettings);
+
+impl GameMode for TestMode {
+    fn name(&self) -> &str {
+        "Test"
+    }
+    fn settings(&self) -> &WorldSettings {
+        &self.0
+    }
+    fn load(_env: &Env) -> Result<Self, String> {
+        Ok(Self(WorldSettings { world_name: "test_world".into(), ..Default::default() }))
+    }
+    async fn create_island<W: WorldAccess>(&self, world: &W, island: &Island) -> Result<(), PlatformError> {
+        world.set_block(island.center, "minecraft:bedrock").await
+    }
+    fn on_block_break(&self, island: &Island, pos: BlockPos) -> BreakOutcome {
+        if pos == island.center { BreakOutcome::Cancel } else { BreakOutcome::Allow }
+    }
+    fn is_fixed_block(&self, island: &Island, pos: BlockPos) -> bool {
+        pos == island.center
+    }
+}
+
+fn env(storage: Arc<MemoryStorage>) -> Env {
+    Env { data_dir: "unused".into(), storage, minecraft_version: "26.4".into() }
+}
+
+#[test]
+fn grid_spirals_outwards_without_repeats() {
+    let mut seen = std::collections::HashSet::new();
+    let mut at = (0, 0);
+    seen.insert(at);
+    for _ in 0..200 {
+        at = grid::next_grid_location(at, 800);
+        assert!(seen.insert(at), "{at:?} handed out twice");
+        assert_eq!((at.0 % 800, at.1 % 800), (0, 0));
+    }
+    // 201 positions fit inside the 15x15 ring (225 squares) around the start.
+    assert!(seen.iter().all(|(x, z)| x.abs() <= 7 * 800 && z.abs() <= 7 * 800));
+}
+
+#[test]
+fn center_for_snaps_to_the_grid_square() {
+    assert_eq!(grid::center_for(0, 0, 800, (0, 0)), (0, 0));
+    assert_eq!(grid::center_for(399, -400, 800, (0, 0)), (0, 0));
+    assert_eq!(grid::center_for(400, -401, 800, (0, 0)), (800, -800));
+    assert_eq!(grid::center_for(110, 90, 800, (100, 100)), (100, 100));
+}
+
+fn bentobox(storage: Arc<MemoryStorage>) -> Arc<BentoBox<TestMode>> {
+    Arc::new(BentoBox::load(&env(storage)).unwrap())
+}
+
+#[test]
+fn first_use_creates_an_island_and_second_use_goes_home() {
+    let storage = Arc::new(MemoryStorage::default());
+    let bb = bentobox(storage.clone());
+    let world = FakeWorld::default();
+    let platform = FakePlatform::with_world(world.clone());
+    let alice = platform.join("alice");
+
+    bb.island_command(&platform, &alice);
+    // The command itself must not build or teleport: the chunk is not there yet.
+    assert!(alice.at.borrow().is_none());
+    assert_eq!(world.get_block(BlockPos::new(0, 120, 0)), "minecraft:air");
+    platform.run_ticks();
+    assert_eq!(world.get_block(BlockPos::new(0, 120, 0)), "minecraft:bedrock");
+    assert_eq!(*alice.at.borrow(), Some(("test_world".to_string(), [0.5, 121.0, 0.5])));
+    assert!(world.loaded.borrow().is_empty(), "chunks are released afterwards");
+    assert_eq!(bb.islands.lock().unwrap().len(), 1);
+
+    bb.island_command(&platform, &alice);
+    platform.run_ticks();
+    assert_eq!(bb.islands.lock().unwrap().len(), 1, "no second island");
+    assert!(alice.last_message().contains("Teleporting"));
+
+    // A second player gets the next grid square.
+    let bob = platform.join("bob");
+    bb.island_command(&platform, &bob);
+    platform.run_ticks();
+    assert_eq!(bob.at.borrow().as_ref().unwrap().1, [0.5, 121.0, 800.5]);
+
+    // Everything survives a restart.
+    let reloaded = bentobox(storage);
+    let islands = reloaded.islands.lock().unwrap();
+    assert_eq!(islands.len(), 2);
+    let settings = reloaded.game_mode.settings();
+    let found = islands.island_at("test_world", 30, 790, settings).unwrap();
+    assert_eq!(found.owner, Some(PlayerId("bob".into())));
+    assert!(islands.island_at("test_world", 800, 0, settings).is_none());
+}
+
+#[test]
+fn a_second_command_while_the_first_is_working_is_refused() {
+    let bb = bentobox(Arc::new(MemoryStorage::default()));
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let alice = platform.join("alice");
+    bb.island_command(&platform, &alice);
+    bb.island_command(&platform, &alice);
+    assert!(alice.last_message().contains("still working"));
+    platform.run_ticks();
+    assert_eq!(bb.islands.lock().unwrap().len(), 1);
+    // Once it has finished the command works again.
+    bb.island_command(&platform, &alice);
+    platform.run_ticks();
+    assert!(alice.last_message().contains("Teleporting"));
+}
+
+#[test]
+fn a_chunk_that_never_loads_leaves_no_island_behind() {
+    let bb = bentobox(Arc::new(MemoryStorage::default()));
+    let stuck = FakeWorld { never_loads: true, ..Default::default() };
+    let platform = FakePlatform::with_world(stuck.clone());
+    let alice = platform.join("alice");
+    bb.island_command(&platform, &alice);
+    let ticks = platform.run_ticks();
+    assert_eq!(ticks, 201, "gives up after 200 retries");
+    assert!(bb.islands.lock().unwrap().is_empty());
+    assert!(alice.at.borrow().is_none());
+    assert!(alice.last_message().contains("did not load within 10 seconds"));
+    assert!(stuck.requested.borrow().is_empty(), "the chunk request is dropped");
+
+    // The grid position is free again: the next try gets the first square.
+    let platform = FakePlatform { world: Some(FakeWorld::default()), online: platform.online.clone(), ..Default::default() };
+    bb.island_command(&platform, &alice);
+    platform.run_ticks();
+    assert_eq!(alice.at.borrow().as_ref().unwrap().1, [0.5, 121.0, 0.5]);
+}
+
+#[test]
+fn the_island_is_still_built_if_the_player_logs_out_while_waiting() {
+    let bb = bentobox(Arc::new(MemoryStorage::default()));
+    let world = FakeWorld::default();
+    let platform = FakePlatform::with_world(world.clone());
+    let alice = platform.join("alice");
+    bb.island_command(&platform, &alice);
+    platform.online.borrow_mut().clear();
+    platform.run_ticks();
+    assert_eq!(world.get_block(BlockPos::new(0, 120, 0)), "minecraft:bedrock");
+    assert_eq!(bb.islands.lock().unwrap().len(), 1);
+    assert!(alice.at.borrow().is_none());
+}
+
+#[test]
+fn missing_world_is_reported() {
+    let bb = bentobox(Arc::new(MemoryStorage::default()));
+    let platform = FakePlatform::default();
+    let alice = platform.join("alice");
+    bb.island_command(&platform, &alice);
+    assert!(alice.messages.borrow()[0].contains("world is not available"));
+}
+
+#[test]
+fn block_break_goes_to_the_game_mode_only_on_its_islands() {
+    let bb = bentobox(Arc::new(MemoryStorage::default()));
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let alice = platform.join("alice");
+    bb.island_command(&platform, &alice);
+    platform.run_ticks();
+    assert_eq!(bb.block_break("test_world", BlockPos::new(0, 120, 0)), BreakOutcome::Cancel);
+    assert_eq!(bb.block_break("test_world", BlockPos::new(1, 120, 0)), BreakOutcome::Allow);
+    assert_eq!(bb.block_break("world", BlockPos::new(0, 120, 0)), BreakOutcome::Allow);
+    assert_eq!(bb.block_break("test_world", BlockPos::new(800, 120, 0)), BreakOutcome::Allow);
+}
+
+#[test]
+fn players_respawn_on_their_island_only_after_dying_in_the_game_world() {
+    let bb = bentobox(Arc::new(MemoryStorage::default()));
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let alice = platform.join("alice");
+    bb.island_command(&platform, &alice);
+    platform.run_ticks();
+    let id = PlayerId("alice".into());
+    assert_eq!(bb.respawn_point("test_world", &id), Some(("test_world".to_string(), [0.5, 121.0, 0.5])));
+    assert_eq!(bb.respawn_point("world", &id), None);
+    assert_eq!(bb.respawn_point("test_world", &PlayerId("bob".into())), None);
+}
+
+#[test]
+fn fixed_blocks_are_reported_only_on_islands_in_the_game_world() {
+    let bb = bentobox(Arc::new(MemoryStorage::default()));
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let alice = platform.join("alice");
+    bb.island_command(&platform, &alice);
+    platform.run_ticks();
+    assert!(bb.is_fixed_block("test_world", BlockPos::new(0, 120, 0)));
+    assert!(!bb.is_fixed_block("test_world", BlockPos::new(0, 121, 0)));
+    assert!(!bb.is_fixed_block("world", BlockPos::new(0, 120, 0)));
+    assert!(!bb.is_fixed_block("test_world", BlockPos::new(800, 120, 0)));
+}
+
+#[test]
+fn protection_follows_rank_flag_and_area() {
+    use crate::{Flag, RanksManager};
+    let bb = bentobox(Arc::new(MemoryStorage::default()));
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let alice = platform.join("alice");
+    bb.island_command(&platform, &alice);
+    platform.run_ticks();
+    let (alice, bob) = (PlayerId("alice".into()), PlayerId("bob".into()));
+    let on = BlockPos::new(5, 120, -5);
+    let w = "test_world";
+
+    assert_eq!(bb.check(w, on, &alice, false, Flag::BreakBlocks), Ok(()));
+    let refused = bb.check(w, on, &bob, false, Flag::BreakBlocks).unwrap_err();
+    assert_eq!(refused, "&cIsland protected: breaking blocks is disabled.");
+    // Visitors may use crafting tables by default; operators may do anything.
+    assert_eq!(bb.check(w, on, &bob, false, Flag::CraftingTable), Ok(()));
+    assert_eq!(bb.check(w, on, &bob, true, Flag::BreakBlocks), Ok(()));
+    // Other worlds are not our business.
+    assert_eq!(bb.check("world", on, &bob, false, Flag::BreakBlocks), Ok(()));
+
+    // Outside the protected area nobody builds, not even the owner; nor where no island is.
+    let range = bb.game_mode.settings().protection_range;
+    assert_eq!(bb.check(w, BlockPos::new(range, 120, 0), &alice, false, Flag::PlaceBlocks), Ok(()));
+    assert!(bb.check(w, BlockPos::new(range + 1, 120, 0), &alice, false, Flag::PlaceBlocks).is_err());
+    assert!(bb.check(w, BlockPos::new(5000, 120, 0), &alice, false, Flag::PlaceBlocks).is_err());
+
+    // A trusted player and an island-specific flag setting.
+    {
+        let mut islands = bb.islands.lock().unwrap();
+        let mut island = islands.island_of("Test", &alice).unwrap().clone();
+        island.members.insert(bob.clone(), RanksManager::TRUSTED_RANK);
+        island.flags.insert(Flag::Door.id().into(), RanksManager::TRUSTED_RANK);
+        islands.save(island).unwrap();
+    }
+    assert_eq!(bb.check(w, on, &bob, false, Flag::Door), Ok(()));
+    assert!(bb.check(w, on, &bob, false, Flag::BreakBlocks).is_err());
+}
+
+#[test]
+fn blocks_map_to_the_flag_that_guards_their_use() {
+    use crate::Flag;
+    let flag = Flag::for_use_of;
+    assert_eq!(flag("minecraft:chest"), Some(Flag::Container));
+    assert_eq!(flag("minecraft:red_shulker_box"), Some(Flag::Container));
+    assert_eq!(flag("minecraft:oak_door"), Some(Flag::Door));
+    assert_eq!(flag("minecraft:oak_trapdoor"), Some(Flag::Trapdoor));
+    assert_eq!(flag("minecraft:spruce_fence_gate"), Some(Flag::Gate));
+    assert_eq!(flag("minecraft:stone_button"), Some(Flag::Button));
+    assert_eq!(flag("minecraft:white_bed"), Some(Flag::Bed));
+    assert_eq!(flag("minecraft:grass_block"), None);
+    assert_eq!(flag("minecraft:bedrock"), None);
+    let ids: std::collections::HashSet<_> = Flag::ALL.iter().map(|f| f.id()).collect();
+    assert_eq!(ids.len(), Flag::ALL.len());
+    let locale = crate::Locale::en_us();
+    for f in Flag::ALL {
+        let key = format!("protection.flags.{}.hint", f.id());
+        assert_ne!(locale.get(&key, &[]), key, "missing locale text");
+    }
+}
+
+#[test]
+fn fixed_blocks_are_taken_out_of_explosions_and_piston_moves() {
+    let bb = bentobox(Arc::new(MemoryStorage::default()));
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let alice = platform.join("alice");
+    bb.island_command(&platform, &alice);
+    platform.run_ticks();
+    let mut blocks = vec![BlockPos::new(0, 120, 0), BlockPos::new(1, 120, 0)];
+    assert!(bb.remove_fixed_blocks("test_world", &mut blocks));
+    assert_eq!(blocks, [BlockPos::new(1, 120, 0)]);
+    assert!(!bb.remove_fixed_blocks("test_world", &mut blocks));
+}
+
+#[test]
+fn json_file_storage_round_trips_and_rejects_bad_keys() {
+    let dir = std::env::temp_dir().join(format!("bentobox-core-test-{}", std::process::id()));
+    let s = JsonFileStorage::new(&dir);
+    s.write("Island", "a_1", "{\"x\":1}").unwrap();
+    assert_eq!(s.read("Island", "a_1").unwrap().as_deref(), Some("{\"x\":1}"));
+    assert_eq!(s.list("Island").unwrap(), vec!["a_1"]);
+    assert_eq!(s.read("Island", "nope").unwrap(), None);
+    assert!(s.write("Island", "../escape", "{}").is_err());
+    s.delete("Island", "a_1").unwrap();
+    assert!(s.list("Island").unwrap().is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn locale_fills_placeholders_and_shows_missing_keys() {
+    let l = Locale::en_us();
+    assert!(l.get("commands.island.create.done", &[("gamemode", "OneBlock")]).contains("OneBlock"));
+    assert_eq!(l.get("no.such.key", &[]), "no.such.key");
+}

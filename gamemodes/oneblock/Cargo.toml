@@ -1,0 +1,14 @@
+[package]
+name = "bentobox-oneblock"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "OneBlock game mode for BentoBox-rs"
+
+[dependencies]
+bentobox-core.workspace = true
+serde.workspace = true
+toml.workspace = true
+serde_yaml_ng.workspace = true
+include_dir.workspace = true
