@@ -30,6 +30,7 @@ struct FakeWorld {
     texts: Rc<RefCell<Vec<([f64; 3], String)>>>,
     biomes: Rc<RefCell<HashMap<BlockPos, String>>>,
     sounds: Rc<RefCell<Vec<String>>>,
+    particles: Rc<RefCell<Vec<([f64; 3], String)>>>,
 }
 
 impl WorldAccess for FakeWorld {
@@ -56,6 +57,9 @@ impl WorldAccess for FakeWorld {
     }
     fn remove_text(&self, at: [f64; 3]) {
         self.texts.borrow_mut().retain(|(pos, _)| *pos != at);
+    }
+    fn spawn_particles(&self, at: [f64; 3], particle: &str, _count: u32, _spread: [f64; 3], _speed: f32) {
+        self.particles.borrow_mut().push((at, particle.to_string()));
     }
     fn play_sound(&self, _at: [f64; 3], sound: &str, _volume: f32, _pitch: f32) {
         self.sounds.borrow_mut().push(sound.to_string());
@@ -185,8 +189,8 @@ impl Platform for FakePlatform {
     fn player_by_name(&self, name: &str) -> Option<FakePlayer> {
         self.online.borrow().iter().find(|p| p.id.eq_ignore_ascii_case(name)).cloned()
     }
-    fn player_names(&self) -> Vec<String> {
-        self.online.borrow().iter().map(|p| p.id.to_string()).collect()
+    fn online_players(&self) -> Vec<FakePlayer> {
+        self.online.borrow().clone()
     }
     async fn teleport(&self, player: &FakePlayer, world: &str, pos: [f64; 3]) -> Result<(), PlatformError> {
         *player.at.borrow_mut() = Some((world.into(), pos));
@@ -227,6 +231,11 @@ impl GameMode for TestMode {
     }
     async fn remove_island<W: WorldAccess>(&self, world: &W, island: &Island) {
         let _ = world.set_block(island.center, "minecraft:air").await;
+    }
+    fn on_island_ambient(&self, island: &Island) -> Vec<Effect> {
+        let c = island.center;
+        let at = [f64::from(c.x), f64::from(c.y), f64::from(c.z)];
+        vec![Effect::Particles { at, particle: "minecraft:enchant".into(), count: 1, spread: [0.0; 3], speed: 0.0 }]
     }
 }
 
@@ -834,6 +843,26 @@ fn starting_an_island_or_joining_a_team_sets_the_worlds_game_mode() {
     run(&bb, &platform, &bob, &["team", "accept"]);
     run(&bb, &platform, &bob, &["team", "accept"]);
     assert_eq!(*bob.game_mode.borrow(), "SURVIVAL");
+}
+
+#[test]
+fn ambient_effects_show_once_on_each_island_that_has_a_player_and_is_loaded() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let world = platform.world.clone().unwrap();
+    let center = |name: &str| bb.islands.lock().unwrap().island_of("Test", &PlayerId(name.into())).unwrap().center;
+    let (a, b) = (center("alice"), center("bob"));
+    // Both players stand on Alice's island; nobody is on Bob's.
+    *bob.at.borrow_mut() = alice.at.borrow().clone();
+    world.loaded.borrow_mut().push((a.x >> 4, a.z >> 4));
+    block_on(bb.ambient(&platform));
+    assert_eq!(*world.particles.borrow(), [([f64::from(a.x), f64::from(a.y), f64::from(a.z)], "minecraft:enchant".to_string())]);
+
+    // An island whose centre is not loaded is skipped, as is a player in another world.
+    world.particles.borrow_mut().clear();
+    *bob.at.borrow_mut() = Some(("test_world".into(), [f64::from(b.x), 121.0, f64::from(b.z)]));
+    *alice.at.borrow_mut() = Some(("world".into(), [f64::from(a.x), 121.0, f64::from(a.z)]));
+    block_on(bb.ambient(&platform));
+    assert!(world.particles.borrow().is_empty());
 }
 
 #[test]

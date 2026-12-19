@@ -29,6 +29,11 @@ pub struct Config {
     /// Players hear hostile mobs that are up to this many blocks away from appearing.
     /// 0 gives no warning; the most is 5.
     pub mob_warning: usize,
+    /// Particles that drift into the magic block all the time, so that it can be told
+    /// apart from other blocks. Empty for none.
+    pub magic_block_particle: String,
+    /// Particles that fly off the magic block when a player hits it. Empty for none.
+    pub magic_block_hit_particle: String,
     pub world: WorldSettings,
 }
 
@@ -39,6 +44,8 @@ impl Default for Config {
             hologram_offset: "0.5, 1.1, 0.5".into(),
             hologram_duration: 10,
             mob_warning: 5,
+            magic_block_particle: "minecraft:enchant".into(),
+            magic_block_hit_particle: "minecraft:electric_spark".into(),
             world: WorldSettings {
                 friendly_name: "OneBlock".into(),
                 world_name: "oneblock_world".into(),
@@ -259,6 +266,22 @@ impl GameMode for OneBlock {
         let mut effects: Vec<Effect> = self.hologram(island.center, &welcome).into_iter().collect();
         effects.extend(biome(island.center, first.and_then(|p| p.biome.as_ref())));
         effects
+    }
+
+    fn on_island_ambient(&self, island: &Island) -> Vec<Effect> {
+        // Glyphs drift into the magic block, as they do into an enchanting table.
+        let particle = self.config.magic_block_particle.clone();
+        let at = [f64::from(island.center.x) + 0.5, f64::from(island.center.y) + 1.2, f64::from(island.center.z) + 0.5];
+        if particle.is_empty() { Vec::new() } else { vec![Effect::Particles { at, particle, count: 6, spread: [0.4, 0.3, 0.4], speed: 0.6 }] }
+    }
+
+    fn on_block_damage(&self, island: &Island, pos: BlockPos) -> Vec<Effect> {
+        let particle = self.config.magic_block_hit_particle.clone();
+        if pos != island.center || particle.is_empty() {
+            return Vec::new();
+        }
+        let at = [f64::from(pos.x) + 0.5, f64::from(pos.y) + 0.5, f64::from(pos.z) + 0.5];
+        vec![Effect::Particles { at, particle, count: 14, spread: [0.45, 0.45, 0.45], speed: 0.3 }]
     }
 
     fn is_fixed_block(&self, island: &Island, pos: BlockPos) -> bool {

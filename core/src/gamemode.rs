@@ -179,6 +179,17 @@ pub trait GameMode: Send + Sync + Sized + 'static {
         Vec::new()
     }
 
+    /// Called when a player starts to break a block on an island. Returns what to show.
+    fn on_block_damage(&self, _island: &Island, _pos: BlockPos) -> Vec<Effect> {
+        Vec::new()
+    }
+
+    /// Called every couple of seconds for each island that has a player on it and its
+    /// centre loaded. Returns what to show there: a place for standing decoration.
+    fn on_island_ambient(&self, _island: &Island) -> Vec<Effect> {
+        Vec::new()
+    }
+
     fn on_block_break(&self, _island: &Island, _pos: BlockPos) -> BreakOutcome {
         BreakOutcome::Allow
     }

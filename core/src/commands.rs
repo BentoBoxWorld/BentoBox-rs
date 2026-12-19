@@ -291,7 +291,7 @@ impl<G: GameMode> BentoBox<G> {
         let Some(spec) = self.spec_at(root, path) else { return Vec::new() };
         let mut options = match spec.completes.get(index) {
             None | Some(Completes::Nothing) => Vec::new(),
-            Some(Completes::Players) => platform.player_names(),
+            Some(Completes::Players) => platform.online_players().iter().map(|p| p.name()).collect(),
             Some(Completes::TeamMembers) => {
                 let me = user.id();
                 let island = self.island_of(&me);

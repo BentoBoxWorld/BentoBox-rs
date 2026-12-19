@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use bentobox_core::effects::AMBIENT_TICKS;
 use bentobox_core::locale::DEFAULT_LANGUAGE;
 use bentobox_core::{
     BentoBox, BlockPos, BreakOutcome, ChestItem, CommandSpec, Completes, Env, Flag, Root, GameMode, JsonFileStorage, Platform, PlatformError, PlayerHandle, PlayerId,
@@ -16,7 +17,7 @@ use pumpkin_plugin_api::command::{
 };
 use pumpkin_plugin_api::commands::{CommandHandler, CommandSuggestionHandler};
 use pumpkin_plugin_api::events::{
-    BlockBreakEvent, BlockExplodeEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent,
+    BlockBreakEvent, BlockDamageEvent, BlockExplodeEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent,
     BlockPlaceEvent, EntityChangeBlockEvent, EntityExplodeEvent, EventHandler, EventPriority, EventRef,
     PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
     PlayerSpawnLocationEvent,
@@ -34,6 +35,7 @@ use tracing::{error, info, warn};
 
 mod biomes;
 mod entity_types;
+mod particles;
 
 /// Re-export for [`export_plugin!`]. Not for use elsewhere.
 #[doc(hidden)]
@@ -178,6 +180,12 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
     context.register_event_handler(BreakHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(PhysicsHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(ChangeBlockHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler(DamageHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    let ambient = bentobox.clone();
+    scheduler::schedule_repeating_task(AMBIENT_TICKS, AMBIENT_TICKS, move |server| {
+        let bentobox = ambient.clone();
+        async move { bentobox.ambient(&PumpkinPlatform { server }).await }
+    });
     context.register_event_handler(RespawnHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<PlayerJoinEvent, _>(Presence { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<PlayerLeaveEvent, _>(Presence { bentobox: bentobox.clone() }, EventPriority::Normal, true);
@@ -226,8 +234,8 @@ impl Platform for PumpkinPlatform {
         self.server.get_player_by_uuid(uuid).map(|player| PumpkinPlayer { player })
     }
 
-    fn player_names(&self) -> Vec<String> {
-        self.server.get_all_players().iter().map(|p| p.get_name()).collect()
+    fn online_players(&self) -> Vec<PumpkinPlayer> {
+        self.server.get_all_players().into_iter().map(|player| PumpkinPlayer { player }).collect()
     }
 
     fn player_by_name(&self, name: &str) -> Option<PumpkinPlayer> {
@@ -359,6 +367,13 @@ impl WorldAccess for PumpkinWorld {
             if entity.has_scoreboard_tag(HOLOGRAM_TAG) {
                 entity.remove();
             }
+        }
+    }
+
+    fn spawn_particles(&self, at: [f64; 3], particle: &str, count: u32, spread: [f64; 3], speed: f32) {
+        if let Some(particle) = particles::particle(particle) {
+            let count = i32::try_from(count).unwrap_or(i32::MAX);
+            self.world.spawn_particle(particle, (at[0], at[1], at[2]), (spread[0], spread[1], spread[2]), speed, count);
         }
     }
 
@@ -581,6 +596,22 @@ impl PlayerHandle for PumpkinUser {
 
     fn world(&self) -> String {
         self.sender.world().map(|w| w.get_name()).unwrap_or_default()
+    }
+}
+
+/// Shows what the game mode wants when a player starts to break a block.
+struct DamageHandler<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+}
+
+impl<G: GameMode> EventHandler<BlockDamageEvent> for DamageHandler<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, BlockDamageEvent>) {
+        let Ok(data) = event.get() else { return };
+        let world = data.player.get_world().get_name();
+        let effects = self.bentobox.block_damage(&world, pos_of(data.block_pos));
+        if !effects.is_empty() {
+            self.bentobox.apply(&PumpkinPlatform { server }, &world, effects).await;
+        }
     }
 }
 

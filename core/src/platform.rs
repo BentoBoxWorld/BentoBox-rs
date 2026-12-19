@@ -62,6 +62,9 @@ pub trait WorldAccess {
     /// Plays a sound by id, e.g. `minecraft:entity.zombie.ambient`, to everyone near a spot.
     fn play_sound(&self, _at: [f64; 3], _sound: &str, _volume: f32, _pitch: f32) {}
 
+    /// Shows particles by id, e.g. `minecraft:enchant`, around a spot.
+    fn spawn_particles(&self, _at: [f64; 3], _particle: &str, _count: u32, _spread: [f64; 3], _speed: f32) {}
+
     /// Sets the biome where `pos` is, e.g. `minecraft:plains`. The server may apply it to
     /// a small cell of blocks around it. Returns false if it cannot or the biome is unknown.
     fn set_biome(&self, _pos: BlockPos, _biome: &str) -> bool {
@@ -118,8 +121,8 @@ pub trait Platform: Sized + 'static {
 
     async fn teleport(&self, player: &Self::Player, world: &str, pos: [f64; 3]) -> Result<(), PlatformError>;
 
-    /// The names of the players who are online.
-    fn player_names(&self) -> Vec<String>;
+    /// The players who are online.
+    fn online_players(&self) -> Vec<Self::Player>;
 
     /// Milliseconds since the Unix epoch.
     fn now_ms(&self) -> u64;

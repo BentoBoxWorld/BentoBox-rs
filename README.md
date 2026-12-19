@@ -29,6 +29,7 @@ commands do not exist yet.
   language they ship. Each player gets their client's language, falling back to en-US.
 - Islands are stored as JSON, one file per island.
 
+- The magic block is marked by glyphs drifting into it and sparks when it is hit.
 - Phase holograms and biomes, a welcome hologram on a new island, and warning sounds
   before hostile mobs appear.
 - Reset and delete remove everything built on the old island.
@@ -68,8 +69,9 @@ What it needs is offered by the framework, the same way for every game mode:
   tab completion and repeat-to-confirm come with them.
 - **Text**: put messages in locale files returned from `locales()` and send them with
   `bentobox.tell(user, key, vars)`. MiniMessage, per-player language.
-- **World effects**: hooks such as `on_block_break` and `on_island_created` return
-  `Effect`s (`Hologram`, `RemoveHologram`, `Sound`, `Biome`) and the framework carries them out.
+- **World effects**: hooks such as `on_block_break`, `on_block_damage`, `on_island_created`
+  and `on_island_ambient` return
+  `Effect`s (`Hologram`, `RemoveHologram`, `Sound`, `Particles`, `Biome`) and the framework carries them out.
   The same services can be called directly: `bentobox.show_hologram(..)`,
   `set_biome_around(..)`.
 - **Storage**: `storage::save/load` keep any serde type as JSON by table and id.

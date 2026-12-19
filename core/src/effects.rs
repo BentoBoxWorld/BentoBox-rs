@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::bentobox::BentoBox;
 use crate::gamemode::GameMode;
-use crate::platform::{Platform, WorldAccess};
+use crate::platform::{Platform, PlayerHandle, WorldAccess};
 use crate::types::BlockPos;
 
 /// One thing to do in a world.
@@ -23,9 +23,16 @@ pub enum Effect {
     RemoveHologram { at: [f64; 3] },
     /// Plays a sound, e.g. `minecraft:entity.zombie.ambient`, to everyone near a spot.
     Sound { at: [f64; 3], sound: String, volume: f32, pitch: f32 },
+    /// Shows `count` particles, e.g. `minecraft:enchant`, scattered up to `spread` blocks
+    /// from a spot in each direction. Particles that need extra data (dust, block) are
+    /// not supported.
+    Particles { at: [f64; 3], particle: String, count: u32, spread: [f64; 3], speed: f32 },
     /// Sets the biome in the cube reaching `radius` blocks from `center` in every direction.
     Biome { center: BlockPos, radius: i32, biome: String },
 }
+
+/// How often [`BentoBox::ambient`] is meant to be called: every two seconds.
+pub const AMBIENT_TICKS: u64 = 40;
 
 /// Biomes are stored in cells of this many blocks on each side.
 const BIOME_CELL: i32 = 4;
@@ -47,6 +54,11 @@ impl<G: GameMode> BentoBox<G> {
                         world.play_sound(at, &sound, volume, pitch);
                     }
                 }
+                Effect::Particles { at, particle, count, spread, speed } => {
+                    if let Some(world) = platform.world(world) {
+                        world.spawn_particles(at, &particle, count, spread, speed);
+                    }
+                }
                 Effect::Biome { center, radius, biome } => {
                     if let Some(world) = platform.world(world) {
                         set_biome_around(&world, center, radius, &biome);
@@ -54,6 +66,32 @@ impl<G: GameMode> BentoBox<G> {
                 }
             }
         }
+    }
+
+    /// Asks the game mode what to show on the islands players are on right now, and shows
+    /// it. Call every [`AMBIENT_TICKS`] ticks.
+    pub async fn ambient<P: Platform>(self: &Arc<Self>, platform: &P) {
+        let world_name = &self.game_mode.settings().world_name;
+        let Some(world) = platform.world(world_name) else { return };
+        let mut seen = std::collections::HashSet::new();
+        for player in platform.online_players() {
+            if player.world() != *world_name {
+                continue;
+            }
+            let at = player.position();
+            let Some(island) = self.island_at(world_name, BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32)) else {
+                continue;
+            };
+            let chunk = (island.center.x >> 4, island.center.z >> 4);
+            if seen.insert(island.unique_id.clone()) && world.chunks_loaded(chunk, chunk) {
+                self.apply(platform, world_name, self.game_mode.on_island_ambient(&island)).await;
+            }
+        }
+    }
+
+    /// What a game mode wants shown when a player starts to break a block.
+    pub fn block_damage(&self, world: &str, pos: BlockPos) -> Vec<Effect> {
+        self.island_at(world, pos).map(|island| self.game_mode.on_block_damage(&island, pos)).unwrap_or_default()
     }
 
     /// Shows a hologram. See [`Effect::Hologram`].
