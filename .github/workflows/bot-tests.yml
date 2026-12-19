@@ -3,9 +3,9 @@ name: Bot tests
 # Scripted players join a real Pumpkin server running the plugin. See bot-tests/.
 on:
   pull_request:
-  # To also run nightly, and catch changes in Pumpkin's nightly build, add:
-  # schedule:
-  #   - cron: "0 4 * * *"
+  schedule:
+    # Nightly, to catch changes in Pumpkin's nightly build.
+    - cron: "0 4 * * *"
   workflow_dispatch:
     inputs:
       pumpkin:

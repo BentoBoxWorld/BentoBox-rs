@@ -238,8 +238,8 @@ cd bot-tests
   (pinned in `bot-tests/rust-toolchain.toml`) and speaks one Minecraft version at a time.
   When Pumpkin moves to a new Minecraft version, move the Azalea commit in
   `bot-tests/Cargo.toml` to the one for that version.
-- GitHub Actions runs them on pull requests, against Pumpkin's nightly build
-  (`.github/workflows/bot-tests.yml`).
+- GitHub Actions runs them on pull requests and every night, against Pumpkin's nightly
+  build (`.github/workflows/bot-tests.yml`).
 
 ## Pumpkin version
 
