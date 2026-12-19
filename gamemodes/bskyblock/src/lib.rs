@@ -217,6 +217,182 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 
+    /// A game with its files in a folder of its own, and an admin standing in the world.
+    fn on_disk(test: &str) -> (std::path::PathBuf, Arc<BentoBox<BSkyBlock>>, FakePlatform, FakeWorld, FakePlayer) {
+        let data_dir = std::env::temp_dir().join(format!("bentobox-bskyblock-test-{}-{test}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let bentobox = Arc::new(BentoBox::<BSkyBlock>::load(&env).unwrap());
+        let world = FakeWorld::default();
+        let platform = FakePlatform::with_world(world.clone());
+        let admin = platform.join_admin("admin");
+        (data_dir, bentobox, platform, world, admin)
+    }
+
+    fn admin_run(bentobox: &Arc<BentoBox<BSkyBlock>>, platform: &FakePlatform, admin: &FakePlayer, at: [f64; 3], args: &[&str]) -> String {
+        *admin.at.borrow_mut() = Some((WORLD.into(), at));
+        block_on(bentobox.command(platform, admin, Root::Admin, args));
+        platform.run_ticks();
+        bentobox_core::text::to_plain(&admin.last_message())
+    }
+
+    /// A blueprint's blocks by where they are from its bedrock, with names brought up to
+    /// date and states in order, and what each holds. Air is left out.
+    fn laid_out(blueprint: &bentobox_core::Blueprint) -> std::collections::BTreeMap<[i32; 3], (String, Vec<String>, Vec<bentobox_core::ChestItem>)> {
+        let bedrock = blueprint.bedrock.expect("a bedrock");
+        let mut out = std::collections::BTreeMap::new();
+        for (at, block) in blueprint.blocks.iter().chain(&blueprint.attached) {
+            let mut spec = bentobox_core::BlockSpec::parse(&block.block_data);
+            spec.name = spec.name.replace("minecraft:sign", "minecraft:oak_sign");
+            spec.properties.sort();
+            let place: [i32; 3] = std::array::from_fn(|i| (at[i] - bedrock[i]) as i32);
+            if spec.name == "minecraft:air" {
+                out.remove(&place);
+            } else {
+                out.insert(place, (spec.id(), block.sign_lines.clone(), bentobox_core::Blueprint::items(block).0));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn an_island_pasted_copied_and_saved_reads_back_as_it_was() {
+        let (data_dir, bentobox, platform, world, admin) = on_disk("copy");
+        let folder = data_dir.join("bskyblock/blueprints");
+        let run = |at: [f64; 3], args: &[&str]| admin_run(&bentobox, &platform, &admin, at, args);
+
+        // Nothing to paste or save yet, and the commands say so.
+        assert_eq!(run([0.5, 100.0, 0.5], &["blueprint", "paste"]), "Copy first!");
+        assert_eq!(run([0.5, 100.0, 0.5], &["bp", "copy"]), "Set pos1 and pos2 first!");
+        assert_eq!(run([0.5, 100.0, 0.5], &["blueprint", "load", "nothing"]), "Could not load that file!");
+        let listed = run([0.5, 100.0, 0.5], &["blueprint", "list"]);
+        assert!(admin.heard().contains("These blueprints are available for loading:") && listed == "nether-island", "{}", admin.heard());
+
+        // The shipped island is loaded and pasted as it was copied: signs and all.
+        assert_eq!(run([0.5, 100.0, 0.5], &["blueprint", "load", "island"]), "Success!");
+        assert_eq!(run([0.5, 100.0, 0.5], &["blueprint", "paste"]), "Success!");
+        let signs: Vec<String> = world.signs.borrow().values().map(|lines| lines[0].clone()).collect();
+        assert!(signs.contains(&"[spawn_here]".to_string()) && signs.contains(&"[start]".to_string()), "{signs:?}");
+        assert_eq!(world.entities.borrow().len(), 1);
+
+        // The paste left the corners around what it built. Copy it from somewhere else:
+        // 169 blocks and the place the cow stands.
+        assert_eq!(run([40.5, 90.0, -7.5], &["blueprint", "copy"]), "Copied 170 blocks to clipboard");
+        assert!(admin.heard().contains("Copying blocks..."), "{}", admin.heard());
+        assert_eq!(admin.action_bars.borrow().last().map(|bar| bentobox_core::text::to_plain(bar)), Some("Copied 100%".to_string()));
+        assert_eq!(run([40.5, 90.0, -7.5], &["blueprint", "save", "My:Island"]), "Success!");
+        let file = std::fs::read(folder.join("my_island.blueprint")).expect("the blueprint was saved under a safe name");
+        assert_eq!(file.first(), Some(&b'{'), "Java now saves a blueprint as plain JSON");
+
+        // What was saved is the island that was shipped.
+        let shipped = bentobox_core::Blueprint::read(include_bytes!("../blueprints/island.blu")).unwrap();
+        let saved = bentobox_core::Blueprint::read(&file).unwrap();
+        assert_eq!((saved.name.as_str(), saved.display_name.as_deref()), ("my_island", Some("My:Island")));
+        let (was, is) = (laid_out(&shipped), laid_out(&saved));
+        assert_eq!(was.len(), 169);
+        assert_eq!(is, was);
+        let chest = is.values().find(|(block, ..)| block.starts_with("minecraft:chest")).expect("the chest");
+        assert!(chest.2.iter().any(|item| item.item == "minecraft:ice" && item.count == 2 && item.slot == 10), "{:?}", chest.2);
+        let signs: Vec<&str> = is.values().filter_map(|(_, lines, _)| lines.first().map(String::as_str)).collect();
+        assert_eq!(signs, ["[spawn_here]", "[start]"]);
+        assert_eq!(saved.attached.len(), 3, "signs and the torch are built last");
+        // The cow is where it was, by the bedrock.
+        let by_bedrock = |blueprint: &bentobox_core::Blueprint| {
+            let (bedrock, (at, mobs)) = (blueprint.bedrock.unwrap(), blueprint.entities[0].clone());
+            ([at[0] - bedrock[0], at[1] - bedrock[1], at[2] - bedrock[2]], mobs)
+        };
+        assert_eq!(by_bedrock(&saved), by_bedrock(&shipped));
+        assert_eq!(by_bedrock(&saved).1[0].custom_name.as_deref(), Some("MooMoo"));
+        // Both corners are counted, as Java counts them now (the shipped file says 6, 10, 6).
+        assert_eq!((saved.x_size, saved.y_size, saved.z_size), (7, 11, 7));
+
+        // Saving over a blueprint, deleting one and renaming one are asked for twice.
+        assert!(run([40.5, 90.0, -7.5], &["blueprint", "save", "my:island"]).contains("confirm"), "{}", admin.heard());
+        assert_eq!(run([40.5, 90.0, -7.5], &["blueprint", "save", "my:island"]), "Success!");
+        assert!(run([0.0; 3], &["blueprint", "rename", "my_island", "Mine"]).contains("confirm"));
+        assert!(run([0.0; 3], &["blueprint", "rename", "my_island", "Mine"]).contains("Filename now is mine."), "{}", admin.heard());
+        assert!(folder.join("mine.blueprint").is_file() && !folder.join("my_island.blueprint").exists());
+        assert_eq!(run([0.0; 3], &["blueprint", "delete", "my_island"]), "my_island does not exist.");
+        assert!(run([0.0; 3], &["blueprint", "remove", "mine"]).contains("confirm"));
+        assert_eq!(run([0.0; 3], &["blueprint", "remove", "mine"]), "Successfully deleted blueprint mine.");
+        assert!(!folder.join("mine.blueprint").exists());
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn an_island_is_made_from_a_blueprint_an_admin_built_and_saved() {
+        let (data_dir, bentobox, platform, world, admin) = on_disk("design");
+        let folder = data_dir.join("bskyblock/blueprints");
+        let run = |at: [f64; 3], args: &[&str]| admin_run(&bentobox, &platform, &admin, at, args);
+
+        // The admin builds a small island by hand, far from where islands go.
+        let (x, y, z) = (5000, 70, 5000);
+        world.loaded.borrow_mut().push((x >> 4, z >> 4));
+        let build = |dx: i32, dy: i32, dz: i32, block: &str| block_on(world.set_block(BlockPos::new(x + dx, y + dy, z + dz), block)).unwrap();
+        for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            build(dx, 0, dz, "minecraft:stone");
+        }
+        build(0, 1, 0, "minecraft:bedrock");
+        build(1, 1, 0, "minecraft:barrel[facing=up,open=false]");
+        build(0, 1, 1, "minecraft:spawner");
+        build(1, 1, 1, "minecraft:oak_sign[rotation=4,waterlogged=false]");
+        build(1, 2, 1, "minecraft:water[level=0]");
+        let gift = bentobox_core::ChestItem {
+            slot: 3,
+            item: "minecraft:diamond_pickaxe".into(),
+            count: 1,
+            enchantments: vec![("minecraft:fortune".into(), 3)],
+            ..Default::default()
+        };
+        block_on(world.fill_container(BlockPos::new(x + 1, y + 1, z), std::slice::from_ref(&gift)));
+        world.set_spawner(BlockPos::new(x, y + 1, z + 1), "minecraft:zombie");
+        let lines = |text: [&str; 4]| text.map(String::from).to_vec();
+        world.set_sign(BlockPos::new(x + 1, y + 1, z + 1), &lines(["[start]", "", "", ""]), &lines(["Made by", "[name]", "", ""]), (false, true));
+
+        // No bedrock in the box: it can be copied but not saved.
+        let at = |dx: i32, dy: i32, dz: i32| [f64::from(x + dx) + 0.5, f64::from(y + dy), f64::from(z + dz) + 0.5];
+        assert_eq!(run(at(0, 0, 0), &["blueprint", "pos1"]), format!("Position 1 set at {x},{y},{z}"));
+        assert_eq!(run(at(0, 0, 0), &["blueprint", "pos2"]), "Set a different location - this pos is already set!");
+        assert_eq!(run(at(1, 0, 1), &["blueprint", "pos2"]), format!("Position 2 set at {},{y},{}", x + 1, z + 1));
+        assert_eq!(run(at(0, 3, 0), &["blueprint", "copy"]), "Copied 4 blocks to clipboard");
+        assert_eq!(run(at(0, 3, 0), &["blueprint", "save", "tiny"]), "At least one bedrock block must be in a blueprint!");
+
+        // The whole of it, without the water and without the air.
+        assert_eq!(run(at(1, 2, 1), &["blueprint", "pos2"]), format!("Position 2 set at {},{},{}", x + 1, y + 2, z + 1));
+        assert_eq!(run(at(0, 3, 0), &["blueprint", "origin"]), "Success!");
+        assert_eq!(run(at(0, 3, 0), &["blueprint", "copy", "nowater"]), "Copied 8 blocks to clipboard");
+        // A bundle names the blueprint, so the save makes it one that players can choose.
+        let bundle =
+            r#"{"uniqueId":"tiny","icon":"STONE","displayName":"Tiny","description":[],"requirePermission":false,"blueprints":{"NORMAL":"tiny"},"slot":9}"#;
+        std::fs::write(folder.join("tiny.json"), bundle).unwrap();
+        assert_eq!(run(at(0, 3, 0), &["blueprint", "save", "tiny"]), "Success!");
+        let saved = bentobox_core::Blueprint::read(&std::fs::read(folder.join("tiny.blueprint")).unwrap()).unwrap();
+        // Places are measured from where the admin stood when setting the origin.
+        assert_eq!(saved.bedrock, Some([0.0, -2.0, 0.0]));
+        assert_eq!((saved.blocks.len(), saved.attached.len()), (8, 1));
+
+        // A player makes an island from it.
+        let alice = platform.join("alice");
+        block_on(bentobox.command(&platform, &alice, Root::Player, &["create", "tiny"]));
+        platform.run_ticks();
+        assert_eq!(bentobox_core::text::to_plain(&alice.last_message()), "Done! Your island is ready and waiting for you!");
+        let center = bentobox.own_island(&PlayerHandle::id(&alice)).unwrap().center;
+        let block = |dx: i32, dy: i32, dz: i32| world.get_block(BlockPos::new(center.x + dx, center.y + dy, center.z + dz));
+        assert_eq!(block(0, 0, 0), "minecraft:bedrock");
+        assert_eq!(block(1, -1, 1), "minecraft:stone");
+        assert_eq!(block(1, 0, 0), "minecraft:barrel[facing=up,open=false]");
+        assert_eq!(block(1, 0, 1), "minecraft:oak_sign[rotation=4,waterlogged=false]");
+        assert_eq!(block(1, 1, 1), "minecraft:air", "the water was left out");
+        let here = |dx: i32, dy: i32, dz: i32| BlockPos::new(center.x + dx, center.y + dy, center.z + dz);
+        assert_eq!(world.containers.borrow().get(&here(1, 0, 0)), Some(&vec![gift]));
+        assert_eq!(world.spawners.borrow().get(&here(0, 0, 1)).map(String::as_str), Some("minecraft:zombie"));
+        // The welcome sign has the game mode's text on the front and the owner on the back.
+        assert_eq!(world.signs.borrow().get(&here(1, 0, 1)).map(|lines| bentobox_core::text::to_plain(&lines[2])), Some("alice".to_string()));
+        assert_eq!(world.sign_backs.borrow().get(&here(1, 0, 1)), Some(&(lines(["Made by", "alice", "", ""]), (false, true))));
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
     #[test]
     fn a_new_player_picks_a_bundle_from_a_panel() {
         let (bentobox, platform, world, _) = setup();

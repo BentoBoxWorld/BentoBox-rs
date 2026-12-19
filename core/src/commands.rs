@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::addons::AddonSet;
 use crate::bentobox::BentoBox;
+use crate::blueprint_admin::BlueprintCommand;
 use crate::dialogs::DialogAction;
 use crate::gamemode::GameMode;
 use crate::island::Island;
@@ -100,6 +101,8 @@ pub enum Action {
     AdminWhy,
     AdminRegister,
     AdminUnregister,
+    /// One of the blueprint commands.
+    AdminBlueprint(BlueprintCommand),
     /// A command added by the game mode, named by it.
     GameMode(&'static str),
     /// A command of an addon, as `Addon:name`.
@@ -118,6 +121,8 @@ pub struct CommandSpec {
     /// True if only a player can run it.
     pub only_player: bool,
     pub action: Action,
+    /// Other words that run the command, as with Java's `bp` for `blueprint`.
+    pub aliases: Vec<&'static str>,
     /// Start of the command's locale keys, when it is not `commands.<permission>`.
     pub locale_key: Option<&'static str>,
     /// What tab completion offers for each argument, in order. Arguments past the end of
@@ -173,13 +178,17 @@ pub enum Completes {
     Ranks,
     /// The blueprint bundles an island can be made from.
     Bundles,
+    /// The blueprints in the game mode's folder.
+    Blueprints,
+    /// One of a few fixed words.
+    Words(&'static [&'static str]),
     /// Whatever the game mode's [`complete`](crate::GameMode::complete) returns.
     GameMode,
 }
 
 impl CommandSpec {
     pub fn new(label: &'static str, permission: &'static str, only_player: bool, action: Action) -> Self {
-        Self { label, permission, only_player, action, locale_key: None, completes: Vec::new(), children: Vec::new(), ops_only: false }
+        Self { label, permission, only_player, action, aliases: Vec::new(), locale_key: None, completes: Vec::new(), children: Vec::new(), ops_only: false }
     }
 
     /// A command added by an addon. `name` is `Addon:name`: the part after the colon is
@@ -199,6 +208,17 @@ impl CommandSpec {
     pub fn key(mut self, locale_key: &'static str) -> Self {
         self.locale_key = Some(locale_key);
         self
+    }
+
+    /// Adds other words that run the command.
+    pub fn aliased(mut self, aliases: &[&'static str]) -> Self {
+        self.aliases = aliases.to_vec();
+        self
+    }
+
+    /// True if `word` is the command's label or one of its aliases, whatever its case.
+    pub fn is_called(&self, word: &str) -> bool {
+        self.label.eq_ignore_ascii_case(word) || self.aliases.iter().any(|alias| alias.eq_ignore_ascii_case(word))
     }
 
     /// Makes this a command that only operators may use unless given its permission.
@@ -322,7 +342,28 @@ impl CommandSpec {
             c("why", "admin.why", false, Action::AdminWhy).completing(&[Completes::Players]),
             c("register", "admin.register", true, Action::AdminRegister).completing(&[Completes::Players]),
             c("unregister", "admin.unregister", false, Action::AdminUnregister).completing(&[Completes::Players]),
+            Self::blueprint_commands(),
             c("help", "admin.help", false, Action::Help).key("commands.help"),
+        ])
+    }
+
+    /// The blueprint commands, as Java BentoBox's `AdminBlueprintCommand` has them.
+    fn blueprint_commands() -> Self {
+        use BlueprintCommand as B;
+        // Java also takes `biome`, which is not copied here.
+        const COPY_WORDS: &[&str] = &["air", "nowater"];
+        let c = |label, permission, only_player, command| Self::new(label, permission, only_player, Action::AdminBlueprint(command));
+        c("blueprint", "admin.blueprint", true, B::Group).aliased(&["bp", "blu"]).with(vec![
+            c("load", "admin.blueprint.load", true, B::Load).completing(&[Completes::Blueprints]),
+            c("paste", "admin.blueprint.paste", true, B::Paste),
+            c("origin", "admin.blueprint.origin", true, B::Origin),
+            c("copy", "admin.blueprint.copy", true, B::Copy).completing(&[Completes::Words(COPY_WORDS), Completes::Words(COPY_WORDS)]),
+            c("save", "admin.blueprint.save", true, B::Save),
+            c("rename", "admin.blueprint.rename", false, B::Rename).completing(&[Completes::Blueprints]),
+            c("delete", "admin.blueprint.delete", false, B::Delete).aliased(&["remove"]).completing(&[Completes::Blueprints]),
+            c("pos1", "admin.blueprint.pos1", true, B::Pos1),
+            c("pos2", "admin.blueprint.pos2", true, B::Pos2),
+            c("list", "admin.blueprint.list", false, B::List),
         ])
     }
 
@@ -460,7 +501,7 @@ impl<G: GameMode> BentoBox<G> {
 
     /// The command a path of subcommand words leads to.
     pub fn spec_at(&self, root: Root, path: &[&str]) -> Option<&CommandSpec> {
-        path.iter().try_fold(self.command_tree(root), |spec, word| spec.children.iter().find(|c| c.label.eq_ignore_ascii_case(word)))
+        path.iter().try_fold(self.command_tree(root), |spec, word| spec.children.iter().find(|c| c.is_called(word)))
     }
 
     /// The names of a command's arguments, from the `parameters` text that its help line
@@ -495,6 +536,8 @@ impl<G: GameMode> BentoBox<G> {
                 island.map(|i| i.team().filter(|m| **m != me).map(|m| self.name_of(m)).collect()).unwrap_or_default()
             }
             Some(Completes::Bundles) => self.blueprints.bundles().iter().map(|bundle| bundle.unique_id.clone()).collect(),
+            Some(Completes::Blueprints) => self.blueprint_files(),
+            Some(Completes::Words(words)) => words.iter().map(|word| word.to_string()).collect(),
             Some(Completes::Ranks) => SETTABLE_RANKS.iter().map(|rank| RanksManager::name(*rank).to_string()).collect(),
             Some(Completes::Banned) => {
                 let island = self.island_of(&user.id());
@@ -530,7 +573,7 @@ impl<G: GameMode> BentoBox<G> {
         let mut spec = self.command_tree(root);
         let mut path = vec![self.root_label(root)];
         let mut used = 0;
-        while let Some(child) = words.get(used).and_then(|w| spec.children.iter().find(|c| c.label.eq_ignore_ascii_case(w))) {
+        while let Some(child) = words.get(used).and_then(|w| spec.children.iter().find(|c| c.is_called(w))) {
             spec = child;
             path.push(child.label.to_string());
             used += 1;
@@ -632,6 +675,7 @@ impl<G: GameMode> BentoBox<G> {
             Action::AdminWhy => self.admin_why(call),
             Action::AdminRegister => self.admin_register(call),
             Action::AdminUnregister => self.admin_unregister(call),
+            Action::AdminBlueprint(command) => self.admin_blueprint(call, command).await,
             Action::GameMode(name) => self.game_mode.command(name, self, &call).await,
             Action::Addon(name) => self.addons.command(name, self, &call).await,
         }
@@ -733,6 +777,7 @@ impl<G: GameMode> BentoBox<G> {
     pub fn player_left<P: Platform>(&self, platform: &P, player: &P::Player) {
         self.remember(player);
         self.panel_closed(&player.id());
+        self.clipboards.lock().unwrap().remove(&player.id());
         self.drop_coops_if_team_gone(platform, &player.id());
         let settings = self.game_mode.settings();
         let world = Some(player.world()).filter(|world| settings.has_world(world));

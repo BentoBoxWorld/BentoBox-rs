@@ -42,6 +42,8 @@ pub struct FakeWorld {
     pub peaceful: bool,
     /// The front lines of signs written with `set_sign`.
     pub signs: Rc<RefCell<HashMap<BlockPos, Vec<String>>>>,
+    /// The back lines of those signs, and whether each side glows.
+    pub sign_backs: Rc<RefCell<HashMap<BlockPos, (Vec<String>, (bool, bool))>>>,
     /// What was put in containers with `fill_container`.
     pub containers: Rc<RefCell<HashMap<BlockPos, Vec<crate::gamemode::ChestItem>>>>,
     /// What spawners were set to make.
@@ -79,8 +81,25 @@ impl WorldAccess for FakeWorld {
         self.requested.borrow_mut().retain(|c| !inside(c));
         self.loaded.borrow_mut().retain(|c| !inside(c));
     }
-    fn set_sign(&self, pos: BlockPos, front: &[String], _back: &[String], _glowing: (bool, bool)) {
+    fn set_sign(&self, pos: BlockPos, front: &[String], back: &[String], glowing: (bool, bool)) {
         self.signs.borrow_mut().insert(pos, front.to_vec());
+        self.sign_backs.borrow_mut().insert(pos, (back.to_vec(), glowing));
+    }
+    async fn block_contents(&self, pos: BlockPos) -> BlockContents {
+        let block = self.get_block(pos);
+        let sign = self.signs.borrow().get(&pos).filter(|_| block.contains("sign")).map(|front| {
+            let (back, glowing) = self.sign_backs.borrow().get(&pos).cloned().unwrap_or_default();
+            SignText { front: front.clone(), back, glowing }
+        });
+        let holds = ["chest", "barrel", "shulker_box", "furnace", "hopper", "dispenser", "dropper"].iter().any(|kind| block.contains(kind));
+        let items = holds.then(|| self.containers.borrow().get(&pos).cloned().unwrap_or_default());
+        let spawner = self.spawners.borrow().get(&pos).filter(|_| block.contains("spawner")).cloned();
+        BlockContents { sign, items, spawner }
+    }
+    fn mobs_in(&self, min: [f64; 3], max: [f64; 3]) -> Vec<EntityAt> {
+        let inside = |at: &[f64; 3]| (0..3).all(|i| at[i] >= min[i] && at[i] <= max[i]);
+        let entities = self.entities.borrow();
+        entities.iter().filter(|(at, ..)| inside(at)).map(|(at, kind, name)| EntityAt { at: *at, kind: kind.clone(), name: name.clone() }).collect()
     }
     async fn fill_container(&self, pos: BlockPos, items: &[crate::gamemode::ChestItem]) {
         self.containers.borrow_mut().insert(pos, items.to_vec());
