@@ -1,3 +1,4 @@
+use crate::addons::AddonSet;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -35,6 +36,8 @@ pub struct BentoBox<G: GameMode> {
     pub(crate) bosses: Mutex<crate::bosses::Bosses>,
     /// The islands whose status bar is on show.
     pub(crate) status_bars: Mutex<std::collections::HashSet<String>>,
+    /// The addons that run with the game mode.
+    pub addons: G::Addons,
     /// The layouts of panels.
     pub(crate) templates: crate::templates::Templates,
     /// The panel each player is looking at.
@@ -75,6 +78,7 @@ impl<G: GameMode> BentoBox<G> {
             .map(|p| (p.unique_id.clone(), p))
             .collect();
         let game_mode = G::load(env)?;
+        let addons = <G::Addons as AddonSet>::load(env, &game_mode)?;
         // Shipped locale files first, then the copies an admin may have edited on disk.
         let mut locales = Locales::default();
         for file in CORE_LOCALES.files().chain(CORE_LOCALES_RS.files()) {
@@ -86,6 +90,10 @@ impl<G: GameMode> BentoBox<G> {
         }
         let shipped = game_mode.locales();
         for (language, text) in &shipped {
+            locales.add(language, text)?;
+        }
+        let addon_locales = addons.locales();
+        for (_, language, text) in &addon_locales {
             locales.add(language, text)?;
         }
         if env.data_dir.is_dir() {
@@ -104,11 +112,27 @@ impl<G: GameMode> BentoBox<G> {
             }
             locales.add_dir(&core_dir)?;
             locales.add_dir(&gm_dir)?;
+            // Each addon's files, in a folder of its own beside the others.
+            for name in addons.names() {
+                let dir = env.data_dir.join("locales").join(name);
+                if !dir.exists() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    for (_, language, text) in addon_locales.iter().filter(|(addon, ..)| *addon == name) {
+                        let _ = std::fs::write(dir.join(format!("{language}.yml")), text);
+                    }
+                }
+                locales.add_dir(&dir)?;
+            }
         }
         let mut templates = crate::templates::Templates::default();
         let on_disk = env.data_dir.is_dir();
         templates.add(on_disk.then(|| env.data_dir.join("panels")).as_deref(), &CORE_PANELS);
         templates.add(on_disk.then(|| env.data_dir.join(game_mode.name().to_lowercase()).join("panels")).as_deref(), &game_mode.panels());
+        let addon_panels = addons.panels();
+        for name in addons.names() {
+            let own: Vec<(&str, &str)> = addon_panels.iter().filter(|(addon, ..)| *addon == name).map(|(_, panel, yaml)| (*panel, *yaml)).collect();
+            templates.add(on_disk.then(|| env.data_dir.join(name.to_lowercase()).join("panels")).as_deref(), &own);
+        }
         let deletions = crate::storage::load_all::<crate::deletion::Deletion>(&*storage, crate::deletion::DELETIONS)
             .map_err(|e| format!("loading island deletions: {e}"))?;
         Ok(Self {
@@ -123,10 +147,11 @@ impl<G: GameMode> BentoBox<G> {
             players: Mutex::new(players),
             invites: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
-            player_commands: CommandSpec::player_root().extended(game_mode.commands(Root::Player)),
-            admin_commands: CommandSpec::admin_root().extended(game_mode.commands(Root::Admin)),
+            player_commands: CommandSpec::player_root().extended(game_mode.commands(Root::Player)).extended(addons.commands(Root::Player)),
+            admin_commands: CommandSpec::admin_root().extended(game_mode.commands(Root::Admin)).extended(addons.commands(Root::Admin)),
             islands: Mutex::new(IslandsManager::load(storage).map_err(|e| format!("loading islands: {e}"))?),
             game_mode,
+            addons,
             locales,
             busy: Mutex::new(HashSet::new()),
         })

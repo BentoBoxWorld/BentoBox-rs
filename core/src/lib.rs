@@ -3,6 +3,7 @@
 //! This crate knows nothing about Pumpkin. The server is reached only through the traits
 //! in [`platform`], which the adapter crate implements and tests replace with fakes.
 
+pub mod addons;
 pub mod bentobox;
 pub mod bosses;
 pub mod commands;
@@ -30,6 +31,7 @@ mod tests;
 
 pub use bentobox::BentoBox;
 pub use bosses::{BOSS_TICKS, BossSpec, Hurt, MobId, MobSpec, MobState};
+pub use addons::{Addon, AddonSet};
 pub use commands::{Action, CommandCall, CommandSpec, Completes, EXTRA_PERMISSIONS, Fail, RankChange, Root};
 pub use effects::{Effect, set_biome_around};
 pub use flags::Flag;

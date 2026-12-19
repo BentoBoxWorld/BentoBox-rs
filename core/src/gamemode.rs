@@ -124,6 +124,9 @@ pub enum BreakOutcome {
 /// A game mode: it owns a world and decides what an island is.
 #[allow(async_fn_in_trait)]
 pub trait GameMode: Send + Sync + Sized + 'static {
+    /// The addons that run with this game mode: `()` for none. See [`crate::addons`].
+    type Addons: crate::addons::AddonSet;
+
     /// The game mode's name, e.g. `OneBlock`. Used in island ids and permissions.
     fn name(&self) -> &str;
 

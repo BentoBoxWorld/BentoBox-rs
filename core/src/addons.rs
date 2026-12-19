@@ -1,0 +1,238 @@
+//! Addons: features that are not game modes and work with any of them, such as island
+//! levels or warps.
+//!
+//! An addon implements [`Addon`]. A game mode names the addons that run with it in
+//! [`GameMode::Addons`], as a tuple: `()` for none, `(Level,)`, `(Level, Warps)` and so
+//! on. The plugin binary picks the tuple, so a game mode's crate needs to know nothing
+//! about addons.
+//!
+//! An addon gets what a game mode gets: its own commands under the game mode's two command
+//! trees, locale files, panel templates, a config and saved data in the plugin's data
+//! folder, and hooks for what happens to islands. Its command names and panel names start
+//! with its own name and a colon (`Level:top`): that is how the framework knows whose
+//! they are, and [`CommandSpec::addon`] and [`Addon::panel_name`] write them so.
+
+use std::sync::Arc;
+
+use crate::bentobox::BentoBox;
+use crate::commands::{CommandCall, CommandSpec, Fail, Root};
+use crate::gamemode::{Env, GameMode};
+use crate::island::Island;
+use crate::panels::{Click, Panel};
+use crate::platform::{Platform, PlayerHandle};
+
+/// One addon. Every method but `load` has a default that does nothing.
+#[allow(async_fn_in_trait)]
+pub trait Addon: Send + Sync + Sized + 'static {
+    /// The addon's name, e.g. `Level`. Its folder in the data folder is this in lower
+    /// case, and its permissions start with the game mode's name as a game mode's do.
+    const NAME: &'static str;
+
+    /// Loads config and saved state for use with one game mode.
+    fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String>;
+
+    /// The name to give a panel so that clicks on it come back to this addon.
+    fn panel_name(panel: &str) -> String {
+        format!("{}:{panel}", Self::NAME)
+    }
+
+    /// Commands to add under the game mode's player or admin command. Make them with
+    /// [`CommandSpec::addon`].
+    fn commands(&self, _root: Root) -> Vec<CommandSpec> {
+        Vec::new()
+    }
+
+    /// Runs one of the commands from [`commands`](Self::commands). `name` is the name it
+    /// was made with, without the addon's name in front.
+    async fn command<G: GameMode, P: Platform, U: PlayerHandle>(
+        &self,
+        _name: &str,
+        _bentobox: &Arc<BentoBox<G>>,
+        _call: &CommandCall<'_, P, U>,
+    ) -> Result<(), Fail> {
+        Err(Fail::Usage)
+    }
+
+    /// What to offer when a player tab-completes argument `index` (from 0) of the command
+    /// `name`, for arguments marked [`Completes::GameMode`](crate::Completes).
+    fn complete<G: GameMode>(&self, _bentobox: &BentoBox<G>, _name: &str, _index: usize) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The addon's locale files as `(language, YAML)`.
+    fn locales(&self) -> Vec<(&'static str, &'static str)> {
+        Vec::new()
+    }
+
+    /// The addon's panel templates as `(name, YAML)`: see [`crate::templates`].
+    fn panels(&self) -> Vec<(&'static str, &'static str)> {
+        Vec::new()
+    }
+
+    /// Problems found while loading that an admin should see in the log.
+    fn load_warnings(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// A click on an item with an id in one of the addon's panels.
+    async fn on_panel_click<G: GameMode, P: Platform>(
+        &self,
+        _bentobox: &Arc<BentoBox<G>>,
+        _platform: &P,
+        _player: &P::Player,
+        _panel: &Panel,
+        _id: &str,
+        _click: Click,
+    ) {
+    }
+
+    /// An island was deleted or reset: forget what was kept about it.
+    fn on_island_removed<G: GameMode>(&self, _bentobox: &BentoBox<G>, _island: &Island) {}
+
+    /// Answers a question about an island for game modes and other addons, which ask with
+    /// [`BentoBox::request`]. `key` names the question, e.g. `level`. `None` if the addon
+    /// has no answer.
+    fn request<G: GameMode>(&self, _bentobox: &BentoBox<G>, _key: &str, _island: &Island) -> Option<String> {
+        None
+    }
+}
+
+/// The addons that run with a game mode: a tuple of [`Addon`]s.
+#[allow(async_fn_in_trait)]
+pub trait AddonSet: Send + Sync + Sized + 'static {
+    fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String>;
+    /// The names of the addons.
+    fn names(&self) -> Vec<&'static str>;
+    fn commands(&self, root: Root) -> Vec<CommandSpec>;
+    async fn command<G: GameMode, P: Platform, U: PlayerHandle>(
+        &self,
+        name: &str,
+        bentobox: &Arc<BentoBox<G>>,
+        call: &CommandCall<'_, P, U>,
+    ) -> Result<(), Fail>;
+    fn complete<G: GameMode>(&self, bentobox: &BentoBox<G>, name: &str, index: usize) -> Vec<String>;
+    /// Locale files as `(addon, language, YAML)`.
+    fn locales(&self) -> Vec<(&'static str, &'static str, &'static str)>;
+    /// Panel templates as `(addon, name, YAML)`.
+    fn panels(&self) -> Vec<(&'static str, &'static str, &'static str)>;
+    fn load_warnings(&self) -> Vec<String>;
+    /// True if the panel was an addon's.
+    async fn on_panel_click<G: GameMode, P: Platform>(
+        &self,
+        bentobox: &Arc<BentoBox<G>>,
+        platform: &P,
+        player: &P::Player,
+        panel: &Panel,
+        id: &str,
+        click: Click,
+    ) -> bool;
+    fn on_island_removed<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island);
+    fn request<G: GameMode>(&self, bentobox: &BentoBox<G>, key: &str, island: &Island) -> Option<String>;
+}
+
+/// The part of `Addon:name` after the colon, if the name is that addon's.
+fn own<'a, A: Addon>(name: &'a str) -> Option<&'a str> {
+    name.strip_prefix(A::NAME)?.strip_prefix(':')
+}
+
+macro_rules! addon_set {
+    ($($addon:ident $index:tt),*) => {
+        #[allow(unused_variables, unused_mut)]
+        impl<$($addon: Addon),*> AddonSet for ($($addon,)*) {
+            fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String> {
+                Ok(($($addon::load(env, game_mode).map_err(|e| format!("{}: {e}", $addon::NAME))?,)*))
+            }
+
+            fn names(&self) -> Vec<&'static str> {
+                vec![$($addon::NAME),*]
+            }
+
+            fn commands(&self, root: Root) -> Vec<CommandSpec> {
+                let mut all: Vec<CommandSpec> = Vec::new();
+                $(all.extend(self.$index.commands(root));)*
+                all
+            }
+
+            async fn command<G: GameMode, P: Platform, U: PlayerHandle>(
+                &self,
+                name: &str,
+                bentobox: &Arc<BentoBox<G>>,
+                call: &CommandCall<'_, P, U>,
+            ) -> Result<(), Fail> {
+                $(if let Some(name) = own::<$addon>(name) {
+                    return self.$index.command(name, bentobox, call).await;
+                })*
+                Err(Fail::Usage)
+            }
+
+            fn complete<G: GameMode>(&self, bentobox: &BentoBox<G>, name: &str, index: usize) -> Vec<String> {
+                $(if let Some(name) = own::<$addon>(name) {
+                    return self.$index.complete(bentobox, name, index);
+                })*
+                Vec::new()
+            }
+
+            fn locales(&self) -> Vec<(&'static str, &'static str, &'static str)> {
+                let mut all: Vec<(&'static str, &'static str, &'static str)> = Vec::new();
+                $(all.extend(self.$index.locales().into_iter().map(|(language, yaml)| ($addon::NAME, language, yaml)));)*
+                all
+            }
+
+            fn panels(&self) -> Vec<(&'static str, &'static str, &'static str)> {
+                let mut all: Vec<(&'static str, &'static str, &'static str)> = Vec::new();
+                $(all.extend(self.$index.panels().into_iter().map(|(name, yaml)| ($addon::NAME, name, yaml)));)*
+                all
+            }
+
+            fn load_warnings(&self) -> Vec<String> {
+                let mut all: Vec<String> = Vec::new();
+                $(all.extend(self.$index.load_warnings().into_iter().map(|w| format!("{}: {w}", $addon::NAME)));)*
+                all
+            }
+
+            async fn on_panel_click<G: GameMode, P: Platform>(
+                &self,
+                bentobox: &Arc<BentoBox<G>>,
+                platform: &P,
+                player: &P::Player,
+                panel: &Panel,
+                id: &str,
+                click: Click,
+            ) -> bool {
+                $(if own::<$addon>(&panel.name).is_some() {
+                    self.$index.on_panel_click(bentobox, platform, player, panel, id, click).await;
+                    return true;
+                })*
+                false
+            }
+
+            fn on_island_removed<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island) {
+                $(self.$index.on_island_removed(bentobox, island);)*
+            }
+
+            fn request<G: GameMode>(&self, bentobox: &BentoBox<G>, key: &str, island: &Island) -> Option<String> {
+                $(if let Some(answer) = self.$index.request(bentobox, key, island) {
+                    return Some(answer);
+                })*
+                None
+            }
+        }
+    };
+}
+
+addon_set!();
+addon_set!(A 0);
+addon_set!(A 0, B 1);
+addon_set!(A 0, B 1, C 2);
+addon_set!(A 0, B 1, C 2, D 3);
+addon_set!(A 0, B 1, C 2, D 3, E 4);
+addon_set!(A 0, B 1, C 2, D 3, E 4, F 5);
+addon_set!(A 0, B 1, C 2, D 3, E 4, F 5, H 6);
+addon_set!(A 0, B 1, C 2, D 3, E 4, F 5, H 6, I 7);
+
+impl<G: GameMode> BentoBox<G> {
+    /// Asks the addons a question about an island: see [`Addon::request`].
+    pub fn request(&self, key: &str, island: &Island) -> Option<String> {
+        self.addons.request(self, key, island)
+    }
+}

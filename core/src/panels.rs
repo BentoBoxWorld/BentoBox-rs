@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use crate::addons::AddonSet;
 use crate::bentobox::BentoBox;
 use crate::flags::Flag;
 use crate::gamemode::GameMode;
@@ -169,7 +170,7 @@ impl<G: GameMode> BentoBox<G> {
     async fn clicked<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player, panel: &Panel, id: &str, click: Click) {
         if panel.name == SETTINGS {
             self.settings_click(platform, player, panel, id, click).await;
-        } else {
+        } else if !self.addons.on_panel_click(self, platform, player, panel, id, click).await {
             self.game_mode.on_panel_click(self, platform, player, panel, id, click).await;
         }
     }

@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::addons::AddonSet;
 use crate::bentobox::BentoBox;
 use crate::gamemode::GameMode;
 use crate::island::Island;
@@ -78,6 +79,8 @@ pub enum Action {
     AdminTeamDisband,
     /// A command added by the game mode, named by it.
     GameMode(&'static str),
+    /// A command of an addon, as `Addon:name`.
+    Addon(&'static str),
 }
 
 /// One command in a tree.
@@ -136,6 +139,12 @@ pub enum Completes {
 impl CommandSpec {
     pub fn new(label: &'static str, permission: &'static str, only_player: bool, action: Action) -> Self {
         Self { label, permission, only_player, action, locale_key: None, completes: Vec::new(), children: Vec::new(), ops_only: false }
+    }
+
+    /// A command added by an addon. `name` is `Addon:name`: the part after the colon is
+    /// handed back to [`Addon::command`](crate::Addon::command) to run it.
+    pub fn addon(label: &'static str, permission: &'static str, only_player: bool, name: &'static str, locale_key: &'static str) -> Self {
+        Self { locale_key: Some(locale_key), ..Self::new(label, permission, only_player, Action::Addon(name)) }
     }
 
     /// A command added by a game mode. `name` is handed back to
@@ -404,6 +413,7 @@ impl<G: GameMode> BentoBox<G> {
             }
             Some(Completes::GameMode) => match spec.action {
                 Action::GameMode(name) => self.game_mode.complete(name, index),
+                Action::Addon(name) => self.addons.complete(self, name, index),
                 _ => Vec::new(),
             },
         };
@@ -509,6 +519,7 @@ impl<G: GameMode> BentoBox<G> {
             Action::AdminTeamSetOwner => self.admin_team_set_owner(call),
             Action::AdminTeamDisband => self.admin_team_disband(call),
             Action::GameMode(name) => self.game_mode.command(name, self, &call).await,
+            Action::Addon(name) => self.addons.command(name, self, &call).await,
         }
     }
 
@@ -699,6 +710,7 @@ impl<G: GameMode> BentoBox<G> {
         }
         let deleted = self.islands.lock().unwrap().delete_island(&island.unique_id);
         deleted.map_err(|e| Fail::key("general.errors.general", &[("error", &e.to_string())]))?;
+        self.addons.on_island_removed(self, island);
         self.delete_chunks_of(platform, island);
         Ok(())
     }

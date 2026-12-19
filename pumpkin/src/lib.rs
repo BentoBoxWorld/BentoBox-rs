@@ -237,6 +237,9 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
         EntityExplodeEvent, BlockPistonExtendEvent, BlockPistonRetractEvent
     );
 
+    for warning in bentobox_core::AddonSet::load_warnings(&bentobox.addons) {
+        warn!("{gm}: {warning}");
+    }
     for warning in bentobox.panel_warnings() {
         warn!("{gm}: {warning}");
     }

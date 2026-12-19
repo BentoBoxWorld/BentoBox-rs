@@ -7,6 +7,8 @@ use crate::*;
 struct TestMode(WorldSettings);
 
 impl GameMode for TestMode {
+    type Addons = ();
+
     fn name(&self) -> &str {
         "Test"
     }

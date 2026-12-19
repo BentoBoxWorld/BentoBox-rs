@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
+    AddonSet,
     BentoBox, BlockPos, BlockSpec, Button, ButtonTemplate, BossSpec, BreakOutcome, Click, CommandCall, CommandSpec, Completes, Effect, Env, Fail, GameMode,
     HIDE_ACTION_BAR, HIDE_BAR, Island, IslandStatus, MobSpec, StatusBar, Panel, Platform, PlatformError, PlayerHandle, PlayerId, Replacement, Root, WorldAccess, WorldSettings,
 };
@@ -187,7 +188,9 @@ pub struct OneBlockIsland {
     pub defeated_finales: std::collections::BTreeSet<String>,
 }
 
-pub struct OneBlock {
+pub struct OneBlockWith<A: AddonSet> {
+    /// The addons are the framework's to keep: this only names their types.
+    addons: std::marker::PhantomData<fn() -> A>,
     config: Config,
     phases: Phases,
     storage: Arc<dyn Storage>,
@@ -226,12 +229,16 @@ fn next_random(state: &mut u64) -> u64 {
     x ^ (x >> 31)
 }
 
-impl OneBlock {
+/// OneBlock with no addons. Name the addons with [`OneBlockWith`], e.g.
+/// `OneBlockWith<(Level, Warps)>`.
+pub type OneBlock = OneBlockWith<()>;
+
+impl<A: AddonSet> OneBlockWith<A> {
     /// `seed` starts the random number generator; tests pass a fixed one.
     pub fn new(config: Config, phases: Phases, storage: Arc<dyn Storage>, seed: u64) -> Result<Self, String> {
         let saved = storage::load_all::<OneBlockIsland>(&*storage, TABLE).map_err(|e| format!("loading {TABLE}: {e}"))?;
         let islands = saved.into_iter().map(|i| (i.unique_id.clone(), i)).collect();
-        Ok(Self { config, phases, storage, islands: Mutex::new(islands), queues: Default::default(), rng: Mutex::new(seed), set_counts: Default::default() })
+        Ok(Self { addons: std::marker::PhantomData, config, phases, storage, islands: Mutex::new(islands), queues: Default::default(), rng: Mutex::new(seed), set_counts: Default::default() })
     }
 
     pub fn phases(&self) -> &Phases {
@@ -497,7 +504,9 @@ impl OneBlock {
     }
 }
 
-impl GameMode for OneBlock {
+impl<A: AddonSet> GameMode for OneBlockWith<A> {
+    type Addons = A;
+
     fn name(&self) -> &str {
         "OneBlock"
     }
