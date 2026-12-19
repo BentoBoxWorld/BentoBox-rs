@@ -58,7 +58,7 @@ pub use islands_manager::IslandsManager;
 pub use locale::{Locale, Locales};
 pub use panels::{Click, Panel, PanelItem};
 pub use placeholders::Viewer;
-pub use platform::{BlockContents, EntityAt, Platform, PlatformError, PlayerHandle, SignText, Task, WorldAccess};
+pub use platform::{BlockContents, EntityAt, EntityDetail, Platform, PlatformError, PlayerHandle, SignText, Task, WorldAccess};
 pub use prompts::PromptAction;
 pub use ranks::RanksManager;
 pub use reload::Reloadable;

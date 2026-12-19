@@ -174,8 +174,14 @@ pub struct ChestItem {
     pub stored_enchantments: Vec<(String, u32)>,
     /// Potion id for potions and tipped arrows, e.g. `minecraft:long_weakness`.
     pub potion: Option<String>,
-    /// Custom name, as plain text.
+    /// Custom name: plain text, or text with legacy `§` codes for its colours and styles.
     pub name: Option<String>,
+    /// The lines of description under the name, each as the name is written.
+    pub lore: Vec<String>,
+    /// How worn a tool or piece of armour is: 0 for new.
+    pub damage: u32,
+    /// Whether the item never wears out.
+    pub unbreakable: bool,
 }
 
 /// A block that takes the place of a broken one, and what comes with it.

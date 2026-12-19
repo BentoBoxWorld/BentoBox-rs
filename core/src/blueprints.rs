@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::gamemode::ChestItem;
 use crate::items::{bukkit_item_text, entity_id, item_as_bukkit_text, material_id};
-use crate::platform::{BlockContents, WorldAccess};
+use crate::platform::{BlockContents, EntityAt, EntityDetail, WorldAccess};
 use crate::types::{BlockPos, BlockSpec, Environment};
 
 /// The bundle used when a player does not choose, as in Java BentoBox.
@@ -120,15 +120,109 @@ pub fn bukkit_name(id: &str) -> String {
     id.rsplit(':').next().unwrap_or(id).to_ascii_uppercase()
 }
 
-/// One mob of a blueprint.
+fn is_nothing(value: &f64) -> bool {
+    *value == 0.0
+}
+
+/// One mob or other entity of a blueprint, in the fields Java BentoBox's own
+/// `BlueprintEntity` has. Those it has that are not here (a horse's style and saddle,
+/// what an item frame holds, a painting's picture, display entities) are not kept.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BlueprintEntity {
     /// Bukkit's name for the kind of mob, e.g. `COW`.
     #[serde(rename = "type")]
     pub kind: String,
+    /// The name it was given, with legacy `§` codes for its colours and styles.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_name: Option<String>,
+    /// False for a baby; adults leave it out, as most mobs are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adult: Option<bool>,
+    /// Bukkit's name for a sheep's or a shulker's dye colour, e.g. `LIGHT_BLUE`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tamed: Option<bool>,
+    /// A villager's work by Bukkit's name, e.g. `FARMER`, its level and its experience.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profession: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub experience: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glowing: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gravity: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visual_fire: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub silent: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invulnerable: Option<bool>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub fire_ticks: i32,
+    /// How far up its block it is, so that a boat floats and a mob stands on a slab.
+    #[serde(skip_serializing_if = "is_nothing")]
+    pub y: f64,
+    /// The way an item frame or a painting faces by Bukkit's name, e.g. `NORTH`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub facing: Option<String>,
+}
+
+/// The kinds that hang on a block or place themselves, which are not lifted in their
+/// block when they are pasted.
+fn stays_put(kind: &str) -> bool {
+    kind.contains("item_frame") || kind.contains("painting") || kind.ends_with("_display") || kind.contains("leash_knot")
+}
+
+impl BlueprintEntity {
+    /// An entity as it stands in a world.
+    pub fn of(entity: &EntityAt) -> Self {
+        let detail = &entity.detail;
+        let upper = |name: &Option<String>| name.as_deref().map(bukkit_name);
+        let lifted = if stays_put(&entity.kind) { 0.0 } else { entity.at[1] - entity.at[1].floor() };
+        Self {
+            kind: bukkit_name(&entity.kind),
+            custom_name: entity.name.clone(),
+            // Only babies are marked, as in Java BentoBox.
+            adult: detail.adult.filter(|adult| !adult),
+            color: upper(&detail.color),
+            tamed: detail.tamed,
+            profession: upper(&detail.profession),
+            level: detail.level,
+            experience: detail.experience,
+            glowing: detail.glowing,
+            gravity: detail.gravity,
+            visual_fire: detail.visual_fire,
+            silent: detail.silent,
+            invulnerable: detail.invulnerable,
+            fire_ticks: detail.fire_ticks,
+            y: lifted,
+            facing: upper(&detail.facing),
+        }
+    }
+
+    /// What to make the entity once it has been made: the opposite of [`of`](Self::of).
+    pub fn detail(&self) -> EntityDetail {
+        let lower = |name: &Option<String>| name.as_deref().map(|name| name.trim().to_ascii_lowercase());
+        EntityDetail {
+            adult: self.adult,
+            color: lower(&self.color),
+            tamed: self.tamed,
+            profession: lower(&self.profession),
+            level: self.level,
+            experience: self.experience,
+            glowing: self.glowing,
+            gravity: self.gravity,
+            visual_fire: self.visual_fire,
+            silent: self.silent,
+            invulnerable: self.invulnerable,
+            fire_ticks: self.fire_ticks,
+            facing: lower(&self.facing),
+        }
+    }
 }
 
 type Placed<T> = Vec<([f64; 3], T)>;
@@ -332,10 +426,13 @@ impl Blueprint {
         }
         for (at, entities) in &self.entities {
             let pos = block_at(origin, *at);
-            let spot = [f64::from(pos.x) + 0.5, f64::from(pos.y), f64::from(pos.z) + 0.5];
             for entity in entities {
                 let name = entity.custom_name.as_ref().map(|name| name.replace("[name]", &who.owner));
-                if !world.spawn_entity(spot, &entity_id(&entity.kind), name.as_deref()).await {
+                let kind = entity_id(&entity.kind);
+                // In the middle of its block, as high in it as it was copied.
+                let lift = if stays_put(&kind) { 0.0 } else { entity.y.clamp(0.0, 1.0) };
+                let spot = [f64::from(pos.x) + 0.5, f64::from(pos.y) + lift, f64::from(pos.z) + 0.5];
+                if !world.spawn_entity_with(spot, &kind, name.as_deref(), &entity.detail()).await {
                     pasted.problems.push(format!("the server could not make a {}", entity.kind));
                 }
             }

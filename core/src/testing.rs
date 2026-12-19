@@ -50,6 +50,8 @@ pub struct FakeWorld {
     pub spawners: Rc<RefCell<HashMap<BlockPos, String>>>,
     /// Entities made with `spawn_entity`: where, what and its name.
     pub entities: Rc<RefCell<Vec<([f64; 3], String, Option<String>)>>>,
+    /// What else is known of some of them, by their place in `entities`.
+    pub entity_details: Rc<RefCell<HashMap<usize, crate::platform::EntityDetail>>>,
 }
 
 fn chunks(min: (i32, i32), max: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
@@ -99,7 +101,11 @@ impl WorldAccess for FakeWorld {
     fn mobs_in(&self, min: [f64; 3], max: [f64; 3]) -> Vec<EntityAt> {
         let inside = |at: &[f64; 3]| (0..3).all(|i| at[i] >= min[i] && at[i] <= max[i]);
         let entities = self.entities.borrow();
-        entities.iter().filter(|(at, ..)| inside(at)).map(|(at, kind, name)| EntityAt { at: *at, kind: kind.clone(), name: name.clone() }).collect()
+        let details = self.entity_details.borrow();
+        let known = entities.iter().enumerate().filter(|(_, (at, ..))| inside(at));
+        known
+            .map(|(n, (at, kind, name))| EntityAt { at: *at, kind: kind.clone(), name: name.clone(), detail: details.get(&n).cloned().unwrap_or_default() })
+            .collect()
     }
     async fn fill_container(&self, pos: BlockPos, items: &[crate::gamemode::ChestItem]) {
         self.containers.borrow_mut().insert(pos, items.to_vec());
@@ -110,6 +116,10 @@ impl WorldAccess for FakeWorld {
     async fn spawn_entity(&self, at: [f64; 3], entity: &str, name: Option<&str>) -> bool {
         self.entities.borrow_mut().push((at, entity.to_string(), name.map(str::to_string)));
         true
+    }
+    async fn spawn_entity_with(&self, at: [f64; 3], entity: &str, name: Option<&str>, detail: &crate::platform::EntityDetail) -> bool {
+        self.entity_details.borrow_mut().insert(self.entities.borrow().len(), detail.clone());
+        self.spawn_entity(at, entity, name).await
     }
     async fn set_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
         if !self.loaded.borrow().contains(&(pos.x >> 4, pos.z >> 4)) {
@@ -248,6 +258,8 @@ pub struct FakePlayer {
     pub can_see_dialogs: Rc<std::cell::Cell<bool>>,
     /// Permissions held on top of the usual ones, by full node: see [`FakePlayer::grant`].
     pub permissions: Rc<RefCell<std::collections::HashSet<String>>>,
+    /// The block the player is looking at, if any.
+    pub looking_at: Rc<std::cell::Cell<Option<BlockPos>>>,
 }
 
 impl FakePlayer {
@@ -347,6 +359,9 @@ impl PlayerHandle for FakePlayer {
     }
     fn show_title(&self, title: &str, subtitle: &str, _stay: u32) {
         self.titles.borrow_mut().push(format!("{title}|{subtitle}"));
+    }
+    fn looked_at_block(&self, _reach: f64) -> Option<BlockPos> {
+        self.looking_at.get()
     }
     fn position(&self) -> [f64; 3] {
         self.at.borrow().as_ref().map_or([0.0; 3], |at| at.1)

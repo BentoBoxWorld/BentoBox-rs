@@ -321,7 +321,14 @@ pub fn parse(message: &str) -> Vec<Span> {
                 plain.push('<');
             }
             '&' | '§' => {
-                // &#RRGGBB, then single-letter codes.
+                // Bukkit's `§x§R§R§G§G§B§B`, then &#RRGGBB, then single-letter codes.
+                if let Some(color) = bukkit_hex(&chars[i + 1..]) {
+                    p.push_text(&std::mem::take(&mut plain));
+                    p.style = Span { color: Some(color), click: p.style.click.take(), hover: p.style.hover.take(), ..Default::default() };
+                    p.gradient = None;
+                    i += 14;
+                    continue;
+                }
                 let hex: String = chars[i + 1..].iter().take(7).collect();
                 if let Some(color) = hex_color(&hex) {
                     p.push_text(&std::mem::take(&mut plain));
@@ -394,6 +401,155 @@ pub fn to_legacy(message: &str) -> String {
         out.push_str(&span.text);
     }
     out.strip_prefix("§r").map(String::from).unwrap_or(out)
+}
+
+/// The colour after the code sign in Bukkit's `§x§R§R§G§G§B§B`, if `after` starts with
+/// the `x` of one.
+fn bukkit_hex(after: &[char]) -> Option<String> {
+    if after.len() < 13 || !after[0].eq_ignore_ascii_case(&'x') {
+        return None;
+    }
+    let mut hex = String::from("#");
+    for pair in after[1..13].chunks(2) {
+        if !matches!(pair[0], '&' | '§') || !pair[1].is_ascii_hexdigit() {
+            return None;
+        }
+        hex.push(pair[1].to_ascii_uppercase());
+    }
+    Some(hex)
+}
+
+/// Spans as text with legacy `§` codes, losing nothing but clicks and hovers: the form
+/// Bukkit gives a sign's line or a mob's name in, and Java BentoBox saves in a blueprint.
+/// A colour that has no code of its own is written as Bukkit does, `§x§R§R§G§G§B§B`.
+pub fn spans_to_legacy(spans: &[Span]) -> String {
+    let mut out = String::new();
+    let mut styled = false;
+    for span in spans.iter().filter(|span| !span.text.is_empty()) {
+        // Codes only add to what came before, so a styled run is ended first.
+        if styled {
+            out.push_str("§r");
+        }
+        styled = false;
+        if let Some(color) = &span.color {
+            styled = true;
+            match COLORS.iter().find(|c| c.0 == color) {
+                Some(named) => out.extend(['§', named.1]),
+                None => {
+                    out.push_str("§x");
+                    for digit in format!("{:06X}", rgb(color)).chars() {
+                        out.extend(['§', digit]);
+                    }
+                }
+            }
+        }
+        for (on, code) in [(span.bold, 'l'), (span.italic, 'o'), (span.underlined, 'n'), (span.strikethrough, 'm'), (span.obfuscated, 'k')] {
+            if on {
+                styled = true;
+                out.extend(['§', code]);
+            }
+        }
+        out.push_str(&span.text);
+    }
+    out
+}
+
+/// The spans of text that has legacy `§` codes and nothing else: `&` and `<` are text.
+pub fn legacy_spans(text: &str) -> Vec<Span> {
+    let mut p = Parser::default();
+    let chars: Vec<char> = text.chars().collect();
+    let mut plain = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '§' {
+            if let Some(color) = bukkit_hex(&chars[i + 1..]) {
+                p.push_text(&std::mem::take(&mut plain));
+                p.style = Span { color: Some(color), ..Default::default() };
+                i += 14;
+                continue;
+            }
+            p.push_text(&std::mem::take(&mut plain));
+            if chars.get(i + 1).is_some_and(|code| p.legacy(*code)) {
+                i += 2;
+                continue;
+            }
+        }
+        plain.push(chars[i]);
+        i += 1;
+    }
+    p.push_text(&plain);
+    p.out
+}
+
+/// Text with legacy `§` codes as a JSON chat component. `italic` says whether the text
+/// starts out slanted, which the game does to an item's name and description: `None`
+/// leaves that to the game.
+pub fn legacy_to_json(text: &str, italic: Option<bool>) -> String {
+    let spans: Vec<_> = legacy_spans(text).iter().map(span_json).collect();
+    let mut json = serde_json::json!({ "text": "", "extra": spans });
+    if let Some(italic) = italic {
+        json["italic"] = italic.into();
+    }
+    json.to_string()
+}
+
+/// The spans of a JSON chat component, each with the style it takes from the parts it
+/// is inside. Text that is not JSON is one plain span.
+pub fn component_spans(component: &str) -> Vec<Span> {
+    fn flag(value: Option<&serde_json::Value>, inherited: bool) -> bool {
+        match value {
+            Some(serde_json::Value::Bool(on)) => *on,
+            // Saved data keeps true and false as 1 and 0.
+            Some(serde_json::Value::Number(n)) => n.as_i64() != Some(0),
+            Some(serde_json::Value::String(text)) => text == "true",
+            _ => inherited,
+        }
+    }
+    fn collect(value: &serde_json::Value, style: &Span, out: &mut Vec<Span>) {
+        match value {
+            serde_json::Value::String(text) => out.push(Span { text: text.clone(), ..style.clone() }),
+            // The first part of a list is the parent of the rest.
+            serde_json::Value::Array(parts) => {
+                let Some((first, rest)) = parts.split_first() else { return };
+                let mut inner = Vec::new();
+                collect(first, style, &mut inner);
+                let parent = inner.first().map(|span| Span { text: String::new(), ..span.clone() }).unwrap_or_else(|| style.clone());
+                out.append(&mut inner);
+                rest.iter().for_each(|part| collect(part, &parent, out));
+            }
+            serde_json::Value::Object(map) => {
+                let mut own = style.clone();
+                if let Some(named) = map.get("color").and_then(|c| c.as_str()).and_then(color) {
+                    own.color = Some(named);
+                }
+                own.bold = flag(map.get("bold"), own.bold);
+                own.italic = flag(map.get("italic"), own.italic);
+                own.underlined = flag(map.get("underlined"), own.underlined);
+                own.strikethrough = flag(map.get("strikethrough"), own.strikethrough);
+                own.obfuscated = flag(map.get("obfuscated"), own.obfuscated);
+                // The text of a part is always first, even when it is empty.
+                let text = map.get("text").and_then(|t| t.as_str()).unwrap_or_default();
+                out.push(Span { text: text.to_string(), ..own.clone() });
+                match map.get("extra") {
+                    Some(serde_json::Value::Array(extra)) => extra.iter().for_each(|part| collect(part, &own, out)),
+                    Some(extra) => collect(extra, &own, out),
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    match serde_json::from_str::<serde_json::Value>(component) {
+        Ok(json @ (serde_json::Value::Object(_) | serde_json::Value::Array(_) | serde_json::Value::String(_))) => collect(&json, &Span::default(), &mut out),
+        _ => out.push(Span { text: component.to_string(), ..Default::default() }),
+    }
+    out
+}
+
+/// A JSON chat component as text with legacy `§` codes: see [`spans_to_legacy`].
+pub fn component_to_legacy(component: &str) -> String {
+    spans_to_legacy(&component_spans(component))
 }
 
 fn span_json(span: &Span) -> serde_json::Value {
@@ -495,6 +651,27 @@ mod tests {
         // A legacy colour switches decorations off; an ampersand that is not a code is text.
         assert!(!parse("&l&abold?")[0].bold);
         assert_eq!(to_plain("fish & chips"), "fish & chips");
+    }
+
+    #[test]
+    fn chat_components_become_legacy_text_and_come_back() {
+        // Styles are inherited from the part a part is inside, and can be switched off.
+        let sign = r##"{"text":"","color":"red","bold":1,"extra":[{"text":"Hi "},{"text":"there","color":"#12AB3F","bold":false,"italic":true},"!"]}"##;
+        let legacy = component_to_legacy(sign);
+        assert_eq!(legacy, "§c§lHi §r§x§1§2§A§B§3§F§othere§r§c§l!");
+        // Both readers take it back, Bukkit's hex colours included.
+        for spans in [parse(&legacy), legacy_spans(&legacy)] {
+            let look: Vec<_> = spans.iter().map(|s| (s.text.as_str(), s.color.as_deref(), s.bold, s.italic)).collect();
+            assert_eq!(look, [("Hi ", Some("red"), true, false), ("there", Some("#12AB3F"), false, true), ("!", Some("red"), true, false)]);
+        }
+        // Plain text stays as it is, whatever form it comes in.
+        assert_eq!(component_to_legacy(r#"{"text":"Welcome"}"#), "Welcome");
+        assert_eq!(component_to_legacy(r#""Welcome""#), "Welcome");
+        assert_eq!(component_to_legacy("[Welcome]"), "[Welcome]");
+        assert_eq!(component_to_legacy(r#"["a",{"text":"b","color":"gold"}]"#), "a§6b");
+        // Only the code sign counts in text that is legacy alone.
+        assert_eq!(legacy_spans("fish & <chips>")[0].text, "fish & <chips>");
+        assert_eq!(legacy_to_json("§aHoe", Some(false)), r#"{"extra":[{"color":"green","text":"Hoe"}],"italic":false,"text":""}"#);
     }
 
     #[test]
