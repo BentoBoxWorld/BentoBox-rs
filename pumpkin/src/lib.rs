@@ -221,7 +221,9 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
             Command::new(aliases, &bentobox_core::text::to_plain(&bentobox.tr(DEFAULT_LANGUAGE, &format!("{}.description", tree.locale_key()), &[])))
                 .execute(handler());
         for child in &tree.children {
-            command = command.then(command_node(&bentobox, root, child, &[]));
+            for word in std::iter::once(child.label).chain(child.aliases.iter().copied()) {
+                command = command.then(command_node(&bentobox, root, child, word, &[]));
+            }
         }
         // Words after the root that are not a subcommand still reach the core, which
         // answers with the help line.
@@ -705,6 +707,25 @@ impl WorldAccess for PumpkinWorld {
         fill_container(&self.world, host_pos(pos), items).await;
     }
 
+    async fn block_contents(&self, pos: BlockPos) -> bentobox_core::BlockContents {
+        block_contents(&self.world, host_pos(pos)).await
+    }
+
+    fn mobs_in(&self, min: [f64; 3], max: [f64; 3]) -> Vec<bentobox_core::EntityAt> {
+        let mut mobs = Vec::new();
+        for entity in self.world.get_entities_in_box((min[0], min[1], min[2]), (max[0], max[1], max[2])) {
+            let kind = snake_case(&format!("{:?}", entity.get_type()));
+            // Only what is alive: not items on the ground, floating text and the like.
+            if kind == "player" || entity.as_living().is_none() {
+                continue;
+            }
+            let (x, y, z) = entity.get_position();
+            let name = entity.get_custom_name().map(|name| name.get_text()).filter(|name| !name.is_empty());
+            mobs.push(bentobox_core::EntityAt { at: [x, y, z], kind: format!("minecraft:{kind}"), name });
+        }
+        mobs
+    }
+
     fn set_spawner(&self, pos: BlockPos, entity: &str) {
         let id = if entity.contains(':') { entity.to_string() } else { format!("minecraft:{entity}") };
         if let Err(e) = self.world.set_block_entity_nbt(host_pos(pos), &spawner_nbt(&id)) {
@@ -1051,7 +1072,8 @@ fn host_node(node: &str) -> String {
 /// subcommand is a literal and each argument a named word, so clients show and
 /// tab-complete them. Every node runs the command: the core decides whether the words
 /// are right and answers with the help line if not.
-fn command_node<G: GameMode>(bentobox: &Arc<BentoBox<G>>, root: Root, spec: &CommandSpec, parents: &[&'static str]) -> CommandNode {
+/// `label` is the word typed for it: the command's own, or one of its aliases.
+fn command_node<G: GameMode>(bentobox: &Arc<BentoBox<G>>, root: Root, spec: &CommandSpec, label: &'static str, parents: &[&'static str]) -> CommandNode {
     let path: Vec<&'static str> = parents.iter().copied().chain([spec.label]).collect();
     // Argument names must differ and are shown to the player as they are.
     let mut params: Vec<String> = Vec::new();
@@ -1061,9 +1083,11 @@ fn command_node<G: GameMode>(bentobox: &Arc<BentoBox<G>>, root: Root, spec: &Com
         params.push(if taken { format!("{name}{}", params.len() + 1) } else { name });
     }
     let run = || CommandRunner { bentobox: bentobox.clone(), root, path: path.clone(), params: params.clone() };
-    let mut node = CommandNode::literal(spec.label).execute(run());
+    let mut node = CommandNode::literal(label).execute(run());
     for child in &spec.children {
-        node = node.then(command_node(bentobox, root, child, &path));
+        for word in std::iter::once(child.label).chain(child.aliases.iter().copied()) {
+            node = node.then(command_node(bentobox, root, child, word, &path));
+        }
     }
     // Each argument hangs under the one before it, so build from the last one back.
     let mut chain: Option<CommandNode> = None;
@@ -1836,6 +1860,69 @@ fn nbt_bytes(compound: &serde_json::Value) -> Vec<u8> {
     out
 }
 
+/// Reads data in the game's saved form (NBT), the bytes of an unnamed compound, as JSON:
+/// the opposite of [`nbt_bytes`]. Numbers of every size become numbers and arrays lists.
+/// `None` if the bytes are not that.
+fn nbt_value(bytes: &[u8]) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    struct Reader<'a>(&'a [u8]);
+    impl Reader<'_> {
+        fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+            let (head, rest) = self.0.split_first_chunk::<N>()?;
+            self.0 = rest;
+            Some(*head)
+        }
+        fn string(&mut self) -> Option<String> {
+            let len = usize::from(u16::from_be_bytes(self.take()?));
+            let (text, rest) = self.0.split_at_checked(len)?;
+            self.0 = rest;
+            Some(String::from_utf8_lossy(text).into_owned())
+        }
+        fn list(&mut self, kind: u8, depth: u8) -> Option<Value> {
+            let len = i32::from_be_bytes(self.take()?).max(0);
+            (0..len).map(|_| self.payload(kind, depth)).collect::<Option<Vec<Value>>>().map(Value::Array)
+        }
+        fn payload(&mut self, kind: u8, depth: u8) -> Option<Value> {
+            // Saved data nests a few levels; anything deeper is not saved data.
+            let depth = depth.checked_sub(1)?;
+            Some(match kind {
+                1 => Value::from(i8::from_be_bytes(self.take()?)),
+                2 => Value::from(i16::from_be_bytes(self.take()?)),
+                3 => Value::from(i32::from_be_bytes(self.take()?)),
+                4 => Value::from(i64::from_be_bytes(self.take()?)),
+                5 => Value::from(f32::from_be_bytes(self.take()?)),
+                6 => Value::from(f64::from_be_bytes(self.take()?)),
+                7 => self.list(1, depth)?,
+                8 => Value::String(self.string()?),
+                9 => {
+                    let [of] = self.take()?;
+                    self.list(of, depth)?
+                }
+                10 => {
+                    let mut entries = serde_json::Map::new();
+                    loop {
+                        let [kind] = self.take()?;
+                        if kind == 0 {
+                            break Value::Object(entries);
+                        }
+                        let name = self.string()?;
+                        entries.insert(name, self.payload(kind, depth)?);
+                    }
+                }
+                11 => self.list(3, depth)?,
+                12 => self.list(4, depth)?,
+                _ => return None,
+            })
+        }
+    }
+    let mut reader = Reader(bytes);
+    let [kind] = reader.take()?;
+    if kind != 10 {
+        return None;
+    }
+    reader.payload(kind, 64)
+}
+
 /// A mob spawner's saved data.
 fn spawner_nbt(entity: &str) -> Vec<u8> {
     nbt_bytes(&serde_json::json!({ "id": "minecraft:mob_spawner", "SpawnData": { "entity": { "id": entity } } }))
@@ -2028,6 +2115,95 @@ fn container_at(world: &World, pos: HostPos) -> Option<pumpkin_plugin_api::host:
     Some(container.get_inventory())
 }
 
+/// The item in a stack, with the extra data that [`item_stack`] writes: the opposite of it.
+async fn chest_item(stack: &pumpkin_plugin_api::ItemStack, slot: u32) -> Option<ChestItem> {
+    let item = stack.get_registry_key().await;
+    if item.is_empty() || item.ends_with(":air") || item == "air" {
+        return None;
+    }
+    let mut out = ChestItem { slot, item: bentobox_core::items::material_id(&item), count: stack.get_count().await, ..Default::default() };
+    let Ok(Some(tree)) = stack.to_nbt().await else { return Some(out) };
+    let tag = |index: u32| tree.tags.get(index as usize);
+    let child = |of: u32, key: &str| match tag(of)? {
+        NbtTag::Compound(entries) => entries.iter().find(|entry| entry.key == key).map(|entry| entry.value),
+        _ => None,
+    };
+    let string = |index: u32| match tag(index)? {
+        NbtTag::StringTag(text) => Some(text.clone()),
+        _ => None,
+    };
+    let levels = |index: u32| {
+        // Older saves keep the levels one step further in.
+        let index = child(index, "levels").unwrap_or(index);
+        let Some(NbtTag::Compound(entries)) = tag(index) else { return Vec::new() };
+        let level = |entry: &NbtEntry| match tag(entry.value)? {
+            NbtTag::Int(level) => Some((entry.key.clone(), (*level).max(0) as u32)),
+            NbtTag::Short(level) => Some((entry.key.clone(), (*level).max(0) as u32)),
+            NbtTag::Byte(level) => Some((entry.key.clone(), (*level).max(0) as u32)),
+            _ => None,
+        };
+        entries.iter().filter_map(level).collect()
+    };
+    let Some(components) = child(tree.root, "components") else { return Some(out) };
+    if let Some(index) = child(components, "minecraft:enchantments") {
+        out.enchantments = levels(index);
+    }
+    if let Some(index) = child(components, "minecraft:stored_enchantments") {
+        out.stored_enchantments = levels(index);
+    }
+    out.potion = child(components, "minecraft:potion_contents").and_then(|index| child(index, "potion")).and_then(string);
+    if let Some(index) = child(components, "minecraft:custom_name") {
+        // A name is saved as text, as chat JSON or as a compound with the text in it.
+        let name = string(index).map(|name| plain_line(&name)).or_else(|| child(index, "text").and_then(string));
+        out.name = name.filter(|name| !name.is_empty());
+    }
+    Some(out)
+}
+
+/// The text of a line the server holds as a text component in JSON.
+fn plain_line(line: &str) -> String {
+    match serde_json::from_str::<serde_json::Value>(line) {
+        Ok(serde_json::Value::String(text)) => text,
+        _ => bentobox_core::items::plain_text(line),
+    }
+}
+
+/// What the block at `pos` holds: a sign's text, a container's items or a spawner's mob.
+async fn block_contents(world: &World, pos: HostPos) -> bentobox_core::BlockContents {
+    use pumpkin_plugin_api::block_entity::{BlockEntityType, SignText};
+    let mut contents = bentobox_core::BlockContents::default();
+    let sign = |front: SignText, back: SignText| {
+        let lines = |side: &SignText| side.messages.iter().map(|line| plain_line(line)).collect();
+        bentobox_core::SignText { front: lines(&front), back: lines(&back), glowing: (front.has_glowing_text, back.has_glowing_text) }
+    };
+    match world.get_block_entity(pos) {
+        None => {}
+        Some(BlockEntityType::SignBlockEntity(entity)) => contents.sign = Some(sign(entity.get_front_text(), entity.get_back_text())),
+        Some(BlockEntityType::HangingSignBlockEntity(entity)) => contents.sign = Some(sign(entity.get_front_text(), entity.get_back_text())),
+        Some(BlockEntityType::MobSpawnerBlockEntity(_)) => {
+            // The spawner says how fast it works but not what it makes: that is only in
+            // its saved data.
+            let saved = world.get_block_entity_nbt(pos).and_then(|bytes| nbt_value(&bytes));
+            let mob = saved.as_ref().and_then(|saved| saved.pointer("/SpawnData/entity/id")).and_then(|id| id.as_str());
+            contents.spawner = mob.map(str::to_string);
+        }
+        Some(_) => {
+            if let Some(inventory) = container_at(world, pos) {
+                let mut items = Vec::new();
+                for slot in 0..inventory.get_size() {
+                    if let Some(stack) = inventory.get_item(slot)
+                        && let Some(item) = chest_item(&stack, slot).await
+                    {
+                        items.push(item);
+                    }
+                }
+                contents.items = Some(items);
+            }
+        }
+    }
+    contents
+}
+
 /// Puts items in the container block at `pos`, if there is one.
 async fn fill_container(world: &World, pos: HostPos, items: &[ChestItem]) {
     let Some(inventory) = container_at(world, pos) else {
@@ -2043,7 +2219,31 @@ async fn fill_container(world: &World, pos: HostPos, items: &[ChestItem]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Clock, clock_to_follow};
+    use super::{Clock, clock_to_follow, nbt_bytes, nbt_value, spawner_nbt};
+
+    #[test]
+    fn saved_data_is_read_back_as_it_was_written() {
+        let sign = serde_json::json!({
+            "id": "minecraft:sign",
+            "is_waxed": false,
+            "front_text": { "has_glowing_text": true, "color": "black", "messages": [{ "text": "[start]" }, { "text": "" }] },
+            "x": -12,
+            "scale": 1.5
+        });
+        // True and false are saved as bytes.
+        let mut read = nbt_value(&nbt_bytes(&sign)).unwrap();
+        assert_eq!((read["is_waxed"].take(), read["front_text"]["has_glowing_text"].take()), (0.into(), 1.into()));
+        let mut sign = sign;
+        sign["is_waxed"].take();
+        sign["front_text"]["has_glowing_text"].take();
+        assert_eq!(read, sign);
+        // What a spawner makes is found in its saved data.
+        let spawner = nbt_value(&spawner_nbt("minecraft:blaze")).unwrap();
+        assert_eq!(spawner.pointer("/SpawnData/entity/id").and_then(|id| id.as_str()), Some("minecraft:blaze"));
+        // Bytes that are not saved data are refused, not read past their end.
+        assert_eq!(nbt_value(&[10, 8, 0, 2, b'i', b'd', 0, 9, b'x']), None);
+        assert_eq!(nbt_value(&[3, 0, 0, 0, 1]), None);
+    }
 
     #[test]
     fn the_clock_that_was_set_leads_and_the_main_world_leads_at_the_start() {
