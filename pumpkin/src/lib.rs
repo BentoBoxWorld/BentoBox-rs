@@ -491,13 +491,32 @@ const SOFT_LANDING_MS: u64 = 5000;
 /// Players just teleported, by entity number, with when their fall starts to hurt again.
 static SOFT_LANDINGS: Shared<HashMap<i32, u64>> = Shared::new();
 
+/// The players who have died, by id, with when the death stops counting: never while
+/// they have not respawned, then a few seconds more. The server can respawn a player
+/// twice when two requests arrive together, and the second finds them alive.
+static DIED: Shared<HashMap<String, u64>> = Shared::new();
+const RESPAWN_AGAIN_MS: u64 = 3000;
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// True if the player died and is respawning now.
+fn respawning_after_death(id: &str) -> bool {
+    let now = now_ms();
+    DIED.with(|died| {
+        let mut died = died.borrow_mut();
+        died.retain(|_, until| *until >= now);
+        died.get_mut(id).map(|until| *until = (*until).min(now + RESPAWN_AGAIN_MS)).is_some()
+    })
+}
+
 /// Makes the next landing of a player who is about to be teleported harmless. The server
 /// keeps how far they have fallen through a teleport, and nothing a plugin can call
 /// clears it.
 fn soften_landing(player: &Player) {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let id = player.as_entity().get_id() as i32;
-    SOFT_LANDINGS.with(|landings| landings.borrow_mut().insert(id, now + SOFT_LANDING_MS));
+    SOFT_LANDINGS.with(|landings| landings.borrow_mut().insert(id, now_ms() + SOFT_LANDING_MS));
 }
 
 /// The bars on show, by key, with who sees each and its title.
@@ -1241,7 +1260,11 @@ impl<G: GameMode> EventHandler<PlayerDeathEvent> for BossGuard<G> {
     async fn handle(&self, _server: Server, event: EventRef<'_, PlayerDeathEvent>) {
         if let Ok(data) = event.get() {
             let (x, y, z) = data.player.get_position();
-            self.bentobox.player_died(&data.player.get_world().get_name(), [x, y, z]);
+            let world = data.player.get_world().get_name();
+            let id = data.player.get_id().to_string();
+            self.bentobox.player_died(&world, [x, y, z]);
+            self.bentobox.count_death(&world, &PlayerId(id.clone()));
+            DIED.with(|died| died.borrow_mut().insert(id, u64::MAX));
         }
     }
 }
@@ -1604,10 +1627,13 @@ impl<G: GameMode> EventHandler<PlayerSpawnLocationEvent> for RespawnHandler<G> {
     async fn handle(&self, _server: Server, event: EventRef<'_, PlayerSpawnLocationEvent>) {
         let Ok(data) = event.get() else { return };
         // Only deaths: the event also fires when a living player comes back from the End.
-        if data.cancelled || data.player.get_health() > 0.0 {
+        // The death is remembered because the player's health may be back before this runs.
+        let id = data.player.get_id().to_string();
+        let died = respawning_after_death(&id);
+        if data.cancelled || !(died || data.player.get_health() <= 0.0) {
             return;
         }
-        let id = PlayerId(data.player.get_id().to_string());
+        let id = PlayerId(id);
         let died_in = data.player.get_world().get_name();
         if let Some((_, pos)) = self.bentobox.respawn_point(&died_in, &id) {
             let _ = event.update(move |e| e.spawn_pos = (pos[0], pos[1], pos[2]));

@@ -22,7 +22,7 @@ impl<G: GameMode> BentoBox<G> {
         island.max_team_size.unwrap_or(self.game_mode.settings().max_team_size)
     }
 
-    fn number(text: &str) -> Result<usize, Fail> {
+    pub(crate) fn number(text: &str) -> Result<usize, Fail> {
         text.parse().map_err(|_| Fail::key("general.errors.must-be-positive-number", &[("number", text)]))
     }
 
@@ -235,6 +235,7 @@ impl<G: GameMode> BentoBox<G> {
             return Err(Fail::key("commands.admin.register.already-owned", &[]));
         }
         island.owner = Some(target.clone());
+        island.spawn = false;
         island.members.insert(target, RanksManager::OWNER_RANK);
         let at = Self::xyz(island.center);
         self.save_island(island)?;

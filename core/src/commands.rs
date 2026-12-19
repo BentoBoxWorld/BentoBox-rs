@@ -90,6 +90,10 @@ pub enum Action {
     AdminDeleteHomes,
     /// A command that changes an island's protection range.
     AdminRange(RangeChange),
+    AdminCount(Counter, RangeChange),
+    AdminSetSpawn,
+    AdminSetSpawnPoint,
+    Spawn,
     AdminSwitch,
     AdminWhy,
     AdminRegister,
@@ -123,7 +127,14 @@ pub struct CommandSpec {
     pub ops_only: bool,
 }
 
-/// The ways an admin command changes an island's protection range.
+/// What is counted for a player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Counter {
+    Resets,
+    Deaths,
+}
+
+/// The ways an admin command changes an island's protection range or a player's count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RangeChange {
     Set,
@@ -228,6 +239,7 @@ impl CommandSpec {
             c("near", "island.near", true, Action::Near),
             c("reset", "island.reset", true, Action::Reset),
             c("settings", "island.settings", true, Action::Settings),
+            c("spawn", "island.spawn", true, Action::Spawn),
             c("team", "island.team", true, Action::Team).with(vec![
                 c("invite", "island.team.invite", true, Action::TeamInvite).completing(&[Completes::Players]),
                 c("uninvite", "island.team.invite", true, Action::TeamUninvite).completing(&[Completes::Players]).key("commands.island.team.invite.cancel"),
@@ -286,6 +298,20 @@ impl CommandSpec {
                 c("add", "admin.range.add", false, Action::AdminRange(RangeChange::Add)).completing(&[Completes::Players]),
                 c("remove", "admin.range.remove", false, Action::AdminRange(RangeChange::Remove)).completing(&[Completes::Players]),
             ]),
+            c("resets", "admin.resets", false, Action::Help).with(vec![
+                c("set", "admin.resets.set", false, Action::AdminCount(Counter::Resets, RangeChange::Set)).completing(&[Completes::Players]),
+                c("reset", "admin.resets.remove", false, Action::AdminCount(Counter::Resets, RangeChange::Reset)).completing(&[Completes::Players]),
+                c("add", "admin.resets.add", false, Action::AdminCount(Counter::Resets, RangeChange::Add)).completing(&[Completes::Players]),
+                c("remove", "admin.resets.remove", false, Action::AdminCount(Counter::Resets, RangeChange::Remove)).completing(&[Completes::Players]),
+            ]),
+            c("deaths", "admin.deaths", false, Action::Help).with(vec![
+                c("set", "admin.deaths.set", false, Action::AdminCount(Counter::Deaths, RangeChange::Set)).completing(&[Completes::Players]),
+                c("reset", "admin.deaths.reset", false, Action::AdminCount(Counter::Deaths, RangeChange::Reset)).completing(&[Completes::Players]),
+                c("add", "admin.deaths.add", false, Action::AdminCount(Counter::Deaths, RangeChange::Add)).completing(&[Completes::Players]),
+                c("remove", "admin.deaths.remove", false, Action::AdminCount(Counter::Deaths, RangeChange::Remove)).completing(&[Completes::Players]),
+            ]),
+            c("setspawn", "admin.setspawn", true, Action::AdminSetSpawn),
+            c("setspawnpoint", "admin.setspawnpoint", true, Action::AdminSetSpawnPoint),
             c("switch", "mod.switch", true, Action::AdminSwitch).key("commands.admin.switch"),
             c("why", "admin.why", false, Action::AdminWhy).completing(&[Completes::Players]),
             c("register", "admin.register", true, Action::AdminRegister).completing(&[Completes::Players]),
@@ -377,6 +403,15 @@ pub(crate) struct PlayerRecord {
     /// Settings kept for the player, by name. See [`BentoBox::player_meta`].
     #[serde(default)]
     pub meta: std::collections::BTreeMap<String, String>,
+    /// How many times the player has reset their island.
+    #[serde(default)]
+    pub resets: u32,
+    /// How many times the player has died in the game world.
+    #[serde(default)]
+    pub deaths: u32,
+    /// When the player was last on the server, in milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub last_seen: u64,
 }
 
 /// An invitation to join a team, waiting for an answer. Invitations are not saved.
@@ -577,6 +612,10 @@ impl<G: GameMode> BentoBox<G> {
             Action::AdminResetHome => self.admin_reset_home(call),
             Action::AdminDeleteHomes => self.admin_delete_homes(call),
             Action::AdminRange(change) => self.admin_range(call, change),
+            Action::AdminCount(counter, change) => self.admin_count(call, counter, change),
+            Action::AdminSetSpawn => self.admin_set_spawn(call),
+            Action::AdminSetSpawnPoint => self.admin_set_spawn_point(call),
+            Action::Spawn => self.spawn(call),
             Action::AdminSwitch => self.admin_switch(call),
             Action::AdminWhy => self.admin_why(call),
             Action::AdminRegister => self.admin_register(call),
@@ -666,6 +705,9 @@ impl<G: GameMode> BentoBox<G> {
                 player_name: String::new(),
                 logout_location: None,
                 meta: Default::default(),
+                resets: 0,
+                deaths: 0,
+                last_seen: 0,
             });
             record.player_name = name;
             // Losing a name only costs a nicer message later.
@@ -680,11 +722,8 @@ impl<G: GameMode> BentoBox<G> {
         self.panel_closed(&player.id());
         self.drop_coops_if_team_gone(platform, &player.id());
         let here = (player.world() == self.game_mode.settings().world_name).then(|| player.position());
-        let mut players = self.players.lock().unwrap();
-        if let Some(record) = players.get_mut(&player.id()).filter(|r| r.logout_location != here) {
-            record.logout_location = here;
-            let _ = storage::save(&*self.storage, PLAYERS, &record.unique_id.0, record);
-        }
+        let now = platform.now_ms();
+        self.change_player(&player.id(), |record| (record.logout_location, record.last_seen) = (here, now));
     }
 
     /// As in Java BentoBox, coop players lose their rank when the last member of the
@@ -710,6 +749,7 @@ impl<G: GameMode> BentoBox<G> {
     pub fn player_joined<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player) {
         self.remember(player);
         let id = player.id();
+        self.forget_resets_before_epoch(&id);
         let Some(at) = self.players.lock().unwrap().get(&id).and_then(|r| r.logout_location) else { return };
         let world = self.game_mode.settings().world_name.clone();
         let block = crate::types::BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
@@ -1021,7 +1061,9 @@ impl<G: GameMode> BentoBox<G> {
         }
         let id = call.user.id();
         let island = self.owned_island(&id)?;
+        self.check_resets_left(call.user)?;
         self.ask_confirmation(&call, Some("commands.island.reset.confirmation"))?;
+        self.change_player(&id, |record| record.resets += 1);
         // As in Java BentoBox, the team goes with the island.
         for member in island.team().filter(|m| **m != id) {
             if let Some(member) = call.platform.player(member) {
@@ -1132,6 +1174,9 @@ impl<G: GameMode> BentoBox<G> {
             self.remove_island(call.platform, &old).await?;
         }
         self.invites.lock().unwrap().remove(&id);
+        if self.game_mode.settings().deaths_team_join_reset {
+            self.change_player(&id, |record| record.deaths = 0);
+        }
         island.members.insert(id, RanksManager::MEMBER_RANK);
         self.save_island(island)?;
         self.tell(call.user, "commands.island.team.invite.accept.you-joined-island", &[("label", &self.root_label(Root::Player))]);
@@ -1168,11 +1213,19 @@ impl<G: GameMode> BentoBox<G> {
         if island.owner.as_ref() == Some(&id) {
             return Err(Fail::key("commands.island.team.leave.cannot-leave", &[]));
         }
+        let lose_reset = self.game_mode.settings().leavers_lose_reset;
+        if lose_reset && !self.pending.lock().unwrap().contains_key(&id) {
+            self.tell_resets_left(call.user);
+        }
         self.ask_confirmation(&call, None)?;
         island.members.remove(&id);
         let owner = island.owner.clone();
         self.save_island(island)?;
         self.tell(call.user, "commands.island.team.leave.success", &[]);
+        if lose_reset {
+            self.change_player(&id, |record| record.resets += 1);
+            self.tell_resets_left(call.user);
+        }
         if let Some(owner) = owner.and_then(|o| call.platform.player(&o)) {
             self.tell(&owner, "commands.island.team.leave.left-your-island", &[("name", &call.user.name())]);
         }
@@ -1331,6 +1384,8 @@ impl<G: GameMode> BentoBox<G> {
     pub async fn send_away<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player) {
         if self.island_of(&player.id()).is_some() {
             self.island_command(platform, player);
+        } else if let Some(spawn) = self.spawn_island() {
+            self.send_to_island(platform, player, spawn, "");
         } else if let Err(error) = platform.send_to_spawn(player).await {
             platform.log(true, &format!("Could not send {} to spawn: {error}", player.name()));
         }
@@ -1470,7 +1525,16 @@ impl<G: GameMode> BentoBox<G> {
             send("island-uuid", &[("uuid", &island.unique_id)]);
         }
         match &island.owner {
-            Some(owner) => send("owner", &[("owner", &self.name_of(owner)), ("uuid", &owner.0)]),
+            Some(owner) => {
+                send("owner", &[("owner", &self.name_of(owner)), ("uuid", &owner.0)]);
+                if admin {
+                    let limit = self.game_mode.settings().reset_limit;
+                    let total = if limit < 0 { "Unlimited".to_string() } else { limit.to_string() };
+                    send("deaths", &[("number", &self.deaths(owner).to_string())]);
+                    send("resets-left", &[("number", &self.resets(owner).to_string()), ("total", &total)]);
+                }
+            }
+            None if island.spawn => send("is-spawn", &[]),
             None => send("unowned", &[]),
         }
         send("team-members-title", &[]);

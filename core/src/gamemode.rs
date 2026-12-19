@@ -34,6 +34,18 @@ pub struct WorldSettings {
     pub max_team_size: usize,
     /// The most homes an island can have, the default one included. At least 1.
     pub max_homes: usize,
+    /// How many times a player may reset their island. -1 is no limit; 0 is none at all.
+    pub reset_limit: i32,
+    /// Whether leaving a team uses up one of the player's resets.
+    pub leavers_lose_reset: bool,
+    /// Whether deaths in the game world are counted.
+    pub deaths_counted: bool,
+    /// The most deaths counted for a player.
+    pub deaths_max: u32,
+    /// Whether a player's deaths go back to none when they join a team.
+    pub deaths_team_join_reset: bool,
+    /// Whether a player's deaths go back to none when they start a new island.
+    pub deaths_reset_on_new_island: bool,
     /// The shortest and longest name an island may be given.
     pub name_min_length: usize,
     pub name_max_length: usize,
@@ -72,6 +84,12 @@ impl Default for WorldSettings {
             admin_command_aliases: vec!["bbox".into()],
             max_team_size: 4,
             max_homes: 1,
+            reset_limit: -1,
+            leavers_lose_reset: false,
+            deaths_counted: true,
+            deaths_max: 10,
+            deaths_team_join_reset: true,
+            deaths_reset_on_new_island: true,
             name_min_length: 4,
             name_max_length: 20,
             name_uniqueness: false,

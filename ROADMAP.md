@@ -46,8 +46,8 @@ Flags still to add, as the server's events allow:
 
 | # | Item | Notes |
 |---|------|-------|
-| 6 | **Remaining player commands** | Done: `lock`, `near`, `renamehome` (the new name is asked for in chat, by a prompt service other commands can use), `team uninvite`. Left: `spawn` (needs a spawn island), `language` and its panel, the team and invite panels, the homes panel. |
-| 7 | **Remaining admin commands** | Done: `register`, `unregister`, `switch`, `why`, `tpuser`, `setmaxhomes`, `resethome`, `deletehomes`, `range set`, `reset`, `add` and `remove`, `team maxsize`, `team disbandall`. Left: `setspawn`, `setspawnpoint`, `setprotectionlocation`, `reload`, `range display` and the bonus ranges, the `resets`, `deaths` and `purge` groups, `team fix`. |
+| 6 | **Remaining player commands** | Done: `lock`, `near`, `renamehome` (the new name is asked for in chat, by a prompt service other commands can use), `team uninvite`, `spawn`. Left: `language` and its panel, the team and invite panels, the homes panel. |
+| 7 | **Remaining admin commands** | Done: `register`, `unregister`, `switch`, `why`, `tpuser`, `setmaxhomes`, `resethome`, `deletehomes`, `range set`, `reset`, `add` and `remove`, `team maxsize`, `team disbandall`, `setspawn`, `setspawnpoint`, the `resets` and `deaths` groups (with the reset limit and the death count behind them). Left: `reload`, `setprotectionlocation`, `range display` and the bonus ranges, the `purge` group, `team fix`. |
 | 8 | **Limits kept per island and player** | Reset limits, death counts, team, coop and trust size limits by permission, home limits by permission, protection range bonuses. |
 | 9 | **Dialogs** | Done: a dialog service in core, used as Java BentoBox uses it for confirmations, team invitations and the go picker, each with its config switch and chat as the fallback. Left: typed input in a dialog (names, numbers), which the server's dialogs cannot return yet (see `PUMPKIN-BUGS`), and the choose-your-game dialog, which needs a second game mode. |
 | 10 | **Placeholders** | The island, team and game mode placeholders Java BentoBox registers, usable in locale text, panels and holograms, with a way for addons to add their own. |
@@ -59,7 +59,7 @@ Flags still to add, as the server's events allow:
 |---|------|-------|
 | 12 | **Blueprints and bundles** | Reading Java BentoBox's `.blu` files, pasting islands from them, the island creation panel, the admin blueprint commands. Needed by every game mode but OneBlock. |
 | 13 | **Nether and End islands** | The three linked worlds, portals between them, per-dimension homes and flags. |
-| 14 | **Island spawn and world spawn** | A spawn island, spawn protection, `spawn`. |
+| 14 | **Island spawn and world spawn** | Done: a spawn island (`setspawn`), `spawn`. Left: protection settings of its own for the spawn, removing the spawn again. |
 | 15 | **More game modes** | BSkyBlock first, then AcidIsland, CaveBlock, SkyGrid, Boxed. Each should be small once blueprints and the worlds are in. |
 | 16 | **More addons** | Border, Limits, Biomes, Magic Cobblestone Generator, Bank, Likes, Visit, Island Fly, Upgrades, Control Panel, Inventory Switcher, Greenhouses, Check Me Out. In the order server owners ask for them. |
 | 17 | **OneBlock leftovers** | `setchest`, the phase order editor, level, bank and economy requirements (after items 2 and the Bank addon), finale bosses that cannot break blocks. |

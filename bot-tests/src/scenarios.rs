@@ -26,6 +26,7 @@ scenarios!(
     pvp_is_off_and_a_locked_island_expels_visitors,
     reset_by_dialog,
     admin_commands_and_the_bypass_switch,
+    player_counts_and_the_spawn_island,
 );
 
 /// A new island for the bot, standing on it.
@@ -213,5 +214,37 @@ async fn admin_commands_and_the_bypass_switch() {
     boss.expect_action_bar("Block breaking disabled").await;
     owner.command_says("ob count", "block 0").await;
     owner.leave();
+    boss.leave();
+}
+
+async fn player_counts_and_the_spawn_island() {
+    let owner = island("Sam").await;
+    let boss = Bot::join("Chief").await;
+    console("op Chief");
+    boss.pause(1000).await;
+    // Deaths in the game world are counted; admins change the count.
+    boss.command_says("oba deaths set Sam 2", "Sam's deaths to 2").await;
+    console("kill Sam");
+    owner.pause(3000).await;
+    assert!(owner.position().y > 100.0, "a player who dies comes back on their island, not at {:?}", owner.position());
+    boss.command_says("oba info Sam", "Deaths: 3").await;
+    boss.command_says("oba resets add Sam 1", "increasing the total to 1").await;
+    boss.command_says("ob spawn", "no spawn").await;
+    // The island the admin stands on becomes the spawn, and its owner loses it.
+    console("tp Chief Sam");
+    boss.pause(2000).await;
+    boss.command("oba setspawn");
+    boss.answer_dialog(0).await;
+    boss.expect_chat("as the spawn for this world").await;
+    let visitor = Bot::join("Vic").await;
+    visitor.command_says("ob spawn", "Teleporting you to the spawn").await;
+    visitor.pause(3000).await;
+    visitor.mine(visitor.block_below()).await;
+    visitor.expect_action_bar("Block breaking disabled").await;
+    assert_eq!(visitor.deaths(), 0, "arriving at spawn does not kill");
+    owner.command("ob");
+    owner.expect_chat("Your island is ready").await;
+    owner.leave();
+    visitor.leave();
     boss.leave();
 }

@@ -233,6 +233,9 @@ impl<G: GameMode> BentoBox<G> {
                 let made = islands.create_island(gm, settings, id.clone(), platform.now_ms());
                 match made {
                     Ok(island) => {
+                        if settings.deaths_reset_on_new_island {
+                            self.change_player(&id, |record| record.deaths = 0);
+                        }
                         let first_ever = islands.is_first_ever(&island);
                         (island, true, first_ever)
                     }
@@ -302,7 +305,7 @@ impl<G: GameMode> BentoBox<G> {
                     }
                     if let Some(player) = &player {
                         let home = island.homes.get(&arrival.home).or_else(|| island.homes.get("")).copied();
-                        let home = home.unwrap_or_else(|| self.game_mode.spawn_point(island));
+                        let home = home.unwrap_or_else(|| self.arrival_point(island));
                         platform.teleport(player, &island.world, home).await?;
                         if arrival.is_new {
                             player.set_game_mode(&self.game_mode.settings().default_game_mode).await;
@@ -329,6 +332,8 @@ impl<G: GameMode> BentoBox<G> {
                 Ok(()) if island.homes.contains_key(&arrival.home) && !arrival.home.is_empty() => {
                     self.tell(player, "commands.island.go.teleported", &[("number", &arrival.home)]);
                 }
+                // The spawn is nobody's island, and the spawn command has said where to.
+                Ok(()) if island.spawn => {}
                 Ok(()) => self.tell(player, "commands.island.go.teleport", &[]),
                 Err(error) => self.tell(player, "bentobox-rs.errors.general", &[("error", &error)]),
             }
@@ -443,7 +448,7 @@ impl<G: GameMode> BentoBox<G> {
         }
         let islands = self.islands.lock().unwrap();
         let island = islands.island_of(self.game_mode.name(), player)?;
-        let home = island.homes.get("").copied().unwrap_or_else(|| self.game_mode.spawn_point(island));
+        let home = island.homes.get("").copied().unwrap_or_else(|| self.arrival_point(island));
         Some((island.world.clone(), home))
     }
 }

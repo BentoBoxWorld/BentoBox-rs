@@ -1595,3 +1595,94 @@ fn admins_register_islands_switch_their_bypass_and_ask_why() {
     );
     assert_eq!(adm(&["why", "carol"]), "Turning off console debug for carol.");
 }
+
+#[test]
+fn resets_are_limited_and_deaths_are_counted_and_admins_change_both() {
+    let storage = Arc::new(MemoryStorage::default());
+    let mut bb = bentobox(storage);
+    Arc::get_mut(&mut bb).unwrap().game_mode.0.reset_limit = 2;
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let (alice, admin_player) = (platform.join("alice"), platform.join_admin("admin"));
+    run(&bb, &platform, &alice, &[]);
+    let adm = |args: &[&str]| admin(&bb, &platform, &admin_player, args);
+    let id = alice.id();
+
+    // A reset uses one of the two up; the player is told how many are left.
+    assert!(said(&bb, &platform, &alice, &["reset"]).contains("You have 2 resets left"));
+    run(&bb, &platform, &alice, &["reset"]);
+    assert_eq!((bb.resets(&id), bb.resets_left(&id)), (1, Some(1)));
+
+    // Admins set, add to, take from and clear the count.
+    assert_eq!(adm(&["resets", "set", "alice", "2"]), "alice's island reset count is now 2 .");
+    assert_eq!(run(&bb, &platform, &alice, &["reset"]), "You have no more resets left!");
+    assert!(adm(&["resets", "remove", "alice", "5"]).contains("decreasing the total to 0"));
+    assert!(adm(&["resets", "add", "alice", "1"]).contains("increasing the total to 1"));
+    assert!(adm(&["resets", "set", "alice", "many"]).contains("positive number"));
+    assert!(adm(&["resets", "set", "nobody", "1"]).contains("nobody"));
+    assert_eq!(adm(&["resets", "reset", "alice"]), "Successfully reset alice's reset count to 0.");
+    adm(&["resets", "set", "alice", "2"]);
+    assert!(adm(&["resets", "reset", "@a"]).contains("again"), "asks first");
+    assert_eq!(adm(&["resets", "reset", "@a"]), "Successfully reset everyone's reset count to 0.");
+    assert_eq!(bb.resets(&id), 0);
+
+    // Deaths in the game world are counted, up to the most the settings allow.
+    bb.count_death("another_world", &id);
+    assert_eq!(bb.deaths(&id), 0);
+    for _ in 0..12 {
+        bb.count_death("test_world", &id);
+    }
+    assert_eq!(bb.deaths(&id), 10);
+    assert_eq!(adm(&["deaths", "set", "alice", "3"]), "Successfully set alice's deaths to 3.");
+    assert!(adm(&["deaths", "add", "alice", "2"]).contains("increasing the total to 5"));
+    assert!(adm(&["deaths", "remove", "alice", "1"]).contains("decreasing the total to 4"));
+    admin_player.messages.borrow_mut().clear();
+    adm(&["info", "alice"]);
+    assert!(admin_player.heard().contains("Deaths: 4"));
+    assert!(admin_player.heard().contains("Resets: 0 (Max: 2)"));
+    assert_eq!(adm(&["deaths", "reset", "alice"]), "Successfully reset alice's deaths to 0.");
+
+    // A new island starts the count of deaths again.
+    bb.count_death("test_world", &id);
+    run(&bb, &platform, &alice, &["reset"]);
+    run(&bb, &platform, &alice, &["reset"]);
+    assert_eq!((bb.deaths(&id), bb.resets(&id)), (0, 1));
+}
+
+#[test]
+fn an_admin_makes_a_spawn_island_and_gives_islands_spawn_points() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let admin_player = platform.join_admin("admin");
+    let adm = |args: &[&str]| admin(&bb, &platform, &admin_player, args);
+    let island_of = |player: &FakePlayer| bb.islands.lock().unwrap().island_of("Test", &player.id()).cloned();
+    let center = island_of(&alice).unwrap().center;
+    assert_eq!(run(&bb, &platform, &bob, &["spawn"]), "There is no spawn in this gamemode.");
+
+    // The island the admin stands on becomes the spawn; its owner loses it.
+    *admin_player.at.borrow_mut() = Some(("test_world".into(), [0.5, 500.0, 99_999.5]));
+    assert_eq!(adm(&["setspawn"]), "There is no island here.");
+    let spot = [f64::from(center.x) + 3.5, 121.0, f64::from(center.z) + 0.5];
+    *admin_player.at.borrow_mut() = Some(("test_world".into(), spot));
+    assert!(adm(&["setspawn"]).contains("again"), "asks first");
+    assert_eq!(adm(&["setspawn"]), "Successfully set this island as the spawn for this world.");
+    assert!(island_of(&alice).is_none());
+    let spawn = bb.spawn_island().unwrap();
+    assert_eq!((spawn.center, spawn.owner.clone(), spawn.protection_range), (center, None, spawn.range));
+    assert_eq!(said(&bb, &platform, &bob, &["spawn"]), "Teleporting you to the spawn.");
+    assert_eq!(*bob.at.borrow(), Some(("test_world".to_string(), spot)));
+
+    // A player with no island is sent there rather than to the server's spawn.
+    block_on(bb.send_away(&platform, &alice));
+    platform.run_ticks();
+    assert_eq!(*alice.at.borrow(), Some(("test_world".to_string(), spot)));
+
+    // Any island can be given a spawn point; the players on it are told.
+    let bobs = island_of(&bob).unwrap().center;
+    let point = [f64::from(bobs.x) + 0.5, 125.0, f64::from(bobs.z) + 2.5];
+    *admin_player.at.borrow_mut() = Some(("test_world".into(), point));
+    *bob.at.borrow_mut() = Some(("test_world".into(), [f64::from(bobs.x) + 0.5, 121.0, f64::from(bobs.z) + 0.5]));
+    adm(&["setspawnpoint"]);
+    adm(&["setspawnpoint"]);
+    assert!(admin_player.heard().contains("Successfully set this location as the spawn point for this island."));
+    assert_eq!(bob.last_message(), "admin changed the island spawn point.");
+    assert_eq!(island_of(&bob).unwrap().spawn_point, Some(point));
+}

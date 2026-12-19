@@ -41,6 +41,12 @@ pub struct Island {
     /// world's setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_team_size: Option<usize>,
+    /// True for the world's spawn island, which has no owner or team.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spawn: bool,
+    /// Where players arrive when they have no home to go to, where an admin has set it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawn_point: Option<[f64; 3]>,
 }
 
 impl Island {

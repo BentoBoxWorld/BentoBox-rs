@@ -27,6 +27,9 @@ pub struct WorldFlags {
     pub default_island_settings: BTreeMap<String, bool>,
     /// True for a flag hidden from players, false for one shown that the config hides.
     pub hidden: BTreeMap<String, bool>,
+    /// When an admin last reset everyone's resets, in milliseconds since the Unix epoch.
+    /// Players last seen before then start again from none.
+    pub reset_epoch: u64,
 }
 
 impl<G: GameMode> BentoBox<G> {
@@ -34,7 +37,7 @@ impl<G: GameMode> BentoBox<G> {
         crate::storage::load(storage, TABLE, game_mode).ok().flatten().unwrap_or_default()
     }
 
-    fn change_world_flags(&self, change: impl FnOnce(&mut WorldFlags)) -> std::io::Result<()> {
+    pub(crate) fn change_world_flags(&self, change: impl FnOnce(&mut WorldFlags)) -> std::io::Result<()> {
         let mut flags = self.world_flags.write().unwrap();
         change(&mut flags);
         crate::storage::save(&*self.storage, TABLE, self.game_mode.name(), &*flags)

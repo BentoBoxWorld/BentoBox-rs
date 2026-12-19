@@ -46,6 +46,17 @@ commands do not exist yet.
   `range set|reset|add|remove`, `team maxsize`, `team disbandall`, `register` and
   `unregister`. `switch` turns an admin's bypass of protection off and on, and
   `why <player>` reports that player's protection checks to the console.
+- Resets and deaths are counted for each player. `reset-limit` under `[world]` is how
+  many times a player may reset their island (-1 for no limit), and `leavers-lose-reset`
+  makes leaving a team use one up. Deaths in the game world are counted up to
+  `deaths-max`, and start again on a new island or on joining a team unless
+  `deaths-reset-on-new-island` or `deaths-team-join-reset` is false. Admins change both
+  with `resets set|reset|add|remove` and `deaths set|reset|add|remove`;
+  `resets reset @a` clears everyone's.
+- A spawn island: `/oba setspawn` makes the island the admin stands on the world's
+  spawn, which nobody owns and which is protected to its edges. `/ob spawn` goes there,
+  and so do players sent off an island who have none of their own.
+  `/oba setspawnpoint` sets where players arrive on any island that has no home set.
 - Dialogs, as in Java BentoBox: Confirm and Cancel buttons instead of typing a command
   again, Accept and Decline for a team invitation, and a button for each home when `go`
   has several to choose from. Each can be turned off under `[world.dialogs]`, and a
