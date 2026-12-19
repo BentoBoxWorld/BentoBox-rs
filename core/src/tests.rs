@@ -9,9 +9,8 @@ struct TestMode(WorldSettings);
 impl GameMode for TestMode {
     type Addons = ();
 
-    fn name(&self) -> &str {
-        "Test"
-    }
+    const NAME: &'static str = "Test";
+
     fn settings(&self) -> &WorldSettings {
         &self.0
     }
@@ -1684,5 +1683,5 @@ fn an_admin_makes_a_spawn_island_and_gives_islands_spawn_points() {
     adm(&["setspawnpoint"]);
     assert!(admin_player.heard().contains("Successfully set this location as the spawn point for this island."));
     assert_eq!(bob.last_message(), "admin changed the island spawn point.");
-    assert_eq!(island_of(&bob).unwrap().spawn_point, Some(point));
+    assert_eq!(island_of(&bob).unwrap().spawn_points.get("NORMAL"), Some(&point));
 }

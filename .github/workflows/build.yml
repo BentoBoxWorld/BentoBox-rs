@@ -40,6 +40,8 @@ jobs:
             features: ""
           - name: bentobox-oneblock
             features: "--no-default-features --features oneblock"
+          - name: bentobox-bskyblock
+            features: "--no-default-features --features bskyblock"
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Install Rust (from rust-toolchain.toml)

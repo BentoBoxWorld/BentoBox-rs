@@ -1,8 +1,8 @@
 # BentoBox-rs workspace. Build the plugin with ./build.sh; test with `cargo test`.
 [workspace]
 resolver = "3"
-members = ["core", "pumpkin", "gamemodes/oneblock", "addons/level", "addons/warps", "addons/challenges", "plugin"]
-default-members = ["core", "gamemodes/oneblock", "addons/level", "addons/warps", "addons/challenges"]
+members = ["core", "pumpkin", "gamemodes/oneblock", "gamemodes/bskyblock", "addons/level", "addons/warps", "addons/challenges", "plugin"]
+default-members = ["core", "gamemodes/oneblock", "gamemodes/bskyblock", "addons/level", "addons/warps", "addons/challenges"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,7 @@ license = "EPL-2.0"
 bentobox-core = { path = "core" }
 bentobox-pumpkin = { path = "pumpkin" }
 bentobox-oneblock = { path = "gamemodes/oneblock" }
+bentobox-bskyblock = { path = "gamemodes/bskyblock" }
 bentobox-level = { path = "addons/level" }
 bentobox-warps = { path = "addons/warps" }
 bentobox-challenges = { path = "addons/challenges" }

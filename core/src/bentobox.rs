@@ -8,7 +8,7 @@ use crate::gamemode::{BreakOutcome, Env, GameMode};
 use crate::island::Island;
 use crate::islands_manager::IslandsManager;
 use crate::locale::Locales;
-use crate::platform::{Platform, PlayerHandle, WorldAccess};
+use crate::platform::{Platform, PlayerHandle};
 use crate::storage::Storage;
 use crate::types::{BlockPos, PlayerId};
 
@@ -18,7 +18,9 @@ pub struct BentoBox<G: GameMode> {
     pub game_mode: G,
     pub locales: Locales,
     /// Players whose island command is still in progress.
-    busy: Mutex<HashSet<PlayerId>>,
+    pub(crate) busy: Mutex<HashSet<PlayerId>>,
+    /// The islands the game mode builds, if it builds them from blueprints.
+    pub blueprints: crate::blueprints::Blueprints,
     pub(crate) storage: Arc<dyn Storage>,
     /// What is remembered about players: their last known name and where they logged out.
     pub(crate) players: Mutex<HashMap<PlayerId, PlayerRecord>>,
@@ -68,25 +70,13 @@ pub struct BentoBox<G: GameMode> {
 /// Java BentoBox's locale files, unchanged.
 static CORE_LOCALES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales");
 /// The framework's panel templates, from Java BentoBox.
-static CORE_PANELS: [(&str, &str); 2] =
-    [("settings_panel", include_str!("../panels/settings_panel.yml")), ("admin_settings_panel", include_str!("../panels/admin_settings_panel.yml"))];
+static CORE_PANELS: [(&str, &str); 3] = [
+    ("settings_panel", include_str!("../panels/settings_panel.yml")),
+    ("admin_settings_panel", include_str!("../panels/admin_settings_panel.yml")),
+    ("island_creation_panel", include_str!("../panels/island_creation_panel.yml")),
+];
 /// Messages only BentoBox-rs has.
 static CORE_LOCALES_RS: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales-rs");
-
-/// How long to wait for an island's chunk before giving up (10 seconds).
-pub(crate) const MAX_CHUNK_WAIT_TICKS: u32 = 200;
-
-/// A player on their way to an island, waiting for its chunk.
-struct Arrival {
-    island: Island,
-    is_new: bool,
-    /// True if no island had ever been made in this game mode before this one.
-    first_ever: bool,
-    player: PlayerId,
-    /// The name of the home to arrive at; empty for the default one.
-    home: String,
-    tries: u32,
-}
 
 impl<G: GameMode> BentoBox<G> {
     /// Loads saved islands and the game mode.
@@ -153,6 +143,13 @@ impl<G: GameMode> BentoBox<G> {
             let own: Vec<(&str, &str)> = addon_panels.iter().filter(|(addon, ..)| *addon == name).map(|(_, panel, yaml)| (*panel, *yaml)).collect();
             templates.add(on_disk.then(|| env.data_dir.join(name.to_lowercase()).join("panels")).as_deref(), &own);
         }
+        let shipped_blueprints = game_mode.blueprints();
+        let blueprints = if shipped_blueprints.is_empty() {
+            Default::default()
+        } else {
+            let dir = on_disk.then(|| env.data_dir.join(game_mode.name().to_lowercase()).join("blueprints"));
+            crate::blueprints::Blueprints::load(dir.as_deref(), &shipped_blueprints)
+        };
         let deletions = crate::storage::load_all::<crate::deletion::Deletion>(&*storage, crate::deletion::DELETIONS)
             .map_err(|e| format!("loading island deletions: {e}"))?;
         Ok(Self {
@@ -183,6 +180,7 @@ impl<G: GameMode> BentoBox<G> {
             addons,
             locales,
             busy: Mutex::new(HashSet::new()),
+            blueprints,
         })
     }
 
@@ -197,156 +195,13 @@ impl<G: GameMode> BentoBox<G> {
         user.send_message(&self.tr(&user.locale(), key, vars));
     }
 
-    /// The player command with no arguments: go to your island, making it first if needed.
-    ///
-    /// This returns at once. The island's chunk is requested here and the rest happens in
-    /// later callbacks, once the chunk has loaded.
-    pub fn island_command<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U) {
-        self.go_home(platform, player, "");
-    }
-
-    /// The island command, arriving at the named home. An unknown name gives the default.
-    pub fn go_home<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U, home: &str) {
-        if let Err(error) = self.start_go_or_create(platform, player, home) {
-            self.tell(player, "bentobox-rs.errors.general", &[("error", &error)]);
-        }
-    }
-
-    fn start_go_or_create<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U, home: &str) -> Result<(), String> {
-        let gm = self.game_mode.name();
-        let settings = self.game_mode.settings();
-        let id = player.id();
-        let Some(world) = platform.world(&settings.world_name) else {
-            self.tell(player, "bentobox-rs.errors.no-world", &[("gamemode", &settings.friendly_name)]);
-            return Ok(());
-        };
-        if !self.busy.lock().unwrap().insert(id.clone()) {
-            self.tell(player, "commands.island.go.in-progress", &[]);
-            return Ok(());
-        }
-        let existing = self.islands.lock().unwrap().island_of(gm, &id).cloned();
-        let (island, is_new, first_ever) = match existing {
-            Some(island) => (island, false, false),
-            None => {
-                self.tell(player, "commands.island.create.creating-island", &[]);
-                let mut islands = self.islands.lock().unwrap();
-                let made = islands.create_island(gm, settings, id.clone(), platform.now_ms());
-                match made {
-                    Ok(island) => {
-                        if settings.deaths_reset_on_new_island {
-                            self.change_player(&id, |record| record.deaths = 0);
-                        }
-                        let first_ever = islands.is_first_ever(&island);
-                        (island, true, first_ever)
-                    }
-                    Err(e) => {
-                        self.busy.lock().unwrap().remove(&id);
-                        return Err(e.to_string());
-                    }
-                }
-            }
-        };
-        let chunk = (island.center.x >> 4, island.center.z >> 4);
-        world.request_chunks(chunk, chunk);
-        self.finish_later(platform, Arrival { island, is_new, first_ever, player: id, home: home.to_string(), tries: 0 });
-        Ok(())
-    }
-
-    /// Sends a player to someone's island: to the named home if it has one, else to its
-    /// main home. The island's chunk is loaded first, so the player arrives a moment
-    /// later and is told when they do.
-    pub fn send_to_island<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U, island: Island, home: &str) {
-        let id = player.id();
-        let Some(world) = platform.world(&island.world) else {
-            self.tell(player, "bentobox-rs.errors.no-world", &[("gamemode", &self.game_mode.settings().friendly_name)]);
-            return;
-        };
-        if !self.busy.lock().unwrap().insert(id.clone()) {
-            self.tell(player, "commands.island.go.in-progress", &[]);
-            return;
-        }
-        let chunk = (island.center.x >> 4, island.center.z >> 4);
-        world.request_chunks(chunk, chunk);
-        self.finish_later(platform, Arrival { island, is_new: false, first_ever: false, player: id, home: home.to_string(), tries: 0 });
-    }
-
-    fn finish_later<P: Platform>(self: &Arc<Self>, platform: &P, arrival: Arrival) {
-        let this = self.clone();
-        platform.run_later(1, Box::new(move |platform: P| Box::pin(async move { this.finish(platform, arrival).await })));
-    }
-
-    /// Second half of the island command, run on later ticks until the chunk is loaded.
-    async fn finish<P: Platform>(self: &Arc<Self>, platform: P, mut arrival: Arrival) {
-        let island = &arrival.island;
-        let chunk = (island.center.x >> 4, island.center.z >> 4);
-        let player = platform.player(&arrival.player);
-        let result = match platform.world(&island.world) {
-            None => Err("the world was unloaded".to_string()),
-            Some(world) if !world.chunks_loaded(chunk, chunk) => {
-                if arrival.tries < MAX_CHUNK_WAIT_TICKS {
-                    arrival.tries += 1;
-                    return self.finish_later(&platform, arrival);
-                }
-                world.release_chunks(chunk, chunk);
-                Err(format!("the island's chunk did not load within {} seconds", MAX_CHUNK_WAIT_TICKS / 20))
-            }
-            Some(world) => {
-                let built = async {
-                    if arrival.is_new {
-                        self.game_mode.create_island(&world, island).await?;
-                        let language = player.as_ref().map_or_else(|| crate::locale::DEFAULT_LANGUAGE.to_string(), |p| p.locale());
-                        let effects = self.game_mode.on_island_created(self, island, &language);
-                        self.apply(&platform, &island.world, effects).await;
-                        // Whoever makes the very first island in a new world arrives in
-                        // daylight. After that the clock is left alone.
-                        if arrival.first_ever {
-                            world.set_time_of_day(1000);
-                        }
-                    }
-                    if let Some(player) = &player {
-                        let home = island.homes.get(&arrival.home).or_else(|| island.homes.get("")).copied();
-                        let home = home.unwrap_or_else(|| self.arrival_point(island));
-                        platform.teleport(player, &island.world, home).await?;
-                        if arrival.is_new {
-                            player.set_game_mode(&self.game_mode.settings().default_game_mode).await;
-                        }
-                    }
-                    Ok::<(), crate::PlatformError>(())
-                }
-                .await;
-                world.release_chunks(chunk, chunk);
-                built.map_err(|e| e.0)
-            }
-        };
-        self.busy.lock().unwrap().remove(&arrival.player);
-        if result.is_ok() && arrival.is_new {
-            self.addons.on_island_created(self, &platform, island);
-        }
-        if result.is_err() && arrival.is_new {
-            // Do not leave a record for an island that was never built.
-            let _ = self.islands.lock().unwrap().abandon_island(island);
-        }
-        if let Some(player) = &player {
-            match result {
-                Ok(()) if arrival.is_new => self.tell(player, "commands.island.create.pasting.done", &[]),
-                Ok(()) if island.homes.contains_key(&arrival.home) && !arrival.home.is_empty() => {
-                    self.tell(player, "commands.island.go.teleported", &[("number", &arrival.home)]);
-                }
-                // The spawn is nobody's island, and the spawn command has said where to.
-                Ok(()) if island.spawn => {}
-                Ok(()) => self.tell(player, "commands.island.go.teleport", &[]),
-                Err(error) => self.tell(player, "bentobox-rs.errors.general", &[("error", &error)]),
-            }
-        }
-    }
-
     /// Checks whether `player` may do what `flag` guards at `pos`. On refusal the error is
     /// the message to show them, in `language`. `bypass` is for operators.
     ///
     /// Outside the game world everything is allowed. Inside it, players may only act within
     /// the protected area of an island where their rank is high enough.
     pub fn check(&self, world: &str, pos: BlockPos, player: &PlayerId, language: &str, bypass: bool, flag: Flag) -> Result<(), String> {
-        if world != self.game_mode.settings().world_name {
+        if !self.game_mode.settings().has_world(world) {
             return Ok(());
         }
         let refusal = |key: &str| {
@@ -379,7 +234,7 @@ impl<G: GameMode> BentoBox<G> {
     /// the message to show them. Mobs are guarded by the `HURT_` protection flags;
     /// players by the island's PVP setting, which nobody bypasses.
     pub fn check_hurt(&self, world: &str, pos: BlockPos, player: &PlayerId, language: &str, bypass: bool, kind: &str) -> Result<(), String> {
-        if world != self.game_mode.settings().world_name {
+        if !self.game_mode.settings().has_world(world) {
             return Ok(());
         }
         if kind.strip_prefix("minecraft:").unwrap_or(kind) != "player" {
@@ -407,7 +262,7 @@ impl<G: GameMode> BentoBox<G> {
         if world == self.game_mode.settings().world_name {
             self.addons.may_break(self, pos, player).await?;
         }
-        match self.island_at(world, pos) {
+        match self.island_at(world, pos).filter(|island| island.world == world) {
             Some(island) => self.game_mode.may_break(self, platform, &island, pos, player).await,
             None => Ok(()),
         }
@@ -427,28 +282,34 @@ impl<G: GameMode> BentoBox<G> {
         }
     }
 
+    /// The island whose space holds `pos`, in the game world or in its nether or end: an
+    /// island has the same place in each.
     pub fn island_at(&self, world: &str, pos: BlockPos) -> Option<Island> {
         let settings = self.game_mode.settings();
-        if world != settings.world_name {
-            return None;
-        }
-        self.islands.lock().unwrap().island_at(world, pos.x, pos.z, settings).cloned()
+        settings.environment_of(world)?;
+        self.islands.lock().unwrap().island_at(&settings.world_name, pos.x, pos.z, settings).cloned()
     }
 
     /// True if the block at `pos` must not fall, be pushed or be destroyed by the world.
     pub fn is_fixed_block(&self, world: &str, pos: BlockPos) -> bool {
-        self.island_at(world, pos).is_some_and(|island| self.game_mode.is_fixed_block(&island, pos))
+        self.island_at(world, pos).is_some_and(|island| island.world == world && self.game_mode.is_fixed_block(&island, pos))
     }
 
     /// Where a player who died in `died_in` should respawn: on their island, if they died
-    /// in the game mode's world and have one. `None` leaves the server's choice alone.
+    /// in one of the game mode's worlds and have one. `None` leaves the server's choice alone.
     pub fn respawn_point(&self, died_in: &str, player: &PlayerId) -> Option<(String, [f64; 3])> {
-        if died_in != self.game_mode.settings().world_name || !self.world_flag(Flag::IslandRespawn) {
+        if !self.game_mode.settings().has_world(died_in) || !self.world_flag(Flag::IslandRespawn) {
             return None;
         }
         let islands = self.islands.lock().unwrap();
         let island = islands.island_of(self.game_mode.name(), player)?;
-        let home = island.homes.get("").copied().unwrap_or_else(|| self.arrival_point(island));
-        Some((island.world.clone(), home))
+        // Players respawn in the world they died in: in the nether or the end, where they
+        // arrive there.
+        let environment = self.game_mode.settings().environment_of(died_in)?;
+        let home = match environment {
+            crate::Environment::Normal => island.homes.get("").copied(),
+            _ => None,
+        };
+        Some((died_in.to_string(), home.unwrap_or_else(|| self.arrival_point(island, environment))))
     }
 }

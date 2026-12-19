@@ -27,6 +27,7 @@ scenarios!(
     reset_by_dialog,
     admin_commands_and_the_bypass_switch,
     player_counts_and_the_spawn_island,
+    bskyblock_island_from_a_bundle_and_its_end,
 );
 
 /// A new island for the bot, standing on it.
@@ -247,4 +248,36 @@ async fn player_counts_and_the_spawn_island() {
     owner.leave();
     visitor.leave();
     boss.leave();
+}
+
+async fn bskyblock_island_from_a_bundle_and_its_end() {
+    // A second game mode in the same plugin: its islands are pasted from blueprints.
+    let bot = Bot::join("Skye").await;
+    bot.command("island");
+    let panel = bot.panel("Pick").await;
+    assert!(panel.has("Double Island") && panel.has("Harder Island"), "every bundle is offered");
+    panel.click("The Original SkyBlock");
+    bot.expect_chat("Your island is ready").await;
+    bot.pause(3000).await;
+    let home = bot.position();
+    assert!(home.y > 80.0, "the player stands on the island, not at {home:?}");
+    assert_ne!(bot.block_at(bot.block_below()), "Air", "the island was built");
+    bot.command_says("island create default", "already have an island").await;
+    // An end portal leads to the same island's part of the end, which is built on arrival.
+    console("op Skye");
+    bot.pause(1000).await;
+    // The portal goes beside where the player arrives, or coming home would lead straight back.
+    bot.command("setblock ~1 ~ ~ minecraft:end_portal");
+    bot.pause(500).await;
+    bot.command("tp @s ~1 ~ ~");
+    bot.pause(5000).await;
+    let below = bot.block_at(bot.block_below());
+    assert!(below.contains("EndStone"), "the player stands on the end island, not on {below} at {:?}", bot.position());
+    assert_eq!(bot.deaths(), 0, "going to the end does not kill");
+    // The island command brings them home again.
+    bot.command("island");
+    bot.expect_chat("Teleporting you to your island").await;
+    bot.pause(3000).await;
+    assert!((bot.position().x - home.x).abs() < 1.0 && (bot.position().y - home.y).abs() < 1.0, "home again, not at {:?}", bot.position());
+    bot.leave();
 }

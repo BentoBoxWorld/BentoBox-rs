@@ -183,7 +183,7 @@ impl<G: GameMode> BentoBox<G> {
 
     /// What a game mode wants shown when a player starts to break a block.
     pub fn block_damage(&self, world: &str, pos: BlockPos) -> Vec<Effect> {
-        self.island_at(world, pos).map(|island| self.game_mode.on_block_damage(&island, pos)).unwrap_or_default()
+        self.island_at(world, pos).filter(|island| island.world == world).map(|island| self.game_mode.on_block_damage(&island, pos)).unwrap_or_default()
     }
 
     /// Runs commands for a player. See [`Effect::Commands`]. Returns the ones that failed.

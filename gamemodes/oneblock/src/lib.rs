@@ -649,9 +649,7 @@ impl<A: AddonSet> OneBlockWith<A> {
 impl<A: AddonSet> GameMode for OneBlockWith<A> {
     type Addons = A;
 
-    fn name(&self) -> &str {
-        "OneBlock"
-    }
+    const NAME: &'static str = "OneBlock";
 
     fn settings(&self) -> &WorldSettings {
         &self.config.world
@@ -979,7 +977,9 @@ mod tests {
             max_homes: None,
             max_team_size: None,
             spawn: false,
-            spawn_point: None,
+            spawn_points: Default::default(),
+            bundle: None,
+            built_in: Vec::new(),
         }
     }
 

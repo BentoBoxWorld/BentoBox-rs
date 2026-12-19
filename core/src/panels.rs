@@ -164,6 +164,8 @@ impl<G: GameMode> BentoBox<G> {
     async fn clicked<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player, panel: &Panel, id: &str, click: Click) {
         if panel.name == SETTINGS {
             self.settings_click(platform, player, panel, id, click).await;
+        } else if panel.name == crate::creation::CREATION {
+            self.creation_click(platform, player, id, click).await;
         } else if !self.addons.on_panel_click(self, platform, player, panel, id, click).await {
             self.game_mode.on_panel_click(self, platform, player, panel, id, click).await;
         }

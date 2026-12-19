@@ -13,7 +13,7 @@ use crate::platform::{Platform, PlayerHandle};
 use crate::platform::{PlatformError, WorldAccess};
 use crate::status::IslandStatus;
 use crate::storage::Storage;
-use crate::types::{BlockPos, PlayerId};
+use crate::types::{BlockPos, Environment, PlayerId};
 
 /// The world settings every game mode has. Names follow Java BentoBox's config.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -34,6 +34,13 @@ pub struct WorldSettings {
     pub max_team_size: usize,
     /// The most homes an island can have, the default one included. At least 1.
     pub max_homes: usize,
+    /// Whether the game mode has a nether of its own, named after the world with
+    /// `_nether` on the end, and whether islands have a part in it.
+    pub nether_generate: bool,
+    pub nether_islands: bool,
+    /// The same for the end, whose world ends in `_the_end`.
+    pub end_generate: bool,
+    pub end_islands: bool,
     /// How many times a player may reset their island. -1 is no limit; 0 is none at all.
     pub reset_limit: i32,
     /// Whether leaving a team uses up one of the player's resets.
@@ -84,6 +91,10 @@ impl Default for WorldSettings {
             admin_command_aliases: vec!["bbox".into()],
             max_team_size: 4,
             max_homes: 1,
+            nether_generate: false,
+            nether_islands: false,
+            end_generate: false,
+            end_islands: false,
             reset_limit: -1,
             leavers_lose_reset: false,
             deaths_counted: true,
@@ -100,6 +111,38 @@ impl Default for WorldSettings {
             default_island_settings: Default::default(),
             hidden_flags: Vec::new(),
         }
+    }
+}
+
+impl WorldSettings {
+    /// The name of the game mode's world of a kind, if it has one: the game world itself,
+    /// or its nether or end where islands have a part there.
+    pub fn world_for(&self, environment: Environment) -> Option<String> {
+        match environment {
+            Environment::Normal => Some(self.world_name.clone()),
+            Environment::Nether => (self.nether_generate && self.nether_islands).then(|| format!("{}_nether", self.world_name)),
+            Environment::TheEnd => (self.end_generate && self.end_islands).then(|| format!("{}_the_end", self.world_name)),
+        }
+    }
+
+    /// Which of the game mode's worlds `world` is, if it is one of them.
+    pub fn environment_of(&self, world: &str) -> Option<Environment> {
+        Environment::ALL.into_iter().find(|environment| self.world_for(*environment).as_deref() == Some(world))
+    }
+
+    /// True if an island centred here would reach the middle of the end, where the server
+    /// runs the dragon fight: it builds the exit portal there and brings the dragon when
+    /// a player comes near, and nothing lets a plugin stop it. No island is made there
+    /// in a game mode whose islands have a part in the end.
+    pub fn in_the_dragons_arena(&self, x: i32, z: i32) -> bool {
+        /// The fight is for players within 192 blocks of the middle. A chunk more is left.
+        const ARENA: i32 = 208;
+        self.end_generate && self.end_islands && x.abs().max(z.abs()) - self.distance_between_islands < ARENA
+    }
+
+    /// True if `world` is the game world or its nether or end.
+    pub fn has_world(&self, world: &str) -> bool {
+        self.environment_of(world).is_some()
     }
 }
 
@@ -164,16 +207,29 @@ pub trait GameMode: Send + Sync + Sized + 'static {
     /// The addons that run with this game mode: `()` for none. See [`crate::addons`].
     type Addons: crate::addons::AddonSet;
 
-    /// The game mode's name, e.g. `OneBlock`. Used in island ids and permissions.
-    fn name(&self) -> &str;
+    /// The game mode's name, e.g. `OneBlock`. Used in island ids, permissions and the
+    /// names of its folders.
+    const NAME: &'static str;
+
+    fn name(&self) -> &str {
+        Self::NAME
+    }
 
     fn settings(&self) -> &WorldSettings;
 
     /// Loads config and saved state.
     fn load(env: &Env) -> Result<Self, String>;
 
-    /// Builds a new island's blocks. The island's centre chunk is loaded.
+    /// Builds a new island's blocks. The island's centre chunk is loaded. Not called for
+    /// a game mode with [`blueprints`](Self::blueprints), whose islands are pasted.
     async fn create_island<W: WorldAccess>(&self, world: &W, island: &Island) -> Result<(), PlatformError>;
+
+    /// The game mode's own blueprint and bundle files, as `(file name, contents)`:
+    /// Java BentoBox's `.blu` and `.json` files. See [`crate::blueprints`]. A game mode
+    /// with any builds its islands from them.
+    fn blueprints(&self) -> Vec<(&'static str, &'static [u8])> {
+        Vec::new()
+    }
 
     /// Where a player lands when they go to the island and it has no home set.
     fn spawn_point(&self, island: &Island) -> [f64; 3] {

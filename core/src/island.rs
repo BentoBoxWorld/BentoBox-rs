@@ -44,9 +44,17 @@ pub struct Island {
     /// True for the world's spawn island, which has no owner or team.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spawn: bool,
-    /// Where players arrive when they have no home to go to, where an admin has set it.
+    /// Where players arrive when they have no home to go to, by `NORMAL`, `NETHER` and
+    /// `THE_END`: where the blueprint or an admin says.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub spawn_points: BTreeMap<String, [f64; 3]>,
+    /// The blueprint bundle the island was made from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spawn_point: Option<[f64; 3]>,
+    pub bundle: Option<String>,
+    /// The worlds the island has been built in, by `NORMAL`, `NETHER` and `THE_END`. The
+    /// nether and end parts are built when a player first goes there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub built_in: Vec<String>,
 }
 
 impl Island {

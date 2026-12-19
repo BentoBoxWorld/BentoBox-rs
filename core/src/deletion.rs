@@ -60,15 +60,21 @@ impl<G: GameMode> BentoBox<G> {
     /// Queues the chunks of a removed island for deletion.
     pub(crate) fn delete_chunks_of<P: Platform>(self: &Arc<Self>, platform: &P, island: &Island) {
         let (x, z, range) = (island.center.x, island.center.z, island.range);
-        let record = Deletion {
-            unique_id: island.unique_id.clone(),
-            world: island.world.clone(),
-            min_chunk: ((x - range) >> 4, (z - range) >> 4),
-            max_chunk: ((x + range - 1) >> 4, (z + range - 1) >> 4),
-        };
-        // If this cannot be saved the deletion still runs, but would not survive a restart.
-        let _ = storage::save(&*self.storage, DELETIONS, &record.unique_id, &record);
-        self.deletions.lock().unwrap().push_back(record.into());
+        // The island's space in the game world, and in the nether and the end if it has
+        // been built there.
+        for environment in crate::Environment::ALL {
+            let built = environment == crate::Environment::Normal || island.built_in.iter().any(|built| built == environment.id());
+            let Some(world) = self.game_mode.settings().world_for(environment).filter(|_| built) else { continue };
+            let unique_id = match environment {
+                crate::Environment::Normal => island.unique_id.clone(),
+                _ => format!("{}_{}", island.unique_id, environment.id()),
+            };
+            let record =
+                Deletion { unique_id, world, min_chunk: ((x - range) >> 4, (z - range) >> 4), max_chunk: ((x + range - 1) >> 4, (z + range - 1) >> 4) };
+            // If this cannot be saved the deletion still runs, but would not survive a restart.
+            let _ = storage::save(&*self.storage, DELETIONS, &record.unique_id, &record);
+            self.deletions.lock().unwrap().push_back(record.into());
+        }
         self.keep_deleting(platform, 1);
     }
 

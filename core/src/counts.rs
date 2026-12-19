@@ -71,7 +71,7 @@ impl<G: GameMode> BentoBox<G> {
     /// settings allow.
     pub fn count_death(&self, world: &str, player: &PlayerId) {
         let settings = self.game_mode.settings();
-        if world == settings.world_name && settings.deaths_counted {
+        if settings.has_world(world) && settings.deaths_counted {
             self.change_player(player, |record| record.deaths = (record.deaths + 1).min(settings.deaths_max.max(record.deaths)));
         }
     }

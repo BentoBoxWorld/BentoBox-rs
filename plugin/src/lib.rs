@@ -17,8 +17,16 @@ type Challenges = bentobox_challenges::Challenges;
 #[cfg(not(feature = "challenges"))]
 type Challenges = bentobox_core::NoAddon;
 
-#[cfg(feature = "oneblock")]
-bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlockWith<(Level, Warps, Challenges)>);
+type Addons = (Level, Warps, Challenges);
 
-#[cfg(not(feature = "oneblock"))]
+#[cfg(all(feature = "oneblock", feature = "bskyblock"))]
+bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlockWith<Addons>, bentobox_bskyblock::BSkyBlockWith<Addons>);
+
+#[cfg(all(feature = "oneblock", not(feature = "bskyblock")))]
+bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlockWith<Addons>);
+
+#[cfg(all(feature = "bskyblock", not(feature = "oneblock")))]
+bentobox_pumpkin::export_plugin!(bentobox_bskyblock::BSkyBlockWith<Addons>);
+
+#[cfg(not(any(feature = "oneblock", feature = "bskyblock")))]
 compile_error!("enable at least one game mode feature, e.g. `oneblock`");

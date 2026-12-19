@@ -57,10 +57,10 @@ Flags still to add, as the server's events allow:
 
 | # | Item | Notes |
 |---|------|-------|
-| 12 | **Blueprints and bundles** | Reading Java BentoBox's `.blu` files, pasting islands from them, the island creation panel, the admin blueprint commands. Needed by every game mode but OneBlock. |
-| 13 | **Nether and End islands** | The three linked worlds, portals between them, per-dimension homes and flags. |
+| 12 | **Blueprints and bundles** | Done: reading Java BentoBox's `.blu` and bundle files, pasting islands from them (blocks, containers, signs, spawners, mobs), `create [bundle]`, `reset [bundle]`, the island creation panel, bundle permissions. Left: the admin blueprint commands (copy, paste, save, origin, the bundle editor), costs and use limits, banners, item frames and other block and mob details, pasting over several ticks. |
+| 13 | **Nether and End islands** | Done: the three linked void worlds, portals between them, islands built there from the bundle on first visit, one protection for all three, deletion in all three, respawn and rejoin in the world left. Left: homes and `PVP_NETHER`/`PVP_END` of their own, a vanilla nether or end for game modes without islands there, the nether roof and spawn radius, making and linking portals, level of the nether and end parts. |
 | 14 | **Island spawn and world spawn** | Done: a spawn island (`setspawn`), `spawn`. Left: protection settings of its own for the spawn, removing the spawn again. |
-| 15 | **More game modes** | BSkyBlock first, then AcidIsland, CaveBlock, SkyGrid, Boxed. Each should be small once blueprints and the worlds are in. |
+| 15 | **More game modes** | Done: BSkyBlock, and several game modes in one plugin. Next: AcidIsland, CaveBlock, SkyGrid, Boxed. |
 | 16 | **More addons** | Border, Limits, Biomes, Magic Cobblestone Generator, Bank, Likes, Visit, Island Fly, Upgrades, Control Panel, Inventory Switcher, Greenhouses, Check Me Out. In the order server owners ask for them. |
 | 17 | **OneBlock leftovers** | `setchest`, the phase order editor, level, bank and economy requirements (after items 2 and the Bank addon), finale bosses that cannot break blocks. |
 
@@ -70,7 +70,7 @@ These either depend on things Pumpkin does not have, or cost more than they seem
 
 | Item | Why it is here |
 |------|----------------|
-| Database backends other than JSON files (MySQL, MariaDB, PostgreSQL, MongoDB, SQLite) | A WASM plugin has no network sockets or native drivers today. JSON files in Java BentoBox's layout are kept, so data can move between the two. |
+| Database backends other than JSON files (MySQL, MariaDB, PostgreSQL, MongoDB, SQLite) | A WASM plugin has no network sockets or native drivers today. JSON files in Java BentoBox's table layout are kept, one set for each game mode (`database/<game mode>/`). |
 | Hooks into Bukkit plugins (Vault, PlaceholderAPI, Multiverse, dynmap, MythicMobs, ItemsAdder, Slimefun, FAWE) | None exist for Pumpkin. Each needs a Pumpkin counterpart first; an economy is the one that matters most, for Bank, Challenges rewards and blueprint costs. |
 | Loading addons as separate files | Java BentoBox loads addon jars at run time. Here game modes and addons are compiled into the one plugin, chosen by config. Separate WASM addons would need plugins to call each other, which Pumpkin does not offer. |
 | The web catalog, update checker and metrics | Depend on outbound HTTP from the plugin. |

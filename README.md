@@ -1,12 +1,12 @@
 # BentoBox-rs
 
 The [BentoBox](https://github.com/BentoBoxWorld/BentoBox) island framework in Rust, built as
-one [Pumpkin](https://github.com/Pumpkin-MC/Pumpkin) WASM plugin. The first game mode is
-OneBlock.
+one [Pumpkin](https://github.com/Pumpkin-MC/Pumpkin) WASM plugin. The game modes are
+OneBlock and BSkyBlock, with the Level, Welcome Warp Signs and Challenges addons.
 
 **Status: early development.** A player can run `/ob`, get an island with a magic block and
-play through Java OneBlock's phase files. Teams, settings, admin commands and most island
-commands do not exist yet.
+play through Java OneBlock's phase files, or run `/island`, pick one of Java BSkyBlock's
+islands and go to its nether and end. See the roadmap for what is still to come.
 
 ## What works
 
@@ -101,6 +101,26 @@ commands do not exist yet.
   for the island, or for each player with `store-island-data: false`. Admin
   `challenges complete|reset|show|reload`.
 - Players who log out in the game world come back to it.
+- **Blueprints and bundles**: Java BentoBox's `.blu` blueprint files and bundle `.json`
+  files are read as they are. A game mode that ships any builds its islands from them:
+  blocks in their states, chest and other container contents, sign text, mob spawners
+  and mobs with their names. The `[spawn_here]` sign marks where players arrive and the
+  `[start]` sign gets the game mode's welcome text. The files are written to
+  `<game mode>/blueprints/` in the data folder on first run and are read from there, so
+  blueprints made on a Java server can be dropped in.
+- `create [bundle]` and `reset [bundle]`; with more than one bundle and none named, the
+  player picks from a panel laid out by Java's `island_creation_panel.yml`. A bundle
+  with `requirePermission` needs `<gamemode>.island.create.<bundle>`.
+- **BSkyBlock**: `/island` (aliases `is`, `skyblock`, `sb`) and `/bsbadmin` (`bsb`),
+  with Java BSkyBlock's config defaults, locales, six blueprints and four bundles.
+- **Nether and end islands**: with `nether-generate`, `nether-islands`, `end-generate`
+  and `end-islands` under `[world]`, the game mode has void worlds named
+  `<world>_nether` and `<world>_the_end`. An island has the same place and the same
+  protection in all three. A portal takes a player to the island's part of the other
+  world, which is built from the bundle's blueprint the first time anyone goes, and
+  back again. Deleting or resetting an island clears all three.
+- Several game modes run in the one plugin, each with its own worlds, commands,
+  permissions and saved data (`database/<game mode>/`).
 
 ## Not done yet
 
@@ -111,7 +131,18 @@ item or mob, and the history log; Warps' `PLACE_WARP` flag (team members may pla
 maps, and turning an old sign red when a new one replaces it; Level's top ten by day, week and month, its detail, donation and value panels, death
 penalties, underwater multiplier, chest contents, nether and end, and custom formulas; the
 most of the 150 flags (see the roadmap), command ranks;
-the admin commands for spawn, reload, purge, resets and deaths.
+the admin commands for reload and purge; the admin blueprint commands (copy, paste,
+save and the bundle editor: blueprints are made on a Java server for now); blueprint
+costs and use limits; banners, item frames, villager trades and other details of
+blueprint mobs; the level of an island's nether and end parts; homes and PVP settings
+of their own for the nether and end; a vanilla nether or end for a game mode without
+islands there.
+
+Known differences from Java BentoBox: an island's nether and end parts are built when a
+player first goes there, not when the island is made. No island is made within 208
+blocks of the middle of a world whose islands reach the end, because the server runs the
+dragon fight there and a plugin cannot turn it off, so the first island is not at 0,0.
+Each game mode has a database folder of its own.
 
 ## Commands
 
@@ -146,7 +177,8 @@ The plugin binary names the addons that run with a game mode as a tuple, so neit
 depends on the other:
 
 ```rust
-bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlockWith<(Level, Warps, Challenges)>);
+type Addons = (Level, Warps, Challenges);
+bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlockWith<Addons>, bentobox_bskyblock::BSkyBlockWith<Addons>);
 ```
 
 ## Writing a game mode
@@ -181,6 +213,9 @@ What it needs is offered by the framework, the same way for every game mode:
   boss and its minions, a health bar for the players there, only players able to hurt it,
   the boss brought back if it leaves, and gone when nobody is left. `on_boss_defeated` and
   `on_boss_retreated` say how it ended.
+- **Islands from files**: return blueprint and bundle files from `blueprints()` and the
+  framework pastes them; `create_island` is then only the fallback. Give the nether and
+  end settings under `[world]` for islands in three worlds.
 - **Tests**: `bentobox_core::testing` (feature `testing`) has a fake server, world and
   players that remember what was done to them, so a game mode can be tested natively.
 - **Storage**: `storage::save/load` keep any serde type as JSON by table and id.
@@ -203,6 +238,7 @@ to `plugins/data/bentobox/locales/`, where admins can edit them.
 | --- | --- |
 | `core/` | The framework: islands, grid, ranks, flags, storage, locales. Knows nothing about Pumpkin. |
 | `gamemodes/oneblock/` | The OneBlock game mode and its phase files (`resources/`). |
+| `gamemodes/bskyblock/` | The BSkyBlock game mode and its blueprints (`blueprints/`). |
 | `addons/level/` | The Level addon: island levels and the top ten. |
 | `addons/warps/` | The Welcome Warp Signs addon. |
 | `addons/challenges/` | The Challenges addon. |

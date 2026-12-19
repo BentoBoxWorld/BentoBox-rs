@@ -1,0 +1,2315 @@
+# ##########################################################################################
+# This is a YML file. Be careful when editing. Check your edits in a YAML checker like    #
+# the one at http://yaml-online-parser.appspot.com                                        #
+# ##########################################################################################
+
+# This locale is always current with the latest version
+
+meta:
+  authors:
+  - tastybento
+  - Poslovitch
+  banner: WHITE_BANNER:1:STRIPE_SMALL:RED:SQUARE_TOP_RIGHT:CYAN:SQUARE_TOP_RIGHT:BLUE
+
+prefixes:
+  bentobox: '<gold>BentoBox </gold><gray><bold>> </bold></gray>'
+  island: island
+  Island: Island
+  Islands: Islands
+  an-island: an island
+  islands: islands
+  # Prefixes with their article/possessive, for languages where it depends on the noun
+  # (e.g. French "ton île" / "ta grotte"). A game mode that renames the island should
+  # override these too in its own locale files.
+  your-island: your island
+  Your-island: Your island
+  the-island: the island
+  The-island: The island
+  their-island: their island
+  Their-island: Their island
+general:
+  success: '<green>Success!</green>'
+  invalid: Invalid
+  misplaced-addon:
+    moved: '<red>[name] is a BentoBox addon and was in the plugins folder. It has been moved to plugins/BentoBox/addons. Restart the server to load it.</red>'
+    move-failed: '<red>[name] is a BentoBox addon and must go in plugins/BentoBox/addons, not the plugins folder. Move it there and restart the server.</red>'
+    duplicate: '<red>[name] is in both the plugins folder and plugins/BentoBox/addons. Delete the one in the plugins folder and restart the server.</red>'
+  beta: '<light_purple><bold>This command is in beta. Make sure you have backups!</bold></light_purple>'
+  dialogs:
+    game-mode-selection:
+      title: '<green>Choose your game</green>'
+  errors:
+    command-cancelled: '<red>Command cancelled.</red>'
+    no-permission: '<red>You don''t have the permission to execute this command (</red><gray>
+      [permission]</gray><red>).</red>'
+    insufficient-rank: '<red>Your rank is not high enough to do that! (</red><gray>[rank]</gray><red>)</red>'
+    use-in-game: '<red>This command is only available in-game.</red>'
+    use-in-console: '<red>This command is only available in the console.</red>'
+    no-team: '<red>You do not have a team!</red>'
+    no-island: '<red>You do not have [prefix_an-island]!</red>'
+    player-has-island: '<red>Player already has [prefix_an-island]!</red>'
+    player-has-no-island: '<red>That player has no [prefix_island]!</red>'
+    already-have-island: '<red>You already have [prefix_an-island]!</red>'
+    no-safe-location-found: '<red>Could not find a safe spot to teleport you to on the
+      [prefix_island].</red>'
+    not-owner: '<red>You are not the owner of the [prefix_island]!</red>'
+    player-is-not-owner: '<aqua>[name] </aqua><red>is not the owner of [prefix_an-island]!</red>'
+    not-in-team: '<red>That player is not in your team!</red>'
+    offline-player: '<red>That player is offline or doesn''t exist.</red>'
+    unknown-player: '<red>[name] is an unknown player!</red>'
+    general: '<red>That command is not ready yet - contact admin</red>'
+    unknown-command: '<red>Unknown command. Do </red><aqua>/[label] help </aqua><red>for help.</red>'
+    wrong-world: '<red>You are not in the right world to do that!</red>'
+    you-must-wait: '<red>You must wait [number]s before you can do that command again.</red>'
+    must-be-positive-number: '<red>[number] is not a valid positive number.</red>'
+    not-on-island: '<red>You are not on [prefix_island]!</red>'
+    slow-down: '<red>Slow down. Click slower.</red>'
+  did-you-mean:
+    suggestion: '<gray>Did you mean </gray><yellow>[command]</yellow><gray>? Click here
+      or type </gray><green>yes</green><gray> to run it.</gray>[run_command: [command]][hover: Click to run [command]]'
+    header: '<gray>Did you mean one of these? Click one to run it:</gray>'
+    option: '<yellow>  [command]</yellow>[run_command: [command]][hover: Click to run [command]]'
+  worlds:
+    overworld: Overworld
+    nether: Nether
+    the-end: The End
+
+commands:
+  # Parameters in <> are required, parameters in [] are optional
+  help:
+    header: '<gray>=========== </gray><red>[label] help </red><gray>===========</gray>'
+    syntax: '<aqua>[usage] </aqua><green>[parameters]</green><gray>: </gray><yellow>[description]</yellow>'
+    syntax-no-parameters: '<aqua>[usage]</aqua><gray>: </gray><yellow>[description]</yellow>'
+    end: '<gray>=================================</gray>'
+    page: '<gray>Page </gray><yellow>[page]</yellow><gray> of </gray><yellow>[total]</yellow>'
+    parameters: '[command]'
+    description: help command
+    console: Console
+  admin:
+    help:
+      description: admin command
+    maxhomes:
+      description: change the number of homes allowed on this [prefix_island] or player's
+        [prefix_island]
+      parameters: <number / player> <number> [[prefix_island] name]
+      max-homes-set: '<green>[name] - Set [prefix_island] max homes to [number]</green>'
+      errors:
+        unknown-island: Unknown [prefix_island]! [name]
+    resethome:
+      description: Reset the player's home to default
+      parameters: <player> [[prefix_island] name]
+      cleared: '<aqua>Home reset. [name]</aqua>'
+    resets:
+      description: edit player reset values
+      set:
+        description: sets how many times this player has reset his [prefix_island]
+        parameters: <player> <resets>
+        success: '<aqua>[name]</aqua><green>''s [prefix_island] reset count is now </green><aqua>[number]</aqua><green>
+          .</green>'
+      reset:
+        description: sets the player's [prefix_island] reset count to 0
+        parameters: <player>
+        success-everyone: '<green>Successfully reset </green><aqua>everyone</aqua><green>''s reset count to
+          </green><aqua>0</aqua><green>.</green>'
+        success: '<green>Successfully reset </green><aqua>[name]</aqua><green>''s reset count to </green><aqua>0</aqua><green>.</green>'
+      add:
+        description: adds this player's [prefix_island] reset count
+        parameters: <player> <resets>
+        success: '<green>Successfully added </green><aqua>[number] </aqua><green>resets to </green><aqua>[name], increasing
+          the total to </aqua><aqua>[total]</aqua><green> resets.</green>'
+      remove:
+        description: reduces the player's [prefix_island] reset count
+        parameters: <player> <resets>
+        success: '<green>Successfully removed </green><aqua>[number] </aqua><green>resets from </green><aqua>[name]''s
+          [prefix_island]</aqua><green>, decreasing the total to </green><aqua>[total]</aqua><green>resets.</green>'
+    purge:
+      parameters: '[days]'
+      description: 'delete region files for [prefix_Islands] untouched for more than [days] days (frees disk)'
+      days-one-or-more: '<red>Must be at least 1 day or more</red>'
+      purgable-islands: '<green>Found </green><aqua>[number] </aqua><green>purgable [prefix_Islands].</green>'
+      purge-in-progress: '<red>Purging in progress. Please wait for it to finish.</red>'
+      scanning: '<green>Scanning region files. This may take a while depending on world size...</green>'
+      none-found: '<red>No [prefix_Islands] found to purge.</red>'
+      confirm: '<light_purple>Type </light_purple><aqua>/[label] purge confirm </aqua><light_purple>to start purging</light_purple>'
+      failed: '<red>Purge completed with errors. Some region files could not be deleted. Check the server log for details.</red>'
+      age-regions:
+        parameters: '[days]'
+        description: 'debug/test: rewrite region file timestamps so they become purgable'
+        done: '<green>Aged </green><aqua>[number]</aqua><green> region file(s) in the current world.</green>'
+      deleted:
+        parameters: ''
+        description: 'purge region files for any [prefix_island] already flagged as deleted'
+        confirm: '<light_purple>Type </light_purple><aqua>/[label] purge deleted confirm </aqua><light_purple>to reap the region files</light_purple>'
+        deferred: '<green>Region files deleted. Island database entries will be removed on next server restart.</green>'
+      protect:
+        description: toggle [prefix_island] purge protection
+        move-to-island: '<red>Move to [prefix_an-island] first!</red>'
+        protecting: '<green>Protecting [prefix_island] from purge.</green>'
+        unprotecting: '<green>Removing purge protection.</green>'
+      unowned:
+        parameters: ''
+        description: flag unowned [prefix_Islands] as deletable so they can be reaped
+        unowned-islands: '<green>Found </green><aqua>[number] </aqua><green>unowned [prefix_Islands].</green>'
+        flagged: '<green>Flagged </green><aqua>[number] </aqua><green>[prefix_island](s) as deletable. Run </green><aqua>/[label] purge deleted</aqua><green> to reap the region files.</green>'
+    team:
+      description: manage teams
+      add:
+        parameters: <owner> <player>
+        description: add player to owner's team
+        name-not-owner: '<red>[name] is not the owner.</red>'
+        name-has-island: '<red>[name] has [prefix_an-island]. Unregister or delete them
+          first!</red>'
+        success: '<aqua>[name]</aqua><green> has been added to </green><aqua>[owner]</aqua><green>''s [prefix_island].</green>'
+      disband:
+        parameters: <owner>
+        description: disband owner's team
+        use-disband-owner: '<red>Not owner! Use disband [owner].</red>'
+        disbanded: '<red>Admin disbanded your team!</red>'
+        success: '<aqua>[name]</aqua><green>''s team has been disbanded.</green>'
+      disbandall:
+        description: strip every member and sub-owner from every [prefix_island] in this world
+        confirmation: '<red>This will remove every member and sub-owner from every [prefix_island] in this world. Trusted and coop players will not be affected. Type the confirmation command to proceed.</red>'
+        success: '<green>Removed </green><aqua>[number]</aqua><green> members from </green><aqua>[islands]</aqua><green> [prefix_islands].</green>'
+      fix:
+        description: scans and fixes cross [prefix_island] membership in database
+        scanning: Scanning database...
+        duplicate-owner: '<red>Player owns more than one [prefix_island] in the database:
+          [name]</red>'
+        player-has: '<red>Player [name] has [number] islands</red>'
+        duplicate-member: '<red>Player [name] is a member of more than one [prefix_island]
+          in the database</red>'
+        rank-on-island: '<red>[rank] on [prefix_island] at [xyz]</red>'
+        fixed: '<green>Fixed</green>'
+        done: '<green>Scan</green>'
+      kick:
+        parameters: <team player> [x,y,z]
+        description: kick a player from a team
+        cannot-kick-owner: '<red>You cannot kick the owner. Use </red><yellow>setowner</yellow><red> to transfer ownership first, or </red><yellow>disband</yellow><red> to remove the team.</red>'
+        not-in-team: '<red>This player is not in a team.</red>'
+        admin-kicked: '<red>The admin kicked you from the team.</red>'
+        success: '<aqua>[name] </aqua><green>has been kicked from </green><aqua>[owner]</aqua><green>''s [prefix_island].</green>'
+      setowner:
+        parameters: <player> [island owner]
+        description: >-
+          transfers [prefix_island] ownership to the player. Name the current island owner to run it from the console
+        already-owner: '<red>[name] is already the owner of this [prefix_island]!</red>'
+        must-be-on-island: '<red>You must be on the [prefix_island] to set the owner</red>'
+        specify-island: >-
+          <red>Stand on the [prefix_island] and run this in-game, or name the island's current owner: </red><yellow>setowner <player> <island owner></yellow>
+        confirmation: '<green>Are you sure you want to set [name] to be the owner of the
+          [prefix_island] at [xyz]?</green>'
+        success: '<aqua>[name]</aqua><green> is now the owner of this [prefix_island].</green>'
+        errors:
+          at-max: '<red>[name] already owns [number] [prefix_islands] - the maximum
+            allowed by settings or perms is [max]. Adjust their permission to allow
+            more.</red>'
+        extra-islands: '<red>Warning: this player now owns [number] islands. This is
+          more than allowed by settings or perms: [max].</red>'
+      maxsize:
+        parameters: <player> <size>
+        description: Set the max team size for a player's [prefix_island] (use 0 to reset to world default)
+        success: '<green>Set </green><aqua>[name]</aqua><green>''s [prefix_island] max team size to </green><aqua>[number]</aqua><green>.</green>'
+        reset: '<green>Reset </green><aqua>[name]</aqua><green>''s [prefix_island] max team size to the world default (</green><aqua>[number]</aqua><green>).</green>'
+    range:
+      description: admin [prefix_island] range command
+      invalid-value:
+        too-low: '<red>The protection range must be greater than </red><aqua>1</aqua><red>!</red>'
+        too-high: '<red>The protection range should be equal or less than </red><aqua>[number]</aqua><red>
+          !</red>'
+        same-as-before: '<red>The protection range is already set to </red><aqua>[number]</aqua><red>!</red>'
+      display:
+        already-off: '<red>Indicators are already off</red>'
+        already-on: '<red>Indicators are already on</red>'
+        description: show/hide [prefix_island] range indicators
+        hiding: '<dark_green>Hiding range indicators</dark_green>'
+        hint: |-
+          <red>Red Barrier icons </red><white>show the current [prefix_island] protected range limit.</white>
+          <gray>Gray Particles </gray><white>show the max [prefix_island] limit.</white>
+          <green>Green Particles </green><white>show the default protected range if the [prefix_island] protection range differs from it.</white>
+        showing: '<dark_green>Showing range indicators</dark_green>'
+      set:
+        parameters: <player> <range> [[prefix_island] location]
+        description: sets the [prefix_island] protected range
+        success: '<green>Set [prefix_island] protection range to </green><aqua>[number]</aqua><green>.</green>'
+      reset:
+        parameters: <player>
+        description: resets the [prefix_island] protected range to the world default
+        success: '<green>Reset [prefix_island] protection range to </green><aqua>[number]</aqua><green>.</green>'
+      add:
+        description: increases the [prefix_island] protected range
+        parameters: <player> <range> [[prefix_island] location]
+        success: '<green>Successfully increased </green><aqua>[name]</aqua><green>''s [prefix_island] protected
+          range to </green><aqua>[total] </aqua><gray>(</gray><aqua>+[number]</aqua><gray>)</gray><green>.</green>'
+      remove:
+        description: decreases the [prefix_island] protected range
+        parameters: <player> <range> [[prefix_island] location]
+        success: '<green>Successfully decreased </green><aqua>[name]</aqua><green>''s [prefix_island] protected
+          range to </green><aqua>[total] </aqua><gray>(</gray><aqua>-[number]</aqua><gray>)</gray><green>.</green>'
+      removebonus:
+        parameters: <player> [id]
+        description: removes bonus ranges from the [prefix_island] (all, or one by id)
+        no-bonus: '<red>This [prefix_island] has no bonus ranges to remove!</red>'
+        unknown-bonus: '<red>There is no bonus range with id </red><aqua>[id]</aqua><red> on this [prefix_island]!</red>'
+        success: '<green>Removed </green><aqua>[number]</aqua><green> of bonus range from </green><aqua>[name]</aqua><green>''s [prefix_island].</green>'
+        success-id: '<green>Removed bonus range </green><aqua>[id]</aqua><green> (</green><aqua>[number]</aqua><green>) from </green><aqua>[name]</aqua><green>''s [prefix_island].</green>'
+      purgebonus:
+        parameters: <id>
+        description: removes a bonus range id from every [prefix_island] (e.g. after removing the addon that added it)
+        none: '<red>No [prefix_island] has a bonus range with id </red><aqua>[id]</aqua><red>!</red>'
+        warning: '<gold>This will remove bonus range </gold><aqua>[id]</aqua><gold> from </gold><aqua>[number]</aqua><gold> island(s).</gold>'
+        success: '<green>Removed bonus range </green><aqua>[id]</aqua><green> from </green><aqua>[number]</aqua><green> island(s).</green>'
+        confirm: '<gold>Run the command again with </gold><aqua>confirm</aqua><gold> to proceed.</gold>'
+        in-progress: '<red>A bonus range purge is already running. Please wait.</red>'
+        failed: '<red>Failed to scan islands. Check the console.</red>'
+    register:
+      parameters: <player>
+      description: register player to unowned [prefix_island] you are on
+      registered-island: '<green>Registered [name] to [prefix_island] at [xyz].</green>'
+      reserved-island: '<green>Reserved [prefix_island] at [xyz] for [name].</green>'
+      already-owned: '<red>[prefix_island] is already owned by another player!</red>'
+      no-island-here: '<red>There is no [prefix_island] here. Confirm to make one.</red>'
+      in-deletion: '<gold>This [prefix_island] is pending deletion. Registering it will
+        cancel the deletion. Enter command again to confirm.</gold>'
+      cannot-make-island: '<red>[prefix_an-island] cannot be placed here, sorry. See
+        console for possible errors.</red>'
+      island-is-spawn: '<gold>[prefix_island] is spawn. Are you sure? Enter command again
+        to confirm.</gold>'
+    undelete:
+      description: remove the pending deletion status from the unowned [prefix_island]
+        you are on
+      not-in-deletion: '<red>This [prefix_island] is not pending deletion.</red>'
+      undeleted-island: '<green>Removed the deletion status from the [prefix_island]
+        at [xyz]. It is now unowned.</green>'
+    unregister:
+      parameters: <owner> [x,y,z]
+      description: unregister owner from [prefix_island], but keep [prefix_island]
+        blocks
+      unregistered-island: '<green>Unregistered [name] from [prefix_island] at [xyz].</green>'
+      errors:
+        unknown-island-location: '<red>Unknown [prefix_island] location</red>'
+        specify-island-location: '<red>Specify [prefix_island] location in x,y,z format</red>'
+        player-has-more-than-one-island: '<red>Player has more than one [prefix_island].
+          Specify which one.</red>'
+    info:
+      parameters: <player> [island name]
+      description: get info on where you are or player's [prefix_island]
+      no-island: '<red>You are not on [prefix_an-island] right now...</red>'
+      title: ========== [prefix_Island] Info ============
+      island-uuid: 'UUID: [uuid]'
+      island-name: 'Name: [name]'
+      owner: 'Owner: [owner] ([uuid])'
+      last-login: 'Last login: [date]'
+      last-login-date-time-format: EEE MMM dd HH:mm:ss zzz yyyy
+      deaths: 'Deaths: [number]'
+      resets-left: 'Resets: [number] (Max: [total])'
+      max-homes: 'Max homes: [number]'
+      team-members-title: 'Team members:'
+      team-owner-format: '<green>[name] [rank]</green>'
+      team-member-format: '<aqua>[name] [rank]</aqua>'
+      max-team-size: 'Max team size: [number]'
+      max-coop-size: 'Max coop size: [number]'
+      max-trusted-size: 'Max trusted size: [number]'
+      island-protection-center: 'Protection area center: [xyz]'
+      island-center: '[prefix_Island] center: [xyz]'
+      island-coords: '[prefix_Island] coordinates: [xz1] to [xz2]'
+      islands-in-trash: '<light_purple>Player has islands in trash.</light_purple>'
+      protection-range: 'Protection range: [range]'
+      protection-range-bonus-title: '<aqua>Includes these bonues:</aqua>'
+      protection-range-bonus: 'Bonus: [number]'
+      purge-protected: '[prefix_Island] is purge protected'
+      deletable: '<red>[prefix_Island] is flagged for deletion and awaiting region purge.</red>'
+      max-protection-range: 'Largest historical protection range: [range]'
+      protection-coords: 'Protection coordinates: [xz1] to [xz2]'
+      is-spawn: '[prefix_Island] is a spawn [prefix_island]'
+      banned-players: 'Banned players:'
+      banned-format: '<red>[name]</red>'
+      unowned: '<red>Unowned</red>'
+      bundle: '<green>Blueprint Bundle used to create island: </green><aqua>[name]</aqua>'
+    switch:
+      description: switch on/off protection bypass
+      op: '<red>Ops can always bypass protection. Deop to use command.</red>'
+      removing: '<green>Removing protection bypass...</green>'
+      adding: '<green>Adding protection bypass...</green>'
+    switchto:
+      parameters: <player> <number>
+      description: switch player's [prefix_island] to the numbered one in trash
+      out-of-range: '<red>Number must be between 1 and [number]. Use <bold>[label] trash
+        [player] </bold></red><red>to see [prefix_island] numbers</red>'
+      cannot-switch: '<red>Switch failed. See console log for error.</red>'
+      success: '<green>Successfully switched the player''s [prefix_island] to the specified
+        one.</green>'
+    trash:
+      no-unowned-in-trash: '<red>No unowned islands in trash</red>'
+      no-islands-in-trash: '<red>Player has no islands in trash</red>'
+      parameters: '[player]'
+      description: show unowned islands or player's islands in trash
+      title: '<light_purple>=========== Islands in Trash ===========</light_purple>'
+      count: '<bold><light_purple>[prefix_Island] [number]:</light_purple></bold>'
+      use-switch: '<green>Use <bold>[label] switchto <player> <number></bold></green><green> to switch player
+        to [prefix_island] in trash</green>'
+      use-emptytrash: '<green>Use <bold>[label] emptytrash [player]</bold></green><green> to permanently
+        remove trash items</green>'
+    emptytrash:
+      parameters: '[player]'
+      description: Clear trash for player, or all unowned islands in trash
+      success: '<green>Trash successfully emptied.</green>'
+    version:
+      description: display BentoBox and addons versions
+    setrange:
+      parameters: <player> <range>
+      description: set the range of player's [prefix_island]
+      range-updated: '<green>[prefix_Island] range updated to </green><aqua>[number]</aqua><green>.</green>'
+    reload:
+      description: reload
+    tp:
+      parameters: <player> [player's island]
+      description: teleport to a player's [prefix_island]
+      manual: '<red>No safe warp found! Manually tp near to </red><aqua>[location] </aqua><red>and check
+        it out</red>'
+    tpuser:
+      parameters: <teleporting player> <[prefix_island]'s player> [player's island]
+      description: teleport a player to another player's [prefix_island]
+    getrank:
+      parameters: <player> [[prefix_island] owner]
+      description: get a player's rank on their [prefix_island] or the [prefix_island]
+        of the owner
+      rank-is: '<green>Rank is </green><aqua>[rank] </aqua><green>on </green><aqua>[name]</aqua><green>''s [prefix_island].</green>'
+    setrank:
+      parameters: <player> <rank> [[prefix_island] owner | x,y,z]
+      description: >-
+        promote or demote a player to a rank on their team [prefix_island], or on the [prefix_island] named by its owner or x,y,z centre
+      unknown-rank: '<red>Unknown rank [rank]. Choose one of: </red><yellow>[ranks]</yellow>'
+      not-possible: '<red>Rank must be higher than visitor.</red>'
+      cannot-set-owner: '<red>You cannot set or change the owner''s rank. Use </red><yellow>setowner</yellow><red> to transfer ownership instead.</red>'
+      already-rank: '<red>[name] is already [rank] on this [prefix_island].</red>'
+      rank-set: '<green>Rank set from </green><aqua>[from] </aqua><green>to </green><aqua>[to] </aqua><green>on </green><aqua>[name]</aqua><green>''s [prefix_island].</green>'
+      admin-changed-rank: '<gold>An admin set your rank on </gold><aqua>[name]</aqua><gold>''s [prefix_island] to </gold><aqua>[rank]</aqua><gold>.</gold>'
+    setprotectionlocation:
+      parameters: '[x y z coords]'
+      description: set current location or [x y z] as center of [prefix_island]'s
+        protection area
+      island: '<red>This will affect the [prefix_island] at [xyz] owned by ''[name]''.</red>'
+      confirmation: '<red>Are you sure you want to set [xyz] as the protection center?</red>'
+      success: '<green>Successfully set [xyz] as the protection center.</green>'
+      fail: '<red>Failed to set [xyz] as the protection center.</red>'
+      island-location-changed: '<green>[user] changed [prefix_island]''s protection center
+        to [xyz].</green>'
+      xyz-error: '<red>Specify three integer coordinates: e.g, 100 120 100</red>'
+    setspawn:
+      description: set [prefix_an-island] as spawn for this gamemode
+      already-spawn: '<red>This [prefix_island] is already a spawn!</red>'
+      no-island-here: '<red>There is no [prefix_island] here.</red>'
+      confirmation: '<red>Are you sure you want to set this [prefix_island] as the spawn
+        for this world?</red>'
+      success: '<green>Successfully set this [prefix_island] as the spawn for this world.</green>'
+    setspawnpoint:
+      description: set current location as spawn point for this [prefix_island]
+      no-island-here: '<red>There is no [prefix_island] here.</red>'
+      confirmation: '<red>Are you sure you want to set this location as the spawn point
+        for this island?</red>'
+      success: '<green>Successfully set this location as the spawn point for this [prefix_island].</green>'
+      island-spawnpoint-changed: '<green>[user] changed the [prefix_island] spawn point.</green>'
+    settings:
+      parameters: '[player]/[world flag]/spawn-island [flag/active/disable] [rank/active/disable]'
+      description: open settings GUI or set settings
+      unknown-setting: '<red>Unknown setting</red>'
+    blueprint:
+      parameters: <load/copy/paste/pos1/pos2/save>
+      description: manipulate blueprints
+      bedrock-required: '<red>At least one bedrock block must be in a blueprint!</red>'
+      copy-first: '<red>Copy first!</red>'
+      file-exists: '<red>File already exists, overwrite?</red>'
+      no-such-file: '<red>No such file!</red>'
+      could-not-load: '<red>Could not load that file!</red>'
+      could-not-save: '<red>Hmm, something went wrong saving that file: [message]</red>'
+      set-pos1: '<green>Position 1 set at [vector]</green>'
+      set-pos2: '<green>Position 2 set at [vector]</green>'
+      set-different-pos: '<red>Set a different location - this pos is already set!</red>'
+      need-pos1-pos2: '<red>Set pos1 and pos2 first!</red>'
+      copying: '<aqua>Copying blocks...</aqua>'
+      copied-blocks: '<aqua>Copied [number] blocks to clipboard</aqua>'
+      look-at-a-block: '<red>Look at block within 20 blocks to set</red>'
+      mid-copy: '<red>You are mid-copy. Wait until the copy is done.</red>'
+      copied-percent: '<gold>Copied [number]%</gold>'
+      copy:
+        parameters: '[air] [biome] [nowater]'
+        description: copy the clipboard set by pos1 and pos2 and optionally the air,
+          biome, and water blocks
+      sink:
+        description: "set this blueprint to sink to the ocean floor when pasted"
+        status: "<green>Blueprint will [status] </green><green>when pasted</green>"
+        sink: "<red>sink</red>"
+        not-sink: "<aqua>not sink</aqua>"
+        no-clipboard: "<red>There is no blueprint in the clipboard. Load or copy something.</red>"
+      delete:
+        parameters: <name>
+        description: delete the blueprint
+        no-blueprint: '<aqua>[name] </aqua><red>does not exist.</red>'
+        confirmation: |
+          <red>Are you sure you want to delete this blueprint?</red>
+          <red>Once deleted, there is no way to recover it.</red>
+        success: '<green>Successfully deleted blueprint </green><aqua>[name]</aqua><green>.</green>'
+      load:
+        parameters: <name>
+        description: load blueprint into the clipboard
+      list:
+        description: list available blueprints
+        no-blueprints: '<red>No blueprints in blueprints folder!</red>'
+        available-blueprints: '<green>These blueprints are available for loading:</green>'
+      origin:
+        description: set the blueprint's origin to your position
+      paste:
+        description: paste the clipboard to your location
+        pasting: '<green>Pasting...</green>'
+      pos1:
+        description: set 1st corner of cuboid clipboard
+      pos2:
+        description: set 2nd corner of cuboid clipboard
+      save:
+        parameters: <blueprint name>
+        description: save the copied clipboard
+      rename:
+        parameters: <blueprint name> <new name>
+        description: rename a blueprint
+        success: '<green>Blueprint </green><aqua>[old] </aqua><green>has been successfully renamed to </green><aqua>[display]</aqua><green>.
+          Filename now is </green><aqua>[name]</aqua><green>.</green>'
+        pick-different-name: '<red>Please specify a name that is different from the
+          blueprint''s current name.</red>'
+      management:
+        back: Back
+        instruction: Click on blueprint then click here
+        title: Blueprint Bundle Manager
+        edit: Click to edit
+        rename: Right-click to rename
+        edit-description: Click to edit description
+        world-name-syntax: '[name] world'
+        world-instructions: |
+          Place blueprint
+          to right to set
+        trash: Trash
+        no-trash: Cannot Trash
+        trash-instructions: Right click here to delete
+        no-trash-instructions: Cannot trash default bundle
+        permission: Permission
+        no-permission: No Permission
+        perm-required: Required
+        no-perm-required: Cannot set perm for default bundle
+        perm-not-required: Not Required
+        perm-format: '<yellow></yellow>'
+        preview: Player preview
+        preview-allowed: |-
+          <green>Players can preview this bundle</green>
+          <gray>Click to hide it</gray>
+        preview-hidden: |-
+          <red>Players cannot preview this bundle</red>
+          <gray>Click to allow it</gray>
+        remove: Right click to remove
+        blueprint-instruction: |
+          Click to select,
+          then add to bundle.
+          Right-click to rename.
+        select-first: Select Blueprint first
+        new-bundle: New Bundle
+        new-bundle-instructions: Click to make a new bundle
+        name:
+          title: Enter a name
+          quit: quit
+          prompt: Enter a name, or 'quit' to quit
+          too-long: '<red>Too long name. Only 32 chars are allowed.</red>'
+          pick-a-unique-name: Please pick a more unique name
+          stripped-char-in-unique-name: '<red>Some chars were removed because they are
+            not allowed. </red><green>New ID will be </green><aqua>[name]</aqua><green>.</green>'
+          success: Success!
+          conversation-prefix: '>'
+        description:
+          title: Description of [name]
+          quit: quit
+          instructions: |
+            Enter a multi line description for [name]
+            and 'quit' on a line by itself to finish.
+          default-color: ''
+          success: Success!
+          cancelling: Cancelling
+        slot: '<white>Preferred Slot [number]</white>'
+        slot-instructions: |
+          <green>Left click to increment</green>
+          <green>Right click to decrement</green>
+        times: |
+          <green>Max concurrent uses by player</green>
+          <green>Left click to increment</green>
+          <green>Right click to decrement</green>
+        unlimited-times: Unlimited
+        maximum-times: Max [number] times
+        cost: |
+          <green>[prefix_Island] cost</green>
+          <green>Left click +1</green>
+          <green>Right click -1</green>
+          <green>Shift for +/-100</green>
+        no-cost: Free
+        cost-amount: 'Cost: [cost]'
+        edit-commands: Click to edit commands
+        no-commands: No commands set
+        next-page: '<white>Next Page</white>'
+        previous-page: '<white>Previous Page</white>'
+        commands:
+          title: Commands for [name]
+          help: |
+            <white>Commands to run when this bundle is pasted, one per line.</white>
+            <white>Supports <green>[player]</green> and <green>[owner]</green> placeholders.</white>
+            <white>Prefix with <green>[SUDO]</green> to run as the player.</white>
+          quit: quit
+          clear: clear
+          instructions: |
+            <white>Enter commands to run when blueprint [name] <white>is pasted.</white>
+            <white>Supports <green>[player]</green> and <green>[owner]</green> placeholders.</white>
+            <white>Prefix with <green>[SUDO]</green> to run as the player.</white>
+            <white>Type 'clear' to remove all commands in this session.</white>
+            <white>Type 'quit' on a line by itself to finish.</white>
+          default-color: ''
+          success: Success!
+          cancelling: Cancelling
+    resetflags:
+      parameters: '[flag]'
+      description: Reset all [prefix_Islands] to default flag settings in config.yml
+      confirm: '<dark_red>This will reset the flag(s) to default for all [prefix_Islands]!</dark_red>'
+      success: '<green>Successfully reset all [prefix_Islands]'' flags to the default settings.</green>'
+      success-one: '<green>[name] flag set to default for all [prefix_Islands].</green>'
+    world:
+      description: Manage world settings
+    delete:
+      parameters: '[player]'
+      description: deletes a player's [prefix_island], or the [prefix_island] you are
+        standing on if no player is given
+      cannot-delete-owner: '<red>All [prefix_island] members have to be kicked from
+        the [prefix_island] before deleting it.</red>'
+      deleted-island: '<green>[prefix_Island] at </green><yellow>[xyz] </yellow><green>has been successfully deleted.</green>'
+    deletehomes:
+      parameters: <player>
+      description: deletes all named homes from [prefix_an-island]
+      warning: '<red>All named homes will be deleted from the [prefix_island]!</red>'
+    why:
+      parameters: <player>
+      description: toggle console protection debug reporting
+      turning-on: '<green>Turning on console debug for </green><aqua>[name].</aqua>'
+      turning-off: '<green>Turning off console debug for </green><aqua>[name].</aqua>'
+    deaths:
+      description: edit deaths of players
+      reset:
+        description: resets deaths of the player
+        parameters: <player>
+        success: '<green>Successfully reset </green><aqua>[name]</aqua><green>''s deaths to </green><aqua>0</aqua><green>.</green>'
+      set:
+        description: sets deaths of the player
+        parameters: <player> <deaths>
+        success: '<green>Successfully set </green><aqua>[name]</aqua><green>''s deaths to </green><aqua>[number]</aqua><green>.</green>'
+      add:
+        description: adds deaths to the player
+        parameters: <player> <deaths>
+        success: '<green>Successfully added </green><aqua>[number] </aqua><green>deaths to </green><aqua>[name], increasing
+          the total to </aqua><aqua>[total]</aqua><green> deaths.</green>'
+      remove:
+        description: removes deaths to the player
+        parameters: <player> <deaths>
+        success: '<green>Successfully removed </green><aqua>[number] </aqua><green>deaths to </green><aqua>[name], decreasing
+          the total to </aqua><aqua>[total]</aqua><green> deaths.</green>'
+    resetname:
+      description: reset player [prefix_island] name
+      success: '<green>Successfully reset [name]''s [prefix_island] name.</green>'
+  bentobox:
+    description: BentoBox admin command
+    perms:
+      description: displays the effective perms for BentoBox and Addons in a YAML
+        format
+    about:
+      description: displays copyright and license information
+    reload:
+      description: reloads BentoBox and all addons, settings and locales
+      locales-reloaded: '[prefix_bentobox]<dark_green>Languages reloaded.</dark_green>'
+      addons-reloaded: '[prefix_bentobox]<dark_green>Addons reloaded.</dark_green>'
+      settings-reloaded: '[prefix_bentobox]<dark_green>Settings reloaded.</dark_green>'
+      addon: '[prefix_bentobox]<gold>Reloading </gold><aqua>[name]</aqua><dark_green>.</dark_green>'
+      addon-reloaded: '[prefix_bentobox]<aqua>[name] </aqua><dark_green>reloaded.</dark_green>'
+      warning: '[prefix_bentobox]<red>Warning: Reloading may cause instability, so if
+        you see errors afterwards, restart the server.</red>'
+      unknown-addon: '[prefix_bentobox]<red>Unknown addon!</red>'
+      locales:
+        description: reloads locales
+    version:
+      plugin-version: '<dark_green>BentoBox version: </dark_green><dark_aqua>[version]</dark_aqua>'
+      description: displays BentoBox and addons versions
+      loaded-addons: 'Loaded Addons:'
+      loaded-game-worlds: 'Loaded Game Worlds:'
+      addon-syntax: '<dark_green>[name] </dark_green><dark_aqua>[version] </dark_aqua><gray>(</gray><dark_aqua>[state]</dark_aqua><gray>)</gray>'
+      game-world: '<dark_green>[name] </dark_green><gray>(</gray><dark_aqua>[addon]</dark_aqua><gray>): </gray><dark_aqua>[worlds]</dark_aqua>'
+      server: '<dark_green>Running </dark_green><dark_aqua>[name] [version]</dark_aqua><dark_green>.</dark_green>'
+      database: '<dark_green>Database: </dark_green><dark_aqua>[database]</dark_aqua>'
+    manage:
+      description: displays the Management Panel
+    catalog:
+      description: displays the Catalog
+    locale:
+      description: performs localization files analysis
+      see-console: |-
+        [prefix_bentobox]<green>Check the console to see the feedback.</green>
+        [prefix_bentobox]<green>This command is so spammy that the feedback cannot be read from chat...</green>
+    migrate:
+      description: migrates data from one database to another
+      players: '[prefix_bentobox]<gold>Migrating players</gold>'
+      names: '[prefix_bentobox]<gold>Migrating names</gold>'
+      addons: '[prefix_bentobox]<gold>Migrating addons</gold>'
+      class: '[prefix_bentobox]<gold>Migrating [description]</gold>'
+      migrated: '[prefix_bentobox]<green>Migrated</green>'
+      completed: '[prefix_bentobox]<green>Completed</green>'
+    rank:
+      description: list, add, or remove ranks
+      parameters: '<green>[list | add | remove] [rank reference] [rank value]</green>'
+      add:
+        success: '<green>Added [rank] with value [number]</green>'
+        failure: '<red>Failed to add [rank] with value [number]. Maybe a duplicate?</red>'
+      remove:
+        success: '<green>Removed [rank]</green>'
+        failure: '<red>Failed to remove [rank]. Unknown rank.</red>'
+      list: '<green>Registered ranks are as follows:</green>'
+    placeholders:
+      description: open the Placeholder Browser GUI
+    dump-placeholders:
+      description: dump all registered placeholders to a markdown file
+      dumped: '<green>Placeholder list written to [file]</green>'
+      error: '<red>Could not write placeholder list: [message]</red>'
+  confirmation:
+    confirm: '<red>Type command again within </red><aqua>[seconds]s</aqua><red> to confirm.</red>'
+    previous-request-cancelled: '<gold>Previous confirmation request cancelled.</gold>'
+    request-cancelled: '<red>Confirmation timeout - </red><aqua>request cancelled.</aqua>'
+    title: '<red>Are you sure?</red>'
+    dialog-body: '<gray>Confirm to proceed, or cancel to abort.</gray>'
+    buttons:
+      confirm: '<green>Confirm</green>'
+      cancel: '<red>Cancel</red>'
+  delay:
+    previous-command-cancelled: '<red>Previous command cancelled</red>'
+    stand-still: '<gold>Do not move! Teleporting in [seconds] seconds</gold>'
+    moved-so-command-cancelled: '<red>You moved. Teleport cancelled!</red>'
+  island:
+    about:
+      description: display licence details
+    go:
+      parameters: '[home name]'
+      description: teleport you to your [prefix_island]
+      teleport: '<green>Teleporting you to your [prefix_island].</green>'
+      in-progress: '<green>Teleporting in progress, please wait...</green>'
+      teleported: '<green>Teleported you to home </green><yellow>[number].</yellow>'
+      failure: '<red>Teleporting failed for some reason. Please try again later.</red>'
+      unknown-home: '<red>Unknown home name!</red>'
+      picker:
+        title: '<green>Where would you like to go?</green>'
+    help:
+      description: the main [prefix_island] command
+    spawn:
+      description: teleport you to the spawn
+      teleporting: '<green>Teleporting you to the spawn.</green>'
+      no-spawn: '<red>There is no spawn in this gamemode.</red>'
+    create:
+      description: create [prefix_an-island], using optional blueprint (requires permission)
+      parameters: <blueprint>
+      too-many-islands: '<red>There are too many [prefix_Islands] in this world: there isn''t
+        enough room for yours to be created.</red>'
+      cannot-create-island: '<red>A spot could not be found in time, please try again...</red>'
+      unable-create-island: '<red>Your [prefix_island] could not be generated, please
+        contact an administrator.</red>'
+      creating-island: '<green>Finding a spot for your [prefix_island]...</green>'
+      preview:
+        showing: '<green>This is </green><white>[name]</white><green>. Fly around it. You will be taken back in [number] seconds.</green>'
+        choose: '<green><bold>[Choose this one]</bold></green>'
+        back: '<yellow><bold>[Back to the list]</bold></yellow>'
+        ended: '<gray>Preview over.</gray>'
+        nothing: '<red>There is nothing to preview.</red>'
+      you-cannot-make: '<red>You cannot make any more [prefix_Islands]!</red>'
+      max-uses: '<red>You cannot make any more of that type of [prefix_island]!</red>'
+      you-cannot-make-team: '<red>Team members cannot make [prefix_Islands] in the same world
+        as their team [prefix_island].</red>'
+      pasting:
+        progress: '<green>Building: </green><aqua>[number]%</aqua>'
+        dimension-done: '<green>[prefix_Island] in [world] is constructed.</green>'
+        done: '<green>Done! Your [prefix_island] is ready and waiting for you!</green>'
+      pick: '<dark_green>Pick [prefix_an-island]</dark_green>'
+      cannot-afford: '<red>You cannot afford this! Cost: [cost]</red>'
+      unknown-blueprint: '<red>That blueprint has not been loaded yet.</red>'
+      on-first-login: '<green>Welcome! We will start preparing your [prefix_island] in
+        a few seconds.</green>'
+      you-can-teleport-to-your-island: '<green>You can teleport to your [prefix_island]
+        when you want.</green>'
+    deletehome:
+      description: delete a home location
+      parameters: '[home name]'
+    homes:
+      description: list your homes
+    info:
+      description: display info about your [prefix_island] or the player's [prefix_island]
+      parameters: <player>
+    near:
+      description: show the name of neighboring [prefix_islands] around you
+      parameters: ''
+      the-following-islands: '<green>The following [prefix_islands] are nearby:</green>'
+      syntax: '<gold>[direction]: </gold><green>[name]</green>'
+      north: North
+      south: South
+      east: East
+      west: West
+      no-neighbors: '<red>You have no immediate neighboring [prefix_islands]!</red>'
+    reset:
+      description: restart your [prefix_island] and remove the old one
+      parameters: <blueprint>
+      none-left: '<red>You have no more resets left!</red>'
+      resets-left: '<red>You have </red><aqua>[number] </aqua><red>resets left</red>'
+      confirmation: |-
+        <red>Are you sure you want to do this?</red>
+        <red>All [prefix_island] members will be kicked from the [prefix_island], you will have to reinvite them afterwards.</red>
+        <red>There is no going back: once your current [prefix_island] is deleted, there will be <bold>no </bold></red><red>way to retrieve it later on.</red>
+      kicked-from-island: '<red>You are kicked from your [prefix_island] in [gamemode]
+        because the owner is resetting it.</red>'
+    sethome:
+      description: set your home teleport point
+      must-be-on-your-island: '<red>You must be on your [prefix_island] to set home!</red>'
+      too-many-homes: '<red>Cannot set - your [prefix_island] is at the maximum of [number]
+        homes.</red>'
+      home-set: '<gold>Your [prefix_island] home has been set to your current location.</gold>'
+      homes-are: '<gold>[prefix_Island] homes are:</gold>'
+      home-list-syntax: '<gold>[name]</gold>'
+      click-to-teleport: '<green>Click to teleport!</green>'
+      nether:
+        not-allowed: '<red>You are not allowed to set your home in the Nether.</red>'
+        confirmation: '<red>Are you sure you want to set your home in the Nether?</red>'
+      the-end:
+        not-allowed: '<red>You are not allowed to set your home in the End.</red>'
+        confirmation: '<red>Are you sure you want to set your home in the End?</red>'
+      parameters: '[home name]'
+    setname:
+      description: set a name for your [prefix_island]
+      name-too-short: '<red>Too short. Minimum size is [number] characters.</red>'
+      name-too-long: '<red>Too long. Maximum size is [number] characters.</red>'
+      name-already-exists: '<red>There is already [prefix_an-island] with that name
+        in this gamemode.</red>'
+      parameters: <name>
+      success: '<green>Successfully set your [prefix_island]''s name to </green><aqua>[name]</aqua><green>.</green>'
+    renamehome:
+      description: rename a home location
+      parameters: '[home name]'
+      enter-new-name: '<gold>Enter the new name</gold>'
+      already-exists: '<red>That name already exists, try another name.</red>'
+    resetname:
+      description: reset your [prefix_island] name
+      success: '<green>Successfully reset your [prefix_island] name.</green>'
+    team:
+      description: manage your team
+      errors:
+        teams-disabled: '<red>Teams are disabled in this world. Use trust or coop instead.</red>'
+      gui:
+        titles:
+          team-panel: Team Management
+        buttons:
+          status:
+            name: Status
+            description: The status of the team
+          rank-filter:
+            name: Rank Filter
+            description: '<green>Click to cycle ranks</green>'
+          invitation: Invitation
+          invite:
+            name: Invite player
+            description: |
+              <green>Players must be in the</green>
+              <green>same world as you to be</green>
+              <green>shown in the list.</green>
+          member:
+            # Name shown on a member's head in the team panel. Placeholders: [name], [display_name], [last_seen].
+            name: '[display_name][last_seen]'
+            # First line of a member's description (their rank). Placeholder: [rank].
+            description: '[rank]'
+            # Suffix appended to an offline member's name. Placeholder: [last_seen]. Blank for online members.
+            last-seen: ' <gray>([last_seen])</gray>'
+        # The menu opened by a plain click on a member or an invitation. It lists the shift and right click
+        # actions as buttons, for players who can only tap (Bedrock touch screens).
+        actions:
+          tip: '<aqua>Click</aqua> <green>for actions</green>'
+          kick: '<red>Kick player</red>'
+          setowner: '<gold>Make owner</gold>'
+          leave: '<red>Leave team</red>'
+          accept: '<green>Accept</green>'
+          reject: '<red>Reject</red>'
+          back: '<white>Back</white>'
+        tips:
+          LEFT:
+            name: '<aqua>Left Click</aqua>'
+            invite: '<green>to invite a player</green>'
+          RIGHT:
+            name: '<aqua>Right Click</aqua>'
+          SHIFT_RIGHT:
+            name: '<aqua>Shift Right Click</aqua>'
+            reject: '<green>to reject</green>'
+            kick: '<green>to kick player</green>'
+            leave: '<green>to leave team</green>'
+          SHIFT_LEFT:
+            name: '<aqua>Shift Left Click</aqua>'
+            accept: '<green>to accept </green>'
+            setowner: |
+              <green>to set owner</green>
+              <green>to this player</green>
+      info:
+        description: display detailed info about your team
+        member-layout:
+          online: '<green><bold> o </bold></green><white>[name]</white>'
+          offline: '<red><bold> o </bold></red><white>[name] </white><gray>([last_seen])</gray>'
+          offline-not-last-seen: '<red><bold> o </bold></red><white>[name]</white>'
+        last-seen:
+          layout: '<aqua>[number] </aqua><gray>[unit] ago</gray>'
+          days: days
+          hours: hours
+          minutes: minutes
+        header: |
+          <white>--- </white><green>Team details </green><white>---</white>
+          <green>Members: </green><aqua>[total]</aqua><gray>/</gray><aqua>[max]</aqua>
+          <green>Online members: </green><aqua>[online]</aqua>
+        rank-layout:
+          owner: '<gold>[rank]:</gold>'
+          generic: '<gold>[rank] </gold><gray>(</gray><aqua>[number]</aqua><gray>)</gray><gold>:</gold>'
+      coop:
+        description: make a player coop rank on your [prefix_island]
+        parameters: <player>
+        cannot-coop-yourself: '<red>You cannot coop yourself!</red>'
+        already-has-rank: '<red>Player already has a rank!</red>'
+        you-are-a-coop-member: '<dark_green>You were cooped by </dark_green><aqua>[name]</aqua><green>.</green>'
+        success: '<green>You cooped </green><aqua>[name]</aqua><green>.</green>'
+        name-has-invited-you: |
+          <green>[name] has invited you</green>
+          <green>to join as a coop member</green>
+          <green>of their [prefix_island].</green>
+      uncoop:
+        description: remove a coop rank from player
+        parameters: <player>
+        cannot-uncoop-yourself: '<red>You cannot uncoop yourself!</red>'
+        cannot-uncoop-member: '<red>You cannot uncoop a team member!</red>'
+        player-not-cooped: '<red>Player is not cooped!</red>'
+        you-are-no-longer-a-coop-member: '<red>You are no longer a coop member of [name]''s
+          [prefix_island].</red>'
+        all-members-logged-off: '<red>All [prefix_island] members logged off so you
+          are no longer a coop member of [name]''s [prefix_island].</red>'
+        success: '<aqua>[name] </aqua><green>is no longer a coop member of your [prefix_island].</green>'
+        is-full: '<red>You cannot coop anyone else.</red>'
+      trust:
+        description: give a player trusted rank on your [prefix_island]
+        parameters: <player>
+        trust-in-yourself: '<red>Trust in yourself!</red>'
+        name-has-invited-you: |
+          <green>[name] has invited you</green>
+          <green>to join as a trusted member</green>
+          <green>of their [prefix_island].</green>
+        player-already-trusted: '<red>Player is already trusted!</red>'
+        you-are-trusted: '<dark_green>You are trusted by </dark_green><aqua>[name]</aqua><green>!</green>'
+        success: '<green>You trusted </green><aqua>[name]</aqua><green>.</green>'
+        is-full: '<red>You cannot trust anyone else. Watch your back!</red>'
+      untrust:
+        description: remove trusted player rank from player
+        parameters: <player>
+        cannot-untrust-yourself: '<red>You cannot untrust yourself!</red>'
+        cannot-untrust-member: '<red>You cannot untrust a team member!</red>'
+        player-not-trusted: '<red>Player is not trusted!</red>'
+        you-are-no-longer-trusted: '<red>You are no longer trusted by </red><aqua>[name]</aqua><green>!</green>'
+        success: '<aqua>[name] </aqua><green>is no longer trusted on your [prefix_island].</green>'
+      invite:
+        description: invite a player to join your [prefix_island]
+        invitation-sent: '<green>Invitation sent to </green><aqua>[name]</aqua><green>.</green>'
+        removing-invite: '<red>Removing invite.</red>'
+        name-has-invited-you: |
+          <green>[name] has invited you</green>
+          <green>to join their [prefix_island].</green>
+        to-accept-or-reject: '<green>Do /[label] team accept to accept, or /[label] team
+          reject to reject</green>'
+        you-will-lose-your-island: |
+          <red>WARNING! You will lose all</red>
+          <red>your [prefix_islands] if you accept!</red>
+        dialog:
+          title: '<green>Team invite from [name]</green>'
+          body: '<gray>[name] has invited you to join their island. Accept?</gray>'
+          accept: '<green>Accept</green>'
+          decline: '<red>Decline</red>'
+        gui:
+          titles:
+            team-invite-panel: Invite Players
+          button:
+            already-invited: '<red>Invited already</red>'
+            search: '<green>Search for a player</green>'
+            searching: |
+              <aqua>Searching for</aqua>
+              <red>[name]</red>
+          buttons:
+            member:
+              # Name shown on a prospect's head in the invite panel. Placeholders: [name], [display_name].
+              name: '[display_name]'
+              # Optional description line shown above the click tips. Placeholders: [name], [display_name].
+              description: ""
+          enter-name: '<green>Enter name:</green>'
+          # The button that changes what a left click on a player does.
+          mode:
+            name: '<white>Clicking a player will</white>'
+            invite: '<green>Invite them to your team</green>'
+            coop: '<green>Coop them</green>'
+            trust: '<green>Trust them</green>'
+            change: '<gray>Click to change</gray>'
+          tips:
+            LEFT:
+              name: '<aqua>Left Click</aqua>'
+              search: '<green>Enter the player''s name</green>'
+              back: '<green>Back</green>'
+              invite: |
+                <green>to invite a player</green>
+                <green>to join your team</green>
+            RIGHT:
+              name: '<aqua>Right Click</aqua>'
+              coop: '<green>to coop player</green>'
+            SHIFT_LEFT:
+              name: '<aqua>Shift Left Click</aqua>'
+              trust: '<green>to trust a player</green>'
+        errors:
+          cannot-invite-self: '<red>You cannot invite yourself!</red>'
+          cooldown: '<red>You cannot invite that person for another [number] seconds.</red>'
+          island-is-full: '<red>Your [prefix_island] is full, you can''t invite anyone
+            else.</red>'
+          none-invited-you: '<red>No one invited you :c.</red>'
+          you-already-are-in-team: '<red>You are already on a team!</red>'
+          already-on-team: '<red>That player is already on a team!</red>'
+          invalid-invite: '<red>That invite is no longer valid, sorry.</red>'
+          you-have-already-invited: '<red>You have already invited that player!</red>'
+        parameters: <player>
+        you-can-invite: '<green>You can invite [number] more players.</green>'
+        accept:
+          description: accept an invitation
+          you-joined-island: '<green>You joined [prefix_an-island]! Use </green><aqua>/[label] team
+            </aqua><green>to see the other members.</green>'
+          name-joined-your-island: '<green>[name] joined your [prefix_island]!</green>'
+          confirmation: |
+            <red>Are you sure you</red>
+            <red>want to accept this</red>
+            <red>invite?</red>
+        reject:
+          description: reject an invitation
+          you-rejected-invite: '<green>You rejected the invitation to join [prefix_an-island].</green>'
+          name-rejected-your-invite: '<red>[name] rejected your [prefix_island] invite!</red>'
+        cancel:
+          description: cancel the pending invite to join your [prefix_island]
+          success: '<green>Invitation to </green><aqua>[name]</aqua><green> withdrawn.</green>'
+          no-invite: '<red>[name] has no pending invitation to your [prefix_island].</red>'
+      leave:
+        cannot-leave: '<red>Owners cannot leave! Become a member first, or kick all
+          members.</red>'
+        description: leave your [prefix_island]
+        left-your-island: '<red>[name] </red><red>left your [prefix_island]</red>'
+        success: '<green>You left this [prefix_island].</green>'
+      kick:
+        description: remove a member from your [prefix_island]
+        parameters: <player>
+        player-kicked: '<red>The [name] kicked you from the [prefix_island] in [gamemode]!</red>'
+        cannot-kick: '<red>You cannot kick yourself!</red>'
+        cannot-kick-rank: '<red>Your rank does not allow to kick [name]!</red>'
+        success: '<aqua>[name] </aqua><green>has been kicked from your [prefix_island].</green>'
+      demote:
+        description: demote a player on your [prefix_island] down a rank
+        parameters: <player>
+        errors:
+          cant-demote-yourself: '<red>You can''t demote yourself!</red>'
+          cant-demote: '<red>You can''t demote higher ranks!</red>'
+          must-be-member: '<red>Player must be [prefix_an-island] member!</red>'
+        failure: '<red>Player cannot be demoted any further!</red>'
+        success: '<green>Demoted [name] to [rank]</green>'
+      promote:
+        description: promote a player on your [prefix_island] up a rank
+        parameters: <player>
+        errors:
+          cant-promote-yourself: '<red>You can''t promote yourself!</red>'
+          cant-promote: '<red>You can''t promote above your rank!</red>'
+          must-be-member: '<red>Player must be [prefix_an-island] member!</red>'
+        failure: '<red>Player cannot be promoted any further!</red>'
+        success: '<green>Promoted [name] to [rank]</green>'
+      setowner:
+        description: transfer your [prefix_island] ownership to a member
+        errors:
+          cant-transfer-to-yourself: '<red>You can''t transfer ownership to yourself!
+            </red><gray>(<italic>Well, in fact, you could... But we don''t want you to. Because
+            it''s useless.</italic></gray><gray>)</gray>'
+          target-is-not-member: '<red>That player is not part of your [prefix_island]
+            team!</red>'
+          at-max: '<red>That player already has the maximum number of [prefix_islands] they are
+            allowed!</red>'
+        name-is-the-owner: '<green>[name] is now the [prefix_island] owner!</green>'
+        parameters: <player>
+        you-are-the-owner: '<green>You are now the [prefix_island] owner!</green>'
+    ban:
+      description: ban a player from your [prefix_island]
+      parameters: <player>
+      cannot-ban-yourself: '<red>You cannot ban yourself!</red>'
+      cannot-ban: '<red>That player cannot be banned.</red>'
+      cannot-ban-member: '<red>Kick the team member first, then ban.</red>'
+      cannot-ban-more-players: '<red>You reached the ban limit, you cannot ban any more
+        players from your [prefix_island].</red>'
+      player-already-banned: '<red>Player is already banned.</red>'
+      player-banned: '<aqua>[name]</aqua><red> is now banned from your [prefix_island].</red>'
+      owner-banned-you: '<aqua>[name]</aqua><red> banned you from their [prefix_island]!</red>'
+      you-are-banned: '<aqua>You are banned from this [prefix_island]!</aqua>'
+    unban:
+      description: unban a player from your [prefix_island]
+      parameters: <player>
+      cannot-unban-yourself: '<red>You cannot unban yourself!</red>'
+      player-not-banned: '<red>Player is not banned.</red>'
+      player-unbanned: '<aqua>[name]</aqua><green> is now unbanned from your [prefix_island].</green>'
+      you-are-unbanned: '<aqua>[name]</aqua><green> unbanned you from their [prefix_island]!</green>'
+    banlist:
+      description: list banned players
+      noone: '<green>No one is banned on this [prefix_island].</green>'
+      the-following: '<aqua>The following players are banned:</aqua>'
+      names: '<red>[line]</red>'
+      you-can-ban: '<aqua>You can ban up to </aqua><yellow>[number] </yellow><aqua>more players.</aqua>'
+    settings:
+      description: display [prefix_island] settings
+    language:
+      description: select language
+      parameters: '[language]'
+      not-available: '<red>This language is not available.</red>'
+      already-selected: '<red>You are already using this language.</red>'
+    expel:
+      description: expel a player from your [prefix_island]
+      parameters: <player>
+      cannot-expel-yourself: '<red>You cannot expel yourself!</red>'
+      cannot-expel: '<red>That player cannot be expelled.</red>'
+      cannot-expel-member: '<red>You cannot expel a team member!</red>'
+      not-on-island: '<red>That player is not on your [prefix_island]!</red>'
+      player-expelled-you: '<aqua>[name]</aqua><red> expelled you from the [prefix_island]!</red>'
+      success: '<green>You expelled </green><aqua>[name] </aqua><green>from the [prefix_island].</green>'
+    lock:
+      description: lock or unlock your [prefix_island]
+      locked: '<green>Your [prefix_island] is now locked.</green>'
+      unlocked: '<green>Your [prefix_island] is now unlocked.</green>'
+      you-are-locked-out: '<red>This [prefix_island] is now locked. You have been expelled.</red>'
+
+ranks:
+  owner: Owner
+  sub-owner: Sub-Owner
+  member: Member
+  trusted: Trusted
+  coop: Coop
+  visitor: Visitor
+  banned: Banned
+  admin: Admin
+  mod: Mod
+
+protection:
+  command-is-banned: Command is banned for visitors
+  flags:
+    ALLAY:
+      name: Allay & Copper Golem interaction
+      description: Allow giving and taking items to/from Allays and Copper Golems
+      hint: Allay & Copper Golem interaction disabled
+    ALLOW_MOBS:
+      description: |-
+        <green>Entities that always</green>
+        <green>spawn, even when animal</green>
+        <green>or monster spawning</green>
+        <green>is off.</green>
+      name: '<yellow>Always-allowed entity types</yellow>'
+      always: '<green>Always spawns</green>'
+      flags: '<gray>Follows spawning flags</gray>'
+    ANIMAL_NATURAL_SPAWN:
+      description: Toggle natural animal spawning
+      name: Animal natural spawn
+    ANIMAL_SPAWNERS_SPAWN:
+      description: Toggle animal spawning with spawners
+      name: Animal spawners
+    ANVIL:
+      description: Toggle interaction
+      name: Anvils
+      hint: Anvil use disabled
+    ARMOR_STAND:
+      description: Toggle interaction
+      name: Armor stands
+      hint: Armor stand use disabled
+    AXOLOTL_SCOOPING:
+      name: Axolotl Scooping
+      description: Allow scooping of axolotl using a bucket
+      hint: Axolotl scooping disabled
+    BEACON:
+      description: Toggle interaction
+      name: Beacons
+      hint: Beacon use disabled
+    BELL_RINGING:
+      description: Toggle interaction
+      name: Allow bell ringing
+      hint: Bell ringing disabled
+    BED:
+      description: Toggle interaction
+      name: Beds
+      hint: Bed use disabled
+    BED_ANCHOR_RESPAWN:
+      name: Bed/anchor respawn
+      description: |-
+        <green>Respawn players at a valid bed or</green>
+        <green>respawn anchor if it is on an island</green>
+        <green>they are a member of.</green>
+    BOAT:
+      name: Boats
+      description: |-
+        <green>Toggle placing, breaking and</green>
+        <green>entering into boats.</green>
+      hint: No boat interaction allowed
+    BOOKSHELF:
+      name: Shelves
+      description: |-
+        <green>Allow to place item</green>
+        <green>or to take item.</green>
+      hint: cannot place an item or take an item.
+    BREAK_BLOCKS:
+      description: Toggle breaking
+      name: Break blocks
+      hint: Block breaking disabled
+    BREAK_SPAWNERS:
+      description: |-
+        <green>Toggle spawners breaking.</green>
+        <green>Overrides the Break Blocks flag.</green>
+      name: Break spawners
+      hint: Spawner breaking disabled
+    BREAK_HOPPERS:
+      description: |-
+        <green>Toggle hoppers breaking.</green>
+        <green>Overrides the Break Blocks flag.</green>
+      name: Break hoppers
+      hint: Hoppers breaking disabled
+    BREEDING:
+      description: Toggle breeding
+      name: Breed animals
+      hint: Animal breeding protected
+    BREWING:
+      description: Toggle interaction
+      name: Brewing stands
+      hint: Brewing disabled
+    BUCKET:
+      description: Toggle interaction
+      name: Buckets
+      hint: Bucket use disabled
+    BUTTON:
+      description: Toggle button use
+      name: Buttons
+      hint: Button use disabled
+    CANDLES:
+      description: Toggle candle interaction
+      name: Candles
+      hint: Candle interaction disabled
+    CAKE:
+      description: Toggle cake interaction
+      name: Cakes
+      hint: Cake eating disabled
+    CARTOGRAPHY:
+      name: Cartography tables
+      description: Toggle use
+      hint: Cartography table access disabled
+    CONTAINER:
+      name: All containers
+      description: |-
+        <green>Toggle interaction with all containers.</green>
+        <green>Includes: Barrel, bee hive, brewing stand,</green>
+        <green>chest, composter, dispenser, dropper,</green>
+        <green>flower pot, furnace, hopper, item frame,</green>
+        <green>jukebox, minecart chest, shulker box,</green>
+        <green>trapped chest.</green>
+
+        <gray>Changing individual settings overrides</gray>
+        <gray>this flag.</gray>
+      hint: Container access disabled
+    CHEST:
+      name: Chests and minecart chests
+      description: |-
+        <green>Toggle interaction with chests</green>
+        <green>and chest minecarts.</green>
+        <green>(does not include trapped chests)</green>
+      hint: Chest access disabled
+    BARREL:
+      name: Barrels
+      description: Toggle barrel interaction
+      hint: Barrel access disabled
+    CRAFTER:
+        name: Crafter
+        description: Toggle use
+        hint: Crafter access disabled
+    BLOCK_EXPLODE_DAMAGE:
+      description: |-
+        <green>Allow Bed & Respawn Anchors</green>
+        <green>to break blocks and damage</green>
+        <green>entities.</green>
+      name: Block explode damage
+    COMPOSTER:
+      name: Composters
+      description: Toggle composter interaction
+      hint: Composter interaction disabled
+    LOOM:
+      name: Loom
+      description: Toggle use
+      hint: Loom access disabled
+    FLOWER_POT:
+      name: Flower pots
+      description: Toggle flower pot interaction
+      hint: Flower pot interaction disabled
+    GRINDSTONE:
+      name: Grindstone
+      description: Toggle use
+      hint: Grindstone access disabled
+    SHULKER_BOX:
+      name: Shulker boxes
+      description: Toggle shulker box interaction
+      hint: Shulker box access disabled
+    SHULKER_TELEPORT:
+      description: |-
+        <green>Shulker can teleport</green>
+        <green>if active.</green>
+      name: Shulker teleport
+    SMITHING:
+      name: Smithing
+      description: Toggle use
+      hint: Smithing access disabled
+    STONECUTTING:
+      name: Stonecutting
+      description: Toggle use
+      hint: Stonecutting access disabled
+    TRAPPED_CHEST:
+      name: Trapped chests
+      description: Toggle trapped chest interaction
+      hint: Trapped chest access disabled
+    DISPENSER:
+      name: Dispensers
+      description: Toggle dispenser interaction
+      hint: Dispenser interaction disabled
+    DROPPER:
+      name: Droppers
+      description: Toggle dropper interaction
+      hint: Dropper interaction disabled
+    ELYTRA:
+      name: Elytra
+      description: Toggle elytra allowed or not
+      hint: '<red>WARNING: Elytra cannot be used here!</red>'
+    HOPPER:
+      name: Hoppers
+      description: Toggle hopper interaction
+      hint: Hopper interaction disabled
+    CHEST_DAMAGE:
+      description: Toggle chest damage from explosions
+      name: Chest Damage
+    CHORUS_FRUIT:
+      description: Toggle teleportation
+      name: Chorus fruits
+      hint: Chorus fruit teleporting disabled
+    CLEAN_SUPER_FLAT:
+      description: |-
+        <green>Enable to clean any</green>
+        <green>super-flat chunks in</green>
+        <green>[prefix_island] worlds</green>
+      name: Clean Super Flat
+    COARSE_DIRT_TILLING:
+      description: |-
+        <green>Toggle tilling coarse</green>
+        <green>dirt and breaking podzol</green>
+        <green>to obtain dirt</green>
+      name: Coarse dirt tilling
+      hint: No coarse dirt tilling
+    COLLECT_LAVA:
+      description: |-
+        <green>Toggle collecting lava</green>
+        <green>(override Buckets)</green>
+      name: Collect lava
+      hint: No lava collection
+    COLLECT_WATER:
+      description: |-
+        <green>Toggle collecting water</green>
+        <green>(override Buckets)</green>
+      name: Collect water
+      hint: Water buckets disabled
+    COLLECT_POWDERED_SNOW:
+      description: |-
+        <green>Toggle collecting powdered snow</green>
+        <green>(override Buckets)</green>
+      name: Collect powdered snow
+      hint: Powdered snow buckets disabled
+    COMMAND_RANKS:
+      name: '<yellow>Command Ranks</yellow>'
+      description: '<green>Configure command ranks</green>'
+    CRAFTING:
+      description: Toggle use
+      name: Workbenches
+      hint: Workbench access disabled
+    CREEPER_BLOCK_DAMAGE:
+      description: |
+        <green>Toggle whether creepers</green>
+        <green>break blocks on this island.</green>
+      name: Creeper block damage
+    CREEPER_DAMAGE:
+      description: |
+        <green>Toggle creeper</green>
+        <green>damage.</green>
+      name: Creeper damage
+    CREEPER_GRIEFING:
+      description: |
+        <green>Toggle creeper griefing</green>
+        <green>protection when ignited</green>
+        <green>by [prefix_island] visitor.</green>
+      name: Creeper griefing protection
+      hint: Creeper griefing disabled
+    CROP_PLANTING:
+      description: '<green>Set who can plant seeds.</green>'
+      name: Crop planting
+      hint: Crop planting disabled
+    CROP_TRAMPLE:
+      description: Toggle crop trampling
+      name: Trample crops
+      hint: Crop trampling disabled
+    DOOR:
+      description: Toggle door usage
+      name: Use doors
+      hint: Door interaction disabled
+    DRAGON_EGG:
+      name: Dragon Egg
+      description: |-
+        <green>Prevents interaction with Dragon Eggs.</green>
+
+        <red>This does not protect it from being</red>
+        <red>placed or broken.</red>
+      hint: Dragon egg interaction disabled
+    DYE:
+      description: Prevent dye use
+      name: Dye use
+      hint: Dyeing disabled
+    EGGS:
+      description: Toggle egg throwing
+      name: Egg throwing
+      hint: Egg throwing disabled
+    ENCHANTING:
+      description: Toggle use
+      name: Enchanting table
+      hint: Enchantment tables disabled
+    ENDER_CHEST:
+      description: Toggle use/crafting
+      name: Ender Chests
+      hint: Ender chests are disabled in this world
+    ENDERMAN_DEATH_DROP:
+      description: |-
+        <green>Endermen will drop</green>
+        <green>any block they are</green>
+        <green>holding if killed.</green>
+      name: Enderman Death Drop
+    ENDERMAN_GRIEFING:
+      description: |-
+        <green>Endermen can remove</green>
+        <green>blocks from [prefix_islands]</green>
+      name: Enderman griefing
+    ENDERMAN_TELEPORT:
+      description: |-
+        <green>Endermen can teleport</green>
+        <green>if active.</green>
+      name: Enderman teleport
+    ENDER_PEARL:
+      description: Toggle use
+      name: EnderPearls
+      hint: Enderpearl use disabled
+    ENTER_EXIT_MESSAGES:
+      description: Display entry and exit messages
+      island: '[name]''s [prefix_island]'
+      name: Enter/Exit messages
+      now-entering: '<green>Now entering </green><aqua>[name]</aqua><green>.</green>'
+      now-entering-your-island: '<green>Now entering your [prefix_island]: </green><aqua>[name]</aqua>'
+      now-leaving: '<green>Now leaving </green><aqua>[name]</aqua><green>.</green>'
+      now-leaving-your-island: '<green>Now leaving your [prefix_island]: </green><aqua>[name]</aqua>'
+    EXPERIENCE_BOTTLE_THROWING:
+      name: Experience bottle throwing
+      description: Toggle throwing experience bottles.
+      hint: Experience bottles disabled
+    FIRE_BURNING:
+      name: Fire burning
+      description: |-
+        <green>Toggle whether fire can burn</green>
+        <green>blocks or not.</green>
+    FIRE_EXTINGUISH:
+      description: Toggle extinguishing fires
+      name: Fire extinguish
+      hint: Extinguishing fire disabled
+    FIRE_IGNITE:
+      name: Fire ignition
+      description: |-
+        <green>Toggle whether fire can be ignited</green>
+        <green>by non-player means or not.</green>
+    FIRE_SPREAD:
+      name: Fire spread
+      description: |-
+        <green>Toggle whether fire can spread</green>
+        <green>to nearby blocks or not.</green>
+    FISHING:
+      name: Fishing
+      description: Allow fishing with a fishing rod
+      hint: Fishing disabled
+    FISH_SCOOPING:
+      name: Fish Scooping
+      description: Allow scooping of fishes using a bucket
+      hint: Fish scooping disabled
+    FLINT_AND_STEEL:
+      name: Flint and steel
+      description: |-
+        <green>Allow players to ignite fires or</green>
+        <green>campfires using flint and steel</green>
+        <green>or fire charges.</green>
+      hint: Flint and steel and fire charges disabled
+    FURNACE:
+      description: Toggle use
+      name: Furnace
+      hint: Furnace use disabled
+    GATE:
+      description: Toggle use
+      name: Gates
+      hint: Gate use disabled
+    GEO_LIMIT_MOBS:
+      description: |-
+        <green>Remove mobs that go</green>
+        <green>outside protected</green>
+        <green>[prefix_island] space</green>
+      name: '<yellow>Limit mobs to [prefix_island]</yellow>'
+    HARVEST:
+      description: |-
+        <green>Set who can harvest crops.</green>
+        <green>Don't forget to allow item</green>
+        <green>pickup too!</green>
+      name: Crop harvesting
+      hint: Crop harvesting disabled
+    HIVE:
+      description: '<green>Toggle hive harvesting.</green>'
+      name: Hive harvesting
+      hint: Harvesting disabled
+    HURT_TAMED_ANIMALS:
+      description: |-
+        <green>Toggle hurting. Enabled means</green>
+        <green>that tamed animals can take damage.</green>
+        <green>Disabled means they are invincible.</green>
+      name: Hurt tamed animals
+      hint: Tamed animal hurting disabled
+    HURT_ANIMALS:
+      description: Toggle hurting
+      name: Hurt animals
+      hint: Animal hurting disabled
+    HURT_MONSTERS:
+      description: Toggle hurting
+      name: Hurt monsters
+      hint: Monster hurting disabled
+    HURT_VILLAGERS:
+      description: Toggle hurting
+      name: Hurt villagers
+      hint: Villager hurting disabled
+    ITEM_FRAME:
+      name: Item Frame
+      description: |-
+        <green>Toggle interaction.</green>
+        <green>Overrides place or break blocks</green>
+      hint: Item Frame use disabled
+    ITEM_FRAME_DAMAGE:
+      description: |-
+        <green>Mobs can damage</green>
+        <green>item frames</green>
+      name: Item Frame Damage
+    INVINCIBLE_VISITORS:
+      description: |-
+        <green>Configure invincible visitor</green>
+        <green>settings.</green>
+      name: '<yellow>Invincible Visitors</yellow>'
+      hint: '<red>Visitors protected</red>'
+    ISLAND_RESPAWN:
+      description: |-
+        <green>Players respawn</green>
+        <green>on [prefix_island]</green>
+      name: '[prefix_Island] respawn'
+    ITEM_DROP:
+      description: Toggle dropping
+      name: Item drop
+      hint: Item dropping disabled
+    ITEM_PICKUP:
+      description: Toggle pickup
+      name: Item pickup
+      hint: Item pickup disabled
+    JUKEBOX:
+      description: Toggle usage
+      name: Jukebox use
+      hint: Jukebox use disabled
+    LEAF_DECAY:
+      name: Leaf decay
+      description: Allow leaves to naturally decay
+    LEASH:
+      description: Toggle use
+      name: Leash use
+      hint: Leash use disabled
+    LECTERN:
+      name: Lecterns
+      description: |-
+        <green>Allow to place books on a lectern</green>
+        <green>or to take books from it.</green>
+
+        <red>It does not prevent players from</red>
+        <red>reading the books.</red>
+      hint: cannot place a book on a lectern or take a book from it.
+    LEVER:
+      description: Toggle use
+      name: Lever use
+      hint: Lever use disabled
+    LIMIT_MOBS:
+      description: |-
+        <green>Limit entities from</green>
+        <green>spawning in this game</green>
+        <green>mode.</green>
+      name: '<yellow>Limit entity type spawning</yellow>'
+      can: '<green>Can spawn</green>'
+      cannot: '<red>Cannot spawn</red>'
+    LIQUIDS_FLOWING_OUT:
+      name: Liquids flowing outside [prefix_islands]
+      description: |-
+        <green>Toggle whether liquids can flow outside</green>
+        <green>of the [prefix_island]'s protection range.</green>
+        <green>Disabling it helps avoiding lava and water</green>
+        <green>generating cobblestone in the area between</green>
+        <green>two [prefix_islands].</green>
+
+        <red>Note that liquids will still flow vertically.</red>
+        <red>They will also not spread horizontally if</red>
+        <red>they are placed outside [prefix_an-island]'s</red>
+        <red>protection range.</red>
+    LOCK:
+      description: Toggle lock
+      name: Lock [prefix_island]
+    CHANGE_SETTINGS:
+      name: Change Settings
+      description: |-
+        <green>Allow to switch which member</green>
+        <green>role can change [prefix_island] settings.</green>
+    MILKING:
+      description: Toggle cow milking
+      name: Milking
+      hint: Milking cows disabled
+    MINECART:
+      name: Minecarts
+      description: |-
+        Toggle placing, breaking and
+        entering into minecarts.
+      hint: Minecart interaction disabled
+    MONSTER_NATURAL_SPAWN:
+      description: Toggle natural monster spawning
+      name: Monster natural spawn
+    MONSTER_SPAWNERS_SPAWN:
+      description: Toggle monster spawning with spawners
+      name: Monster spawners
+    MOUNT_INVENTORY:
+      description: |-
+        <green>Toggle access</green>
+        <green>to mount inventory</green>
+      name: Mount inventory
+      hint: Mounting inventories disabled
+    NAME_TAG:
+      name: Name tags
+      description: Toggle use
+      hint: Name tag interaction disabled
+    PVP_OUTSIDE_ISLANDS:
+      name: "PVP outside [prefix_islands]"
+      description: |-
+        <red>Enable/Disable PVP where</red>
+        <red>there is no [prefix_island].</red>
+
+        <green>On [prefix_an-island], its own PVP</green>
+        <green>setting always applies.</green>
+    NATURAL_SPAWNING_OUTSIDE_RANGE:
+      name: Natural creature spawning outside range
+      description: |-
+        <green>Toggle whether creatures (animals and</green>
+        <green>monsters) can spawn naturally outside</green>
+        <green>[prefix_an-island]'s protection range.</green>
+
+        <red>Note that it doesn't prevent creatures</red>
+        <red>to spawn via a mob spawner or a spawn</red>
+        <red>egg.</red>
+    NOTE_BLOCK:
+      description: Toggle use
+      name: Note block
+      hint: Noteblock interaction disabled
+    OBSIDIAN_SCOOPING:
+      name: Obsidian scooping
+      description: |-
+        <green>Allow players to scoop up obsidian</green>
+        <green>with an empty bucket back into lava.</green>
+
+        <green>This helps the newbies that failed to</green>
+        <green>build their cobblestone generator.</green>
+
+        <green>Note: obsidian cannot be scooped up</green>
+        <green>if there are other obsidian blocks</green>
+        <green>within the configured radius.</green>
+      scooping: '<green>Changing obsidian back into lava. Be careful next time!</green>'
+      cooldown: '<red>You must wait before scooping another obsidian block.</red>'
+      obsidian-nearby: '<red>There are obsidian blocks within a [radius]-block radius
+        of this obsidian. You cannot scoop it up into lava.</red>'
+      lavaTip: |-
+        <gold>Scoop this up with a bucket</gold>
+        <gold>as lava again if you need it!</gold>
+    OFFLINE_GROWTH:
+      description: |-
+        <green>When disabled, plants</green>
+        <green>will not grow on [prefix_islands]</green>
+        <green>where all members are offline.</green>
+        <green>May help reduce lag.</green>
+      name: Offline Growth
+    OFFLINE_REDSTONE:
+      description: |-
+        <green>When disabled, redstone</green>
+        <green>will not operate on [prefix_islands]</green>
+        <green>where all members are offline.</green>
+        <green>May help reduce lag.</green>
+        <green>Does not affect spawn [prefix_island].</green>
+      name: Offline Redstone
+    PETS_STAY_AT_HOME:
+      description: |-
+        <green>When active, tamed pets</green>
+        <green>can only go to and</green>
+        <green>cannot leave the owner's</green>
+        <green>home [prefix_island].</green>
+      name: Pets Stay At Home
+    PISTON_PUSH:
+      description: |-
+        <green>Enable this to prevent</green>
+        <green>pistons from pushing</green>
+        <green>blocks outside [prefix_island]</green>
+      name: Piston Push Protection
+    PLACE_BLOCKS:
+      description: Toggle placing
+      name: Place blocks
+      hint: Block placing disabled
+    PODZOL:
+      name: Tree Podzol Production
+      description: |-
+        <green>If disabled will prevent</green>
+        <green>tree podzol production</green>
+        <green>when large trees grow</green>
+    POTION_THROWING:
+      name: Potion throwing
+      description: |-
+        <green>Toggle throwing potions.</green>
+        <green>This include splash and lingering potions.</green>
+      hint: Throwing potions disabled
+    NETHER_PORTAL:
+      description: Toggle use
+      name: Nether Portal
+      hint: Portal use disabled
+    END_PORTAL:
+      description: Toggle use
+      name: End Portal
+      hint: Portal use disabled
+    PAUSE_MOB_GROWTH:
+      name: Pause mob growth
+      description: |-
+        <green>Toggle use of golden dandelion</green>
+        <green>to pause or unpause baby</green>
+        <green>mob growth</green>
+      hint: Pausing mob growth disabled
+    PRESSURE_PLATE:
+      description: Toggle usage
+      name: Pressure Plates
+      hint: Pressure plate use disabled
+    PVP_END:
+      description: |-
+        <red>Enable/Disable PVP</red>
+        <red>in the End.</red>
+      name: End PVP
+      hint: PVP disabled in the End
+      enabled: '<red>The PVP in the End has been enabled.</red>'
+      disabled: '<green>The PVP in the End has been disabled.</green>'
+    PVP_NETHER:
+      description: |-
+        <red>Enable/Disable PVP</red>
+        <red>in the Nether.</red>
+      name: Nether PVP
+      hint: PVP disabled in the Nether
+      enabled: '<red>The PVP in the Nether has been enabled.</red>'
+      disabled: '<green>The PVP in the Nether has been disabled.</green>'
+    PVP_OVERWORLD:
+      description: |-
+        <red>Enable/Disable PVP</red>
+        <red>on [prefix_island].</red>
+      name: Overworld PVP
+      hint: '<red>PVP disabled in the Overworld</red>'
+      enabled: '<red>The PVP in the Overworld has been enabled.</red>'
+      disabled: '<green>The PVP in the Overworld has been disabled.</green>'
+    REDSTONE:
+      description: Toggle use
+      name: Redstone items
+      hint: Redstone interaction disabled
+    REMOVE_END_EXIT_ISLAND:
+      description: |-
+        <green>Prevents the end exit</green>
+        <green>[prefix_island] from generating</green>
+        <green>at coordinates 0,0</green>
+      name: Remove end exit [prefix_island]
+    REMOVE_MOBS:
+      description: |-
+        <green>Push monsters away when</green>
+        <green>teleporting to island</green>
+      name: Fling back monsters
+    RIDING:
+      description: Toggle riding
+      name: Animal riding
+      hint: Animal riding disabled
+    SHEARING:
+      description: Toggle shearing
+      name: Shearing
+      hint: Shearing disabled
+    SPAWN_EGGS:
+      description: Toggle use
+      name: Spawn eggs
+      hint: Spawn eggs disabled
+    SPAWNER_SPAWN_EGGS:
+      description: |-
+        <green>Allows to change a spawner's entity type</green>
+        <green>using spawn eggs.</green>
+      name: Spawn eggs on spawners
+      hint: changing a spawner's entity type using spawn eggs is not allowed
+    SCULK_SENSOR:
+      description: |-
+        <green>Toggles sculk sensor</green>
+        <green>activation.</green>
+      name: Sculk Sensor
+      hint: sculk sensor activation is disabled
+    SCULK_SHRIEKER:
+      description: |-
+        <green>Toggles sculk shrieker</green>
+        <green>activation.</green>
+      name: Sculk Shrieker
+      hint: sculk shrieker activation is disabled
+    SIGN_EDITING:
+      description: |-
+        <green>Allows text editing</green>
+        <green>of signs</green>
+      name: Sign Editing
+      hint: sign editing is disabled
+    TNT_DAMAGE:
+      description: |-
+        <green>Allow TNT and TNT minecarts</green>
+        <green>to break blocks and damage</green>
+        <green>entities.</green>
+      name: TNT damage
+    TNT_PRIMING:
+      description: |-
+        <green>Prevents priming TNT.</green>
+        <green>It does not override the</green>
+        <green>Flint and steel protection.</green>
+      name: TNT priming
+      hint: TNT priming disabled
+    TRADING:
+      description: Toggle trading
+      name: Villager trading
+      hint: Villager trading disabled
+    TRAPDOOR:
+      description: Toggle access
+      name: Trap doors
+      hint: Trapdoor use disabled
+    TREES_GROWING_OUTSIDE_RANGE:
+      name: Trees growing outside range
+      description: |-
+        <green>Toggle whether trees can grow outside an</green>
+        <green>[prefix_island]'s protection range or not.</green>
+        <green>Not only will it prevent saplings placed</green>
+        <green>outside [prefix_an-island]'s protection range from</green>
+        <green>growing, but it will also block generation</green>
+        <green>of leaves/logs outside of the [prefix_island], thus</green>
+        <green>cutting the tree.</green>
+    TURTLE_EGGS:
+      description: Toggle crushing
+      name: Turtle Eggs
+      hint: Turtle egg crushing disabled
+    FROST_WALKER:
+      description: Toggle Frost Walker enchantment
+      name: Frost Walker
+      hint: Frost Walker disabled
+    EXPERIENCE_PICKUP:
+      name: Experience pickup
+      description: Toggle experience orb pickup
+      hint: Experience pickup disabled
+    PREVENT_TELEPORT_WHEN_FALLING:
+      name: Prevent teleport when falling
+      description: |-
+        <green>Prevent players from teleporting</green>
+        <green>back to their [prefix_island] using commands</green>
+        <green>if they are falling.</green>
+      hint: '<red>You cannot do that while falling.</red>'
+    VISITOR_KEEP_INVENTORY:
+      name: Visitors keep inventory on death
+      description: |-
+        <green>Prevent players from losing their</green>
+        <green>items and experience if they die on</green>
+        <green>[prefix_an-island] in which they are a visitor.</green>
+        <green></green>
+        <green>[prefix_Island] members still lose their items</green>
+        <green>if they die on their own [prefix_island]!</green>
+    SPAWN_PROTECTION:
+      name: Spawn island void protection
+      description: |-
+        <green>When enabled, players who fall</green>
+        <green>into the void at the spawn island</green>
+        <green>will be teleported back to the</green>
+        <green>spawn point instead of dying.</green>
+    RAID_TRIGGER:
+      name: Raid trigger
+      description: Sets the minimum island rank required to trigger a raid
+      hint: Raid triggering not allowed
+    ENTITY_PORTAL_TELEPORT:
+      name: Entity portal usage
+      description: |-
+        <green>Toggles if entities (non-player) can</green>
+        <green>use portals to teleport between</green>
+        <green>dimensions</green>
+    WIND_CHARGE:
+      name: Wind charge
+      description: |-
+        <green>Toggle wind charge usage.</green>
+        <green>If disabled, visitors cannot</green>
+        <green>use wind charges on this island.</green>
+      hint: Wind charge use disabled
+    WITHER_DAMAGE:
+      name: Toggle wither damage
+      description: |-
+        <green>If active, withers can</green>
+        <green>damage blocks and players</green>
+    WORLD_BLOCK_EXPLODE_DAMAGE:
+      description: |-
+        <green>Allow Bed & Respawn Anchors</green>
+        <green>to break blocks and damage</green>
+        <green>entities outside of [prefix_island] limits.</green>
+      name: World block explode damage
+    WORLD_TNT_DAMAGE:
+      description: |-
+        <green>Allow TNT and TNT minecarts</green>
+        <green>to break blocks and damage</green>
+        <green>entities outside of [prefix_island] limits.</green>
+      name: World TNT damage
+  locked: '<red>This [prefix_island] is locked!</red>'
+  locked-island-bypass: '<gold>This [prefix_island] is locked, but you have permission to bypass.</gold>'
+  deletable-island-admin: '<red>[Admin] This [prefix_island] is flagged for deletion and awaiting region purge.</red>'
+  protected: '<red>[prefix_Island] protected: [description].</red>'
+  world-protected: '<red>World protected: [description].</red>'
+  spawn-protected: '<red>Spawn protected: [description].</red>'
+  
+  panel:
+    next: '<white>Next Page</white>'
+    previous: '<white>Previous Page</white>'
+    mode:
+      advanced:
+        name: '<gold>Advanced Settings</gold>'
+        description: '<green>Displays a sensible amount of settings.</green>'
+      basic:
+        name: '<green>Basic Settings</green>'
+        description: '<green>Displays the most useful settings.</green>'
+      expert:
+        name: '<red>Expert Settings</red>'
+        description: '<green>Displays all the available settings.</green>'
+      click-to-switch: '<yellow>Click </yellow><gray>to switch to the </gray>[next]<gray>.</gray>'
+    reset-to-default:
+      name: '<red>Reset to default</red>'
+      description: |
+        <green>Resets </green><red><bold>ALL </bold></red><green>the settings to their</green>
+        <green>default value.</green>
+      confirm: 'confirm'
+      instructions: '<green>Are you sure? Type </green><red>"confirm" </red><green>to reset everything.</green>'
+    PROTECTION:
+      title: '<gold>Protection</gold>'
+      description: |-
+        <green>Protection settings</green>
+        <green>for this [prefix_island]</green>
+    SETTING:
+      title: '<gold>Settings</gold>'
+      description: |-
+        <green>General settings</green>
+        <green>for this [prefix_island]</green>
+    WORLD_SETTING:
+      title: '<aqua>[world_name] </aqua><gold>Settings</gold>'
+      description: '<green>Settings for this game world</green>'
+    WORLD_DEFAULTS:
+      title: '<aqua>[world_name] </aqua><gold>World Protections</gold>'
+      description: |
+        <green>Protection settings when</green>
+        <green>player is outside their [prefix_island]</green>
+    ISLAND_DEFAULTS:
+      title: '<aqua>[world_name] </aqua><gold>Island Defaults</gold>'
+      description: |
+        <green>Default protection settings</green>
+        <green>for new [prefix_island]s</green>
+    flag-item:
+      name-layout: '<green>[name]</green>'
+      # Add commands to this list as required
+      command-instructions:
+        setname: |
+          <green>Select the rank that can</green>
+          <green>set the name</green>
+        ban: |
+          <green>Select the rank that can</green>
+          ban players
+        unban: "<green>Select the rank that can \n</green><green>unban players\n</green>"
+        expel: "<green>Select the rank who can \n</green><green>expel visitors\n</green>"
+        team-invite: "<green>Select the rank that can \n</green><green>invite\n</green>"
+        team-kick: |
+          <green>Select the rank that can</green>
+          <green>kick</green>
+        team-coop: "<green>Select the rank that can \n</green><green>coop\n</green>"
+        team-trust: "<green>Select the rank that can \n</green><green>trust\n</green>"
+        team-uncoop: "<green>Select the rank that can \n</green><green>uncoop\n</green>"
+        team-untrust: "<green>Select the rank that can \n</green><green>untrust\n</green>"
+        team-promote: |
+          <green>Select the rank that can</green>
+          <green>promote player's rank</green>
+        team-demote: |
+          <green>Select the rank that can</green>
+          <green>demote player's rank</green>
+        sethome: |
+          <green>Select the rank that can</green>
+          <green>set homes</green>
+        deletehome: |
+          <green>Select the rank that can</green>
+          <green>delete homes</green>
+        renamehome: |
+          <green>Select the rank that can</green>
+          <green>rename homes</green>
+        setcount: |
+          <green>Select the rank that can</green>
+          <green>change the phase</green>
+        border: |
+          <green>Select the rank that can</green>
+          <green>use the border command</green>
+      description-layout: |
+        [description]
+
+        <yellow>Left Click </yellow><gray>to cycle downwards.</gray>
+        <yellow>Right Click </yellow><gray>to cycle upwards.</gray>
+
+        <gray>Allowed for:</gray>
+      allowed-rank: '<dark_aqua>- </dark_aqua><green>[rank]</green>'
+      blocked-rank: '<dark_aqua>- </dark_aqua><red>[rank]</red>'
+      minimal-rank: '<dark_aqua>- </dark_aqua><dark_green>[rank]</dark_green>'
+      menu-layout: |
+        [description]
+
+        <yellow>Click </yellow><gray>to open.</gray>
+      setting-cooldown: '<red>Setting is on cooldown</red>'
+      setting-layout: |
+        [description]
+
+        <yellow>Click </yellow><gray>to toggle.</gray>
+
+        <gray>Current setting: [setting]</gray>
+      setting-active: '<green>Active</green>'
+      setting-disabled: '<red>Disabled</red>'
+
+management:
+  panel:
+    title: BentoBox Management
+    views:
+      gamemodes:
+        name: '<gold>Gamemodes</gold>'
+        description: '<yellow>Click </yellow><green>to display currently loaded Gamemodes</green>'
+        blueprints:
+          name: '<gold>Blueprints</gold>'
+          description: '<green>Opens the Admin Blueprint menu.</green>'
+        gamemode:
+          name: '<white>[name]</white>'
+          description: |
+            <green>[prefix_Islands]: </green><aqua>[islands]</aqua>
+      addons:
+        name: '<gold>Addons</gold>'
+        description: '<yellow>Click </yellow><green>to display currently loaded Addons</green>'
+      hooks:
+        name: '<gold>Hooks</gold>'
+        description: '<yellow>Click </yellow><green>to display currently loaded Hooks</green>'
+    actions:
+      reload:
+        name: '<red>Reload</red>'
+        description: '<yellow>Click </yellow><red><bold>twice </bold></red><green>to reload BentoBox</green>'
+    buttons:
+      catalog:
+        name: '<gold>Addons Catalog</gold>'
+        description: '<green>Opens the Addons Catalog</green>'
+      credits:
+        name: '<gold>Credits</gold>'
+        description: '<green>Opens the Credits for BentoBox</green>'
+      empty-here:
+        name: '<aqua>This looks empty here...</aqua>'
+        description: '<green>What if you take a look at our catalog?</green>'
+    information:
+      state:
+        name: '<gold>Compatibility</gold>'
+        description:
+          COMPATIBLE: |
+            <green>Running </green><yellow>[name] [version]</yellow><green>.</green>
+
+            <green>BentoBox is currently running on a</green>
+            <green><bold>COMPATIBLE </bold></green><green>server software and</green>
+            <green>version.</green>
+
+            <green>Its features are fully designed to</green>
+            <green>run in this environment.</green>
+          SUPPORTED: |
+            <green>Running </green><yellow>[name] [version]</yellow><green>.</green>
+
+            <green>BentoBox is currently running on a</green>
+            <green><bold>SUPPORTED </bold></green><green>server software and</green>
+            <green>version.</green>
+
+            <green>Most of its features will run smoothly</green>
+            <green>in this environment.</green>
+          NOT_SUPPORTED: |
+            <green>Running </green><yellow>[name] [version]</yellow><green>.</green>
+
+            <green>BentoBox is currently running on a</green>
+            <gold><bold>NOT SUPPORTED </bold></gold><green>server software or</green>
+            <green>version.</green>
+
+            <green>While most of its features will run</green>
+            <green>correctly, </green><gold>platform-specific bugs or</gold>
+            <gold>issues are to be expected</gold><green>.</green>
+          INCOMPATIBLE: |
+            <green>Running </green><yellow>[name] [version]</yellow><green>.</green>
+
+            <green>BentoBox is currently running on an</green>
+            <red><bold>INCOMPATIBLE </bold></red><green>server software or</green>
+            <green>version.</green>
+
+            <red>Weird behaviour and bugs can occur</red>
+            <red>and most features may be unstable.</red>
+catalog:
+  panel:
+    GAMEMODES:
+      title: Gamemodes Catalog
+    ADDONS:
+      title: Addons Catalog
+    views:
+      gamemodes:
+        name: '<gold>Gamemodes</gold>'
+        description: |
+          <yellow>Click </yellow><green>to browse through the</green>
+          <green>available official Gamemodes.</green>
+      addons:
+        name: '<gold>Addons</gold>'
+        description: |
+          <yellow>Click </yellow><green>to browse through the</green>
+          <green>available official Addons.</green>
+    icon:
+      description-template: |
+        <dark_gray>[topic]</dark_gray>
+        <green>[install]</green>
+
+        <gray><italic>[description]</italic></gray>
+
+        <yellow>Click </yellow><green>to get the link to the</green>
+        <green>latest release.</green>
+      already-installed: Already installed!
+      install-now: Install now!
+    
+    empty-here:
+      name: '<aqua>This looks empty here...</aqua>'
+      description: |
+        <red>BentoBox could not connect to GitHub.</red>
+
+        <green>Allow BentoBox to connect to GitHub in</green>
+        <green>the configuration or try again later.</green>
+enums:
+  DamageCause:
+    CONTACT: Contact
+    ENTITY_ATTACK: Mob Attack
+    ENTITY_SWEEP_ATTACK: Sweep Attack
+    PROJECTILE: Projectile
+    SUFFOCATION: Suffocation
+    FALL: Fall
+    FIRE: Fire
+    FIRE_TICK: Burning
+    MELTING: Melting
+    LAVA: Lava
+    DROWNING: Drowning
+    BLOCK_EXPLOSION: Block Explosion
+    ENTITY_EXPLOSION: Entity Explosion
+    VOID: Void
+    LIGHTNING: Lightning
+    SUICIDE: Suicide
+    STARVATION: Starvation
+    POISON: Poison
+    MAGIC: Magic
+    WITHER: Wither
+    FALLING_BLOCK: Falling Block
+    THORNS: Thorns
+    DRAGON_BREATH: Dragon Breath
+    CUSTOM: Custom
+    FLY_INTO_WALL: Fly Into Wall
+    HOT_FLOOR: Hot Floor
+    CRAMMING: Cramming
+    DRYOUT: Dryout
+    FREEZE: Freeze
+    KILL: Kill
+    SONIC_BOOM: Sonic Boom
+    WORLD_BORDER: World Border
+
+panel:
+  credits:
+    title: '<dark_gray>[name] </dark_gray><dark_green>Credits</dark_green>'
+    contributor:
+      name: '<green>[name]</green>'
+      description: |
+        <green>Commits: </green><aqua>[commits]</aqua>
+    empty-here:
+      name: '<red>This looks empty here...</red>'
+      description: |
+        <red>BentoBox could not gather the Contributors</red>
+        <red>for this Addon.</red>
+
+        <green>Allow BentoBox to connect to GitHub in</green>
+        <green>the configuration or try again later.</green>
+# This section contains values for BentoBox panels.
+panels:
+  # The section of translations used in the [prefix_Island] Settings Panel (/island settings)
+  settings:
+    # Title of the panel. [tab] is the name of the tab being shown, [world_name] the world's name.
+    # It is separate from the tab button names so the two can be styled differently.
+    title: '[tab]'
+  # The section of translations used in [prefix_Island] Homes Panel
+  island_homes:
+    title: '<dark_green><bold>Your [prefix_island] homes</bold></dark_green>'
+    buttons:
+      # This button is used for displaying islands to teleport to
+      name: '<bold>[name]</bold>'
+  # The section of translations used in [prefix_Island] Creation Panel
+  island_creation:
+    title: '<dark_green><bold>Pick [prefix_an-island]</bold></dark_green>'
+    buttons:
+      # This button is used for displaying blueprint bundle in the island creation panel.
+      bundle:
+        name: '<bold>[name]</bold>'
+        description: '[description]'
+        uses: '<green>Used [number]/[max]</green>'
+        unlimited: '<green>Unlimited uses allowed</green>'
+        cost: '<yellow>Cost: [cost]</yellow>'
+  # The section of translations used in Language Panel
+  language:
+    title: '<dark_green><bold>Select your language</bold></dark_green>'
+    edited: '<red>Changed to [lang]</red>'
+    buttons:
+      # This button is used for displaying different locales that are available in language selection panel.
+      language:
+        name: '<white><bold>[name]</bold></white>'
+        description: |-
+          [authors]
+          |[selected]
+        authors: '<gray>Authors: </gray>'
+        author: '<gray>- </gray><aqua>[name]</aqua>'
+        selected: '<green>Currently selected.</green>'
+  # The section of translations used in the Placeholder Browser panel (top-level addon list)
+  placeholder:
+    title: '<dark_aqua><bold>Placeholder Browser</bold></dark_aqua>'
+    buttons:
+      # Button representing the BentoBox core placeholder group
+      bentobox:
+        name: '<white><bold>BentoBox</bold></white>'
+        description: '<gray>[number] core placeholders</gray>'
+      # Button representing a single addon's placeholder group; [name] = addon name, [number] = count
+      addon:
+        name: '<white><bold>[name]</bold></white>'
+        description: '<gray>[number] placeholders</gray>'
+  # The section of translations used in the Placeholder List panel (per-source placeholder list)
+  placeholder-list:
+    title: '<dark_aqua><bold>[name]</bold></dark_aqua>'
+    buttons:
+      # LEAF — a single placeholder; [placeholder] = full %expansion_id_key% string
+      leaf:
+        name: '<aqua>[placeholder]</aqua>'
+        description: '<gray>[description]</gray>'
+        disabled: '<red><italic>(disabled)</italic></red>'
+        hint: '<yellow>Click </yellow><gray>to toggle.</gray>'
+      # FOLDER — a group of sub-placeholders; [label] = compressed segment, [count] = total items
+      folder:
+        name: '<white><bold>[label]</bold></white>'
+        description: '<gray>[count] placeholders</gray>'
+        hint: '<yellow>Click </yellow><gray>to explore.</gray>'
+      # LEAF_FOLDER — a placeholder AND a folder; left-click to toggle, right-click to explore
+      leaf-folder:
+        hint: '<yellow>Left-click </yellow><gray>to toggle · </gray><yellow>Right-click </yellow><gray>to explore.</gray>'
+      # SERIES — a collapsed numeric series; [placeholder] includes {N}, [count]/[min]/[max] = range info
+      series:
+        name: '<aqua>[placeholder]</aqua>'
+        description: '<gray>[description]</gray>'
+        range: '<dark_gray>#[min] – #[max] · [count] items</dark_gray>'
+        disabled: '<red><italic>(some disabled)</italic></red>'
+        hint: '<yellow>Click </yellow><gray>to toggle all.</gray>'
+        # Value samples for series; [index] = numeric suffix, [value] = resolved value
+        sample: '<dark_gray>#[index] → </dark_gray><white>[value]</white>'
+        sample-empty: '<dark_gray>#[index] → </dark_gray><dark_gray>(empty)</dark_gray>'
+      # LEAF_SERIES — a placeholder AND a series; left-click to toggle leaf, right-click to toggle all
+      leaf-series:
+        hint: '<yellow>Left-click </yellow><gray>to toggle · </gray><yellow>Right-click </yellow><gray>to toggle all.</gray>'
+      # Current resolved value of a placeholder for the viewing player
+      value: '<dark_gray>→ </dark_gray><white>[value]</white>'
+      value-empty: '<dark_gray>→ </dark_gray><dark_gray>(empty)</dark_gray>'
+      back:
+        name: '<white><bold>Back</bold></white>'
+        description: '<gray>Return to the addon list</gray>'
+  # The set of common buttons used in multiple panels.
+  buttons:
+    # Button that is used in multi-page GUIs which allows to return to previous page.
+    previous:
+      name: '<white><bold>Previous Page</bold></white>'
+      description: '<gray>Switch to [number] page' # Button that is used in multi-page GUIs which allows to go to next page.</gray>'
+    next:
+      name: '<white><bold>Next Page</bold></white>'
+      description: '<gray>Switch to [number] page</gray>'
+  # Shared by the value pickers (materials, entities, biomes...) addons open.
+  picker:
+    back:
+      name: '<white><bold>Back</bold></white>'
+      description: '<gray>Go back without choosing.</gray>'
+    inventory:
+      name: '<white><bold>Or use your inventory</bold></white>'
+      description: '<gray>Click an item in your own inventory to choose it.</gray>'
+    search:
+      name: '<white><bold>Search</bold></white>'
+      description: '<gray>Show only names containing some text.</gray>'
+      clear-name: '<white><bold>Clear search</bold></white>'
+      clear-description: '<gray>Show everything again.</gray>'
+      title: '<white>Search</white>'
+      field: 'Name contains'
+      button: '<green>Search</green>'
+  tips:
+    click-to-next: '<yellow>Click </yellow><gray>for next.</gray>'
+    click-to-previous: '<yellow>Click </yellow><gray>for previous.</gray>'
+    click-to-choose: '<yellow>Click </yellow><gray>to select.</gray>'
+    right-click-to-preview: '<yellow>Right Click </yellow><gray>to preview.</gray>'
+    click-to-toggle: '<yellow>Click </yellow><gray>to toggle.</gray>'
+    left-click-to-cycle-down: '<yellow>Left Click </yellow><gray>to cycle downwards.</gray>'
+    right-click-to-cycle-up: '<yellow>Right Click </yellow><gray>to cycle upwards.</gray>'
+prompts:
+  buttons:
+    submit: '<green>Submit</green>'
+  chat:
+    instructions: '<gray>Type your answer in chat, or type </gray><aqua>[cancel]</aqua><gray> to cancel.</gray>'
+    lines-instructions: '<gray>Type one line at a time in chat. Type </gray><aqua>[done]</aqua><gray> to finish, or </gray><aqua>[cancel]</aqua><gray> to cancel.</gray>'
+    confirm-instructions: '<gray>Type </gray><aqua>[confirm]</aqua><gray> in chat to confirm. Anything else cancels.</gray>'
+    cancel-word: cancel
+    done-word: done
+    confirm-word: confirm
+    timed-out: '<red>No answer - request cancelled.</red>'
+  errors:
+    empty: '<red>Type something first.</red>'
+    too-long: '<red>That is too long. The limit is [number] characters.</red>'
+    not-a-number: '<red>That is not a valid number.</red>'
+    out-of-range: '<red>Enter a number from [min] to [max].</red>'
+
+successfully-loaded: |2
+
+  <gold>  ____             _        ____</gold>
+  <gold> |  _ \           | |      |  _ \             </gold><gray>by </gray><green>tastybento </green><gray>and </gray><green>Poslovitch</green>
+  <gold> | |_) | ___ _ __ | |_ ___ | |_) | _____  __  </gold><gray>2017 - 2023</gray>
+  <gold> |  _ < / _ \ '_ \| __/ _ \|  _ < / _ \ \/ /</gold>
+  <gold> | |_) |  __/ | | | || (_) | |_) | (_) >  <   </gold><aqua>v</aqua><yellow>[version]</yellow>
+  <gold> |____/ \___|_| |_|\__\___/|____/ \___/_/\_\  </gold><dark_gray>Loaded in </dark_gray><yellow>[time]</yellow><dark_gray>ms.</dark_gray>

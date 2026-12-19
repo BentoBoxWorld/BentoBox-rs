@@ -393,7 +393,7 @@ impl<G: GameMode> BentoBox<G> {
                     let chunk = (pos.x >> 4, pos.z >> 4);
                     let Some(world) = platform.world(&world_name) else { return then(platform, false).await };
                     let loaded = world.chunks_loaded(chunk, chunk);
-                    if !loaded && tries < crate::bentobox::MAX_CHUNK_WAIT_TICKS {
+                    if !loaded && tries < crate::creation::MAX_CHUNK_WAIT_TICKS {
                         return Self::with_chunk_later(&platform, world_name, pos, tries + 1, then);
                     }
                     // Let go first: `then` owns the platform from here, and what it reads

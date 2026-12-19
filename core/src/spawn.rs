@@ -8,13 +8,17 @@ use crate::commands::{CommandCall, Fail};
 use crate::gamemode::GameMode;
 use crate::island::Island;
 use crate::platform::{Platform, PlayerHandle};
-use crate::types::BlockPos;
+use crate::types::{BlockPos, Environment};
 
 impl<G: GameMode> BentoBox<G> {
-    /// Where a player arrives on an island when no home says otherwise: the spawn point
-    /// an admin set, or the game mode's.
-    pub fn arrival_point(&self, island: &Island) -> [f64; 3] {
-        island.spawn_point.unwrap_or_else(|| self.game_mode.spawn_point(island))
+    /// Where a player arrives on an island in one of its worlds when no home says
+    /// otherwise: the spawn point its blueprint or an admin set, or the game mode's.
+    pub fn arrival_point(&self, island: &Island, environment: Environment) -> [f64; 3] {
+        let c = island.center;
+        island.spawn_points.get(environment.id()).copied().unwrap_or_else(|| match environment {
+            Environment::Normal => self.game_mode.spawn_point(island),
+            _ => [f64::from(c.x) + 0.5, f64::from(c.y) + 1.0, f64::from(c.z) + 0.5],
+        })
     }
 
     /// The world's spawn island, if an admin has made one.
@@ -61,7 +65,7 @@ impl<G: GameMode> BentoBox<G> {
         island.owner = None;
         island.members.clear();
         island.spawn = true;
-        island.spawn_point = Some(call.user.position());
+        island.spawn_points.insert(Environment::Normal.id().to_string(), call.user.position());
         island.protection_range = island.range;
         self.save_island(island)?;
         self.tell(call.user, "commands.admin.setspawn.success", &[]);
@@ -76,7 +80,8 @@ impl<G: GameMode> BentoBox<G> {
         }
         let mut island = self.island_under(call.user).ok_or_else(|| Fail::key("commands.admin.setspawnpoint.no-island-here", &[]))?;
         self.ask_confirmation(&call, Some("commands.admin.setspawnpoint.confirmation"))?;
-        island.spawn_point = Some(call.user.position());
+        let environment = self.game_mode.settings().environment_of(&call.user.world()).unwrap_or(Environment::Normal);
+        island.spawn_points.insert(environment.id().to_string(), call.user.position());
         self.save_island(island.clone())?;
         self.tell(call.user, "commands.admin.setspawnpoint.success", &[]);
         if !island.spawn {

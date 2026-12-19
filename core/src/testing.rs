@@ -40,6 +40,18 @@ pub struct FakeWorld {
     pub drops: Rc<RefCell<Vec<String>>>,
     pub lightning: Rc<RefCell<u32>>,
     pub peaceful: bool,
+    /// The front lines of signs written with `set_sign`.
+    pub signs: Rc<RefCell<HashMap<BlockPos, Vec<String>>>>,
+    /// What was put in containers with `fill_container`.
+    pub containers: Rc<RefCell<HashMap<BlockPos, Vec<crate::gamemode::ChestItem>>>>,
+    /// What spawners were set to make.
+    pub spawners: Rc<RefCell<HashMap<BlockPos, String>>>,
+    /// Entities made with `spawn_entity`: where, what and its name.
+    pub entities: Rc<RefCell<Vec<([f64; 3], String, Option<String>)>>>,
+}
+
+fn chunks(min: (i32, i32), max: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
+    (min.0..=max.0).flat_map(move |x| (min.1..=max.1).map(move |z| (x, z)))
 }
 
 /// A mob in a [`FakeWorld`].
@@ -55,15 +67,30 @@ pub struct FakeMob {
 }
 
 impl WorldAccess for FakeWorld {
-    fn request_chunks(&self, min: (i32, i32), _max: (i32, i32)) {
-        self.requested.borrow_mut().push(min);
+    fn request_chunks(&self, min: (i32, i32), max: (i32, i32)) {
+        self.requested.borrow_mut().extend(chunks(min, max));
     }
-    fn chunks_loaded(&self, min: (i32, i32), _max: (i32, i32)) -> bool {
-        self.loaded.borrow().contains(&min)
+    fn chunks_loaded(&self, min: (i32, i32), max: (i32, i32)) -> bool {
+        let loaded = self.loaded.borrow();
+        chunks(min, max).all(|chunk| loaded.contains(&chunk))
     }
-    fn release_chunks(&self, min: (i32, i32), _max: (i32, i32)) {
-        self.requested.borrow_mut().retain(|c| *c != min);
-        self.loaded.borrow_mut().retain(|c| *c != min);
+    fn release_chunks(&self, min: (i32, i32), max: (i32, i32)) {
+        let inside = |c: &(i32, i32)| (min.0..=max.0).contains(&c.0) && (min.1..=max.1).contains(&c.1);
+        self.requested.borrow_mut().retain(|c| !inside(c));
+        self.loaded.borrow_mut().retain(|c| !inside(c));
+    }
+    fn set_sign(&self, pos: BlockPos, front: &[String], _back: &[String], _glowing: (bool, bool)) {
+        self.signs.borrow_mut().insert(pos, front.to_vec());
+    }
+    async fn fill_container(&self, pos: BlockPos, items: &[crate::gamemode::ChestItem]) {
+        self.containers.borrow_mut().insert(pos, items.to_vec());
+    }
+    fn set_spawner(&self, pos: BlockPos, entity: &str) {
+        self.spawners.borrow_mut().insert(pos, entity.to_string());
+    }
+    async fn spawn_entity(&self, at: [f64; 3], entity: &str, name: Option<&str>) -> bool {
+        self.entities.borrow_mut().push((at, entity.to_string(), name.map(str::to_string)));
+        true
     }
     async fn set_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
         if !self.loaded.borrow().contains(&(pos.x >> 4, pos.z >> 4)) {
@@ -294,6 +321,8 @@ impl PlayerHandle for FakePlayer {
 #[derive(Clone, Default)]
 pub struct FakePlatform {
     pub world: Option<FakeWorld>,
+    /// Worlds by name. A name that is not here gets `world`.
+    pub worlds: Rc<RefCell<HashMap<String, FakeWorld>>>,
     pub online: Rc<RefCell<Vec<FakePlayer>>>,
     pub tasks: Rc<RefCell<Vec<Task<FakePlatform>>>>,
     /// Server commands run, as `who: command`, and errors logged.
@@ -334,7 +363,8 @@ impl FakePlatform {
     pub fn run_ticks(&self) -> u32 {
         let mut ticks = 0;
         loop {
-            if let Some(world) = self.world.as_ref().filter(|w| !w.never_loads) {
+            let worlds: Vec<FakeWorld> = self.world.iter().cloned().chain(self.worlds.borrow().values().cloned()).collect();
+            for world in worlds.iter().filter(|w| !w.never_loads) {
                 let requested = world.requested.borrow().clone();
                 world.loaded.borrow_mut().extend(requested);
             }
@@ -354,8 +384,8 @@ impl FakePlatform {
 impl Platform for FakePlatform {
     type World = FakeWorld;
     type Player = FakePlayer;
-    fn world(&self, _name: &str) -> Option<FakeWorld> {
-        self.world.clone()
+    fn world(&self, name: &str) -> Option<FakeWorld> {
+        self.worlds.borrow().get(name).cloned().or_else(|| self.world.clone())
     }
     fn player(&self, id: &PlayerId) -> Option<FakePlayer> {
         self.online.borrow().iter().find(|p| p.id == id.0).cloned()

@@ -21,9 +21,9 @@ use pumpkin_plugin_api::command::{
 use pumpkin_plugin_api::commands::{CommandHandler, CommandSuggestionHandler};
 use pumpkin_plugin_api::events::{
     BlockBreakEvent, BlockDamageEvent, BlockExplodeEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent, BlockPlaceEvent,
-    DialogClickActionEvent, EntityChangeBlockEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, EntityExplodeEvent, EventHandler,
-    EventPriority, EventRef, InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChatEvent, PlayerDeathEvent,
-    PlayerDropItemEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerSpawnLocationEvent, SignChangeEvent,
+    DialogClickActionEvent, EntityChangeBlockEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, EntityExplodeEvent, EntityPortalEvent,
+    EventHandler, EventPriority, EventRef, InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChatEvent,
+    PlayerDeathEvent, PlayerDropItemEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerSpawnLocationEvent, SignChangeEvent,
 };
 use pumpkin_plugin_api::host::boss_bar::{BossBar, BossBarColor, BossBarDivision};
 use pumpkin_plugin_api::host::common::ClickType;
@@ -50,16 +50,18 @@ mod particles;
 
 /// Re-export for [`export_plugin!`]. Not for use elsewhere.
 #[doc(hidden)]
+pub use bentobox_core as core;
+#[doc(hidden)]
 pub use pumpkin_plugin_api as api;
 
-/// Exports the Pumpkin plugin for one game mode type.
+/// Exports the Pumpkin plugin for one or more game mode types.
 ///
 /// ```ignore
-/// bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlock);
+/// bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlock, bentobox_bskyblock::BSkyBlock);
 /// ```
 #[macro_export]
 macro_rules! export_plugin {
-    ($game_mode:ty) => {
+    ($($game_mode:ty),+ $(,)?) => {
         struct BentoBoxPlugin;
 
         impl $crate::api::Plugin for BentoBoxPlugin {
@@ -72,7 +74,9 @@ macro_rules! export_plugin {
             }
 
             async fn on_load(&self, context: $crate::api::Context) -> $crate::api::Result<()> {
-                $crate::on_load::<$game_mode>(context).await
+                let game_modes = [$(<$game_mode as $crate::core::GameMode>::NAME),+];
+                $($crate::on_load::<$game_mode>(&context, &game_modes).await?;)+
+                Ok(())
             }
 
             async fn on_unload(&self, _context: $crate::api::Context) -> $crate::api::Result<()> {
@@ -114,13 +118,38 @@ fn host_pos(p: BlockPos) -> HostPos {
 struct VoidGenerator;
 impl ChunkGenerator for VoidGenerator {}
 
+/// Each game mode keeps its data in a folder of its own, `database/<game mode>`. Data
+/// saved before there could be more than one game mode lies in `database` itself, and is
+/// moved to the folder of the game mode whose islands it holds.
+fn database_of(data_dir: &std::path::Path, game_mode: &str, game_modes: &[&str]) -> std::path::PathBuf {
+    let (database, own) = (data_dir.join("database"), data_dir.join("database").join(game_mode));
+    let is_ours = |name: &std::ffi::OsStr| name.to_str().is_some_and(|name| name.starts_with(&format!("{game_mode}_")));
+    let old_islands = std::fs::read_dir(database.join("Island")).map(|files| files.flatten().any(|file| is_ours(&file.file_name())));
+    if !own.exists() && old_islands.unwrap_or(false) && std::fs::create_dir_all(&own).is_ok() {
+        for table in std::fs::read_dir(&database).into_iter().flatten().flatten() {
+            let name = table.file_name();
+            if !game_modes.iter().any(|game_mode| name == *game_mode) && std::fs::rename(table.path(), own.join(&name)).is_err() {
+                warn!("{game_mode}: could not move {} to {}", table.path().display(), own.display());
+            }
+        }
+        info!("{game_mode}: moved its saved data to {}", own.display());
+    }
+    own
+}
+
+/// Every game mode's worlds, which are never the server's main world.
+static GAME_WORLDS: Shared<Vec<String>> = Shared::new();
+
 #[doc(hidden)]
-pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
+pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Result<(), String> {
     let data_dir = std::path::PathBuf::from(context.get_data_folder());
     std::fs::create_dir_all(&data_dir).map_err(|e| format!("cannot use the data folder ({e}). Approve the fs.write.data permission for bentobox."))?;
     let server = context.get_server();
-    let env = Env { storage: Arc::new(JsonFileStorage::new(data_dir.join("database"))), data_dir, minecraft_version: server.get_minecraft_version() };
+    let storage = Arc::new(JsonFileStorage::new(database_of(&data_dir, G::NAME, game_modes)));
+    let env = Env { storage, data_dir, minecraft_version: server.get_minecraft_version() };
     let bentobox = Arc::new(BentoBox::<G>::load(&env)?);
+    let own_worlds: Vec<String> = bentobox_core::Environment::ALL.into_iter().filter_map(|e| bentobox.game_mode.settings().world_for(e)).collect();
+    GAME_WORLDS.with(|worlds| worlds.borrow_mut().extend(own_worlds));
     bentobox.resume_deletions(&PumpkinPlatform { server: context.get_server() });
     // Pumpkin shows players in a plugin world the main world's time of day while the
     // plugin world keeps its own, which starts again at every restart. Mobs then burn in
@@ -152,8 +181,13 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
     let settings = bentobox.game_mode.settings().clone();
 
     // The world and its generator must be set up on every start, before any chunk loads.
-    let world = server.create_world(settings.world_name.clone(), Dimension::Overworld).await;
-    world.set_chunk_generator(register_chunk_generator(VoidGenerator));
+    let dimensions = [Dimension::Overworld, Dimension::Nether, Dimension::End];
+    for (environment, dimension) in bentobox_core::Environment::ALL.into_iter().zip(dimensions) {
+        if let Some(name) = settings.world_for(environment) {
+            let world = server.create_world(name, dimension).await;
+            world.set_chunk_generator(register_chunk_generator(VoidGenerator));
+        }
+    }
 
     for (permission, description, allowed) in bentobox.extra_permissions() {
         let node = host_node(&bentobox.permission_node(permission));
@@ -219,6 +253,7 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
     context.register_event_handler::<EntityDeathEvent, _>(BossGuard { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<PlayerDeathEvent, _>(BossGuard { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(RespawnHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler(Portals { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<PlayerJoinEvent, _>(Presence { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<PlayerLeaveEvent, _>(Presence { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     // Protection runs first, so nothing else acts on an event that is going to be refused.
@@ -257,6 +292,9 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
         warn!("{gm}: {warning}");
     }
     for warning in bentobox.game_mode.load_warnings() {
+        warn!("{gm}: {warning}");
+    }
+    for warning in &bentobox.blueprints.warnings {
         warn!("{gm}: {warning}");
     }
 
@@ -589,7 +627,8 @@ fn clock_to_follow(before: Option<(i64, i64)>, now: (i64, i64), period: i64) -> 
 
 /// The server's main overworld: the first overworld that is not the game world.
 fn main_world(server: &Server, game_world: &str) -> Option<World> {
-    server.get_all_worlds().into_iter().find(|w| w.get_dimension() == "minecraft:overworld" && w.get_name() != game_world)
+    let ours = |name: &String| name == game_world || GAME_WORLDS.with(|worlds| worlds.borrow().contains(name));
+    server.get_all_worlds().into_iter().find(|w| w.get_dimension() == "minecraft:overworld" && !ours(&w.get_name()))
 }
 
 /// Sets a block by name, in the state its `[key=value]` properties give if it has any.
@@ -635,6 +674,52 @@ impl WorldAccess for PumpkinWorld {
     async fn set_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
         let flags = BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS;
         if place_block(&self.world, host_pos(pos), block, flags).await { Ok(()) } else { Err(PlatformError(format!("unknown block {block}"))) }
+    }
+
+    async fn place_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
+        let flags = BlockFlags::NOTIFY_LISTENERS | BlockFlags::SKIP_DROPS;
+        if place_block(&self.world, host_pos(pos), block, flags).await { Ok(()) } else { Err(PlatformError(format!("unknown block {block}"))) }
+    }
+
+    fn set_sign(&self, pos: BlockPos, front: &[String], back: &[String], glowing: (bool, bool)) {
+        use pumpkin_plugin_api::block_entity::{BlockEntityType, DyeColor, SignText};
+        // A sign has four lines of plain text on each side.
+        let side = |lines: &[String], has_glowing_text| {
+            let mut messages: Vec<String> = lines.iter().map(|line| bentobox_core::text::to_plain(line)).collect();
+            messages.resize(4, String::new());
+            SignText { messages, color: DyeColor::Black, has_glowing_text }
+        };
+        match self.world.get_block_entity(host_pos(pos)) {
+            Some(BlockEntityType::SignBlockEntity(sign)) => {
+                sign.set_front_text(&side(front, glowing.0));
+                sign.set_back_text(&side(back, glowing.1));
+            }
+            Some(BlockEntityType::HangingSignBlockEntity(sign)) => {
+                sign.set_front_text(&side(front, glowing.0));
+                sign.set_back_text(&side(back, glowing.1));
+            }
+            _ => warn!("no sign at {},{},{} to write on", pos.x, pos.y, pos.z),
+        }
+    }
+
+    async fn fill_container(&self, pos: BlockPos, items: &[ChestItem]) {
+        fill_container(&self.world, host_pos(pos), items).await;
+    }
+
+    fn set_spawner(&self, pos: BlockPos, entity: &str) {
+        let id = if entity.contains(':') { entity.to_string() } else { format!("minecraft:{entity}") };
+        if let Err(e) = self.world.set_block_entity_nbt(host_pos(pos), &spawner_nbt(&id)) {
+            warn!("could not set the spawner at {},{},{}: {e}", pos.x, pos.y, pos.z);
+        }
+    }
+
+    async fn spawn_entity(&self, at: [f64; 3], entity: &str, name: Option<&str>) -> bool {
+        let Some(kind) = entity_types::entity_type(entity) else { return false };
+        let entity = self.world.spawn_entity(kind, (at[0], at[1], at[2])).await;
+        if let Some(name) = name.filter(|name| !name.trim().is_empty()) {
+            entity.set_custom_name(text(name));
+        }
+        true
     }
 
     async fn show_text(&self, at: [f64; 3], message: &str) -> Result<(), PlatformError> {
@@ -1641,6 +1726,91 @@ impl<G: GameMode> EventHandler<PlayerSpawnLocationEvent> for RespawnHandler<G> {
     }
 }
 
+/// A mob spawner's saved data, as the bytes of an unnamed NBT compound:
+/// `{id: "minecraft:mob_spawner", SpawnData: {entity: {id: <entity>}}}`.
+fn spawner_nbt(entity: &str) -> Vec<u8> {
+    const END: u8 = 0;
+    const STRING: u8 = 8;
+    const COMPOUND: u8 = 10;
+    fn string(out: &mut Vec<u8>, text: &str) {
+        out.extend((text.len() as u16).to_be_bytes());
+        out.extend(text.as_bytes());
+    }
+    fn named(out: &mut Vec<u8>, kind: u8, name: &str) {
+        out.push(kind);
+        string(out, name);
+    }
+    let mut out = vec![COMPOUND];
+    named(&mut out, STRING, "id");
+    string(&mut out, "minecraft:mob_spawner");
+    named(&mut out, COMPOUND, "SpawnData");
+    named(&mut out, COMPOUND, "entity");
+    named(&mut out, STRING, "id");
+    string(&mut out, entity);
+    out.extend([END, END, END]);
+    out
+}
+
+/// How long a player stands in a nether portal before it takes them, as in the game.
+const NETHER_PORTAL_MS: u64 = 4000;
+/// A player seen in a portal this long ago has since stepped out of it.
+const PORTAL_LEFT_MS: u64 = 500;
+/// When each player stepped into a nether portal, and when they were last seen in it.
+static IN_PORTAL: Shared<HashMap<String, (u64, u64)>> = Shared::new();
+
+/// True once a player has stood in a nether portal long enough. Called every tick they
+/// are in it.
+fn portal_is_ready(id: &str, now: u64) -> bool {
+    IN_PORTAL.with(|waiting| {
+        let mut waiting = waiting.borrow_mut();
+        waiting.retain(|_, (_, last)| now.saturating_sub(*last) <= PORTAL_LEFT_MS);
+        let (since, last) = waiting.entry(id.to_string()).or_insert((now, now));
+        *last = now;
+        let ready = now.saturating_sub(*since) >= NETHER_PORTAL_MS;
+        if ready {
+            waiting.remove(id);
+        }
+        ready
+    })
+}
+
+/// Portals in a game mode's worlds lead to the same island in its nether or end, and back.
+///
+/// The server tells of every tick an entity spends in a portal block, before its own
+/// waiting and travelling, which are stopped here.
+struct Portals<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+}
+
+impl<G: GameMode> EventHandler<EntityPortalEvent> for Portals<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, EntityPortalEvent>) {
+        let Ok(data) = event.get() else { return };
+        if data.cancelled {
+            return;
+        }
+        let settings = self.bentobox.game_mode.settings();
+        let worlds = bentobox_core::Environment::ALL.into_iter().filter_map(|e| settings.world_for(e)).filter_map(|name| server.get_world_by_name(&name));
+        for world in worlds {
+            let Some(entity) = world.get_entity_by_id(data.entity_id) else { continue };
+            let block = world.get_block(data.portal_pos).name;
+            if self.bentobox.portal_leads(&world.get_name(), &block).is_none() {
+                return;
+            }
+            // Mobs and things stay in the world they are in.
+            let _ = event.update(|e| e.cancelled = true);
+            let Some(player) = server.get_player_by_uuid(entity.get_uuid()) else { return };
+            if player.get_world().get_name() != world.get_name() {
+                return;
+            }
+            let instant = block.contains("end_") || matches!(player.get_gamemode(), GameModeKind::Creative);
+            if instant || portal_is_ready(&player.get_id().to_string(), now_ms()) {
+                self.bentobox.use_portal(&PumpkinPlatform { server }, &PumpkinPlayer { player }, &block);
+            }
+            return;
+        }
+    }
+}
+
 /// Builds a small NBT tree: tags are added child first, and each call returns its index.
 #[derive(Default)]
 struct Nbt(Vec<NbtTag>);
@@ -1758,6 +1928,11 @@ fn container_at(world: &World, pos: HostPos) -> Option<pumpkin_plugin_api::host:
         BlockEntityType::ChestBlockEntity(chest) => chest.get_container(),
         BlockEntityType::TrappedChestBlockEntity(chest) => chest.get_container(),
         BlockEntityType::BarrelBlockEntity(barrel) => barrel.get_container(),
+        BlockEntityType::ShulkerBoxBlockEntity(shulker_box) => shulker_box.get_container(),
+        BlockEntityType::FurnaceBlockEntity(furnace) => furnace.get_container(),
+        BlockEntityType::HopperBlockEntity(hopper) => hopper.get_container(),
+        BlockEntityType::DispenserBlockEntity(dispenser) => dispenser.get_container(),
+        BlockEntityType::DropperBlockEntity(dropper) => dropper.get_container(),
         _ => return None,
     };
     Some(container.get_inventory())

@@ -94,6 +94,7 @@ pub enum Action {
     AdminSetSpawn,
     AdminSetSpawnPoint,
     Spawn,
+    Create,
     AdminSwitch,
     AdminWhy,
     AdminRegister,
@@ -169,6 +170,8 @@ pub enum Completes {
     Banned,
     /// The ranks an admin can give.
     Ranks,
+    /// The blueprint bundles an island can be made from.
+    Bundles,
     /// Whatever the game mode's [`complete`](crate::GameMode::complete) returns.
     GameMode,
 }
@@ -230,6 +233,7 @@ impl CommandSpec {
     pub fn player_root() -> Self {
         let c = Self::new;
         c("", "island", true, Action::Island).key("commands.island.help").with(vec![
+            c("create", "island.create", true, Action::Create).completing(&[Completes::Bundles]),
             c("go", "island.go", true, Action::Go).completing(&[Completes::Homes]),
             c("sethome", "island.sethome", true, Action::SetHome).completing(&[Completes::Homes]),
             c("homes", "island.homes", true, Action::Homes),
@@ -237,7 +241,7 @@ impl CommandSpec {
             c("renamehome", "island.renamehome", true, Action::RenameHome).completing(&[Completes::Homes]),
             c("lock", "island.lock", true, Action::Lock),
             c("near", "island.near", true, Action::Near),
-            c("reset", "island.reset", true, Action::Reset),
+            c("reset", "island.reset", true, Action::Reset).completing(&[Completes::Bundles]),
             c("settings", "island.settings", true, Action::Settings),
             c("spawn", "island.spawn", true, Action::Spawn),
             c("team", "island.team", true, Action::Team).with(vec![
@@ -400,6 +404,9 @@ pub(crate) struct PlayerRecord {
     /// Where the player was when they left the server, if that was in the game world.
     #[serde(default)]
     pub logout_location: Option<[f64; 3]>,
+    /// Which of the game mode's worlds that was, if not the game world itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logout_world: Option<String>,
     /// Settings kept for the player, by name. See [`BentoBox::player_meta`].
     #[serde(default)]
     pub meta: std::collections::BTreeMap<String, String>,
@@ -485,6 +492,7 @@ impl<G: GameMode> BentoBox<G> {
                 let island = self.island_of(&me);
                 island.map(|i| i.team().filter(|m| **m != me).map(|m| self.name_of(m)).collect()).unwrap_or_default()
             }
+            Some(Completes::Bundles) => self.blueprints.bundles().iter().map(|bundle| bundle.unique_id.clone()).collect(),
             Some(Completes::Ranks) => SETTABLE_RANKS.iter().map(|rank| RanksManager::name(*rank).to_string()).collect(),
             Some(Completes::Banned) => {
                 let island = self.island_of(&user.id());
@@ -616,6 +624,7 @@ impl<G: GameMode> BentoBox<G> {
             Action::AdminSetSpawn => self.admin_set_spawn(call),
             Action::AdminSetSpawnPoint => self.admin_set_spawn_point(call),
             Action::Spawn => self.spawn(call),
+            Action::Create => self.create(call).await,
             Action::AdminSwitch => self.admin_switch(call),
             Action::AdminWhy => self.admin_why(call),
             Action::AdminRegister => self.admin_register(call),
@@ -704,6 +713,7 @@ impl<G: GameMode> BentoBox<G> {
                 unique_id: id.clone(),
                 player_name: String::new(),
                 logout_location: None,
+                logout_world: None,
                 meta: Default::default(),
                 resets: 0,
                 deaths: 0,
@@ -721,9 +731,12 @@ impl<G: GameMode> BentoBox<G> {
         self.remember(player);
         self.panel_closed(&player.id());
         self.drop_coops_if_team_gone(platform, &player.id());
-        let here = (player.world() == self.game_mode.settings().world_name).then(|| player.position());
+        let settings = self.game_mode.settings();
+        let world = Some(player.world()).filter(|world| settings.has_world(world));
+        let here = world.is_some().then(|| player.position());
+        let world = world.filter(|world| *world != settings.world_name);
         let now = platform.now_ms();
-        self.change_player(&player.id(), |record| (record.logout_location, record.last_seen) = (here, now));
+        self.change_player(&player.id(), |record| (record.logout_location, record.logout_world, record.last_seen) = (here, world, now));
     }
 
     /// As in Java BentoBox, coop players lose their rank when the last member of the
@@ -750,12 +763,14 @@ impl<G: GameMode> BentoBox<G> {
         self.remember(player);
         let id = player.id();
         self.forget_resets_before_epoch(&id);
-        let Some(at) = self.players.lock().unwrap().get(&id).and_then(|r| r.logout_location) else { return };
-        let world = self.game_mode.settings().world_name.clone();
+        let left = self.players.lock().unwrap().get(&id).and_then(|r| Some((r.logout_location?, r.logout_world.clone())));
+        let Some((at, world)) = left else { return };
+        let game_world = self.game_mode.settings().world_name.clone();
+        let world = world.unwrap_or_else(|| game_world.clone());
         let block = crate::types::BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
         let on_an_island = {
             let islands = self.islands.lock().unwrap();
-            islands.island_at(&world, block.x, block.z, self.game_mode.settings()).is_some()
+            islands.island_at(&game_world, block.x, block.z, self.game_mode.settings()).is_some()
         };
         if !on_an_island {
             return;
@@ -1056,9 +1071,12 @@ impl<G: GameMode> BentoBox<G> {
     }
 
     async fn reset<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
-        if !call.args.is_empty() {
-            return Err(Fail::Usage);
-        }
+        // As in Java BentoBox, the new island's bundle can be named.
+        let bundle = match call.args {
+            [] => None,
+            [name] if !self.blueprints.is_empty() => Some(self.bundle_for(call.user, name).await?),
+            _ => return Err(Fail::Usage),
+        };
         let id = call.user.id();
         let island = self.owned_island(&id)?;
         self.check_resets_left(call.user)?;
@@ -1071,9 +1089,9 @@ impl<G: GameMode> BentoBox<G> {
             }
         }
         self.remove_island(call.platform, &island).await?;
-        // With no island left, the island command makes a new one.
-        self.island_command(call.platform, call.user);
-        Ok(())
+        // With no island left, this makes a new one, asking which kind if there is a choice.
+        let made = self.start_go_or_create(call.platform, call.user, "", bundle.as_deref());
+        made.map_err(|error| Fail::key("bentobox-rs.errors.general", &[("error", &error)]))
     }
 
     fn team_info<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
@@ -1393,7 +1411,9 @@ impl<G: GameMode> BentoBox<G> {
 
     fn stands_on<U: PlayerHandle>(player: &U, island: &Island) -> bool {
         let at = player.position();
-        player.world() == island.world && island.on_island(at[0].floor() as i32, at[2].floor() as i32)
+        let world = player.world();
+        let in_its_worlds = world.strip_prefix(island.world.as_str()).is_some_and(|rest| matches!(rest, "" | "_nether" | "_the_end"));
+        in_its_worlds && island.on_island(at[0].floor() as i32, at[2].floor() as i32)
     }
 
     async fn ban<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {

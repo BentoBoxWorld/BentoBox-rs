@@ -44,6 +44,28 @@ pub trait WorldAccess {
     /// [`BlockSpec`](crate::BlockSpec).
     async fn set_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError>;
 
+    /// Sets a block as [`set_block`](Self::set_block) does, but without telling its
+    /// neighbours: nothing falls, pops off or flows because of it. For building a whole
+    /// structure block by block.
+    async fn place_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
+        self.set_block(pos, block).await
+    }
+
+    /// Writes on the sign at `pos`: its front and back lines, and whether each side glows.
+    fn set_sign(&self, _pos: BlockPos, _front: &[String], _back: &[String], _glowing: (bool, bool)) {}
+
+    /// Puts items in the container block at `pos`, each in its slot.
+    async fn fill_container(&self, _pos: BlockPos, _items: &[crate::gamemode::ChestItem]) {}
+
+    /// Sets what the mob spawner at `pos` makes, by entity id.
+    fn set_spawner(&self, _pos: BlockPos, _entity: &str) {}
+
+    /// Makes an ordinary mob or other entity by id, e.g. `minecraft:cow`, with a name if
+    /// one is given. Returns false if it could not be made.
+    async fn spawn_entity(&self, _at: [f64; 3], _entity: &str, _name: Option<&str>) -> bool {
+        false
+    }
+
     /// The name of the block at `pos`.
     fn get_block(&self, pos: BlockPos) -> String;
 
