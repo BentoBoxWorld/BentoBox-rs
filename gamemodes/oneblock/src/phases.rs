@@ -67,6 +67,8 @@ pub struct Phase {
     pub end_commands_first_time: Vec<String>,
     /// What must hold before an island may start this phase.
     pub requirements: Vec<Requirement>,
+    /// The boss to defeat before the island can leave this phase.
+    pub finale: Option<Finale>,
 }
 
 impl Phase {
@@ -95,6 +97,30 @@ pub struct Phases {
     pub warnings: Vec<String>,
 }
 
+/// The boss that ends a phase. Numbers at 0 keep what the mob has by itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finale {
+    /// Entity type of the boss.
+    pub boss: String,
+    /// Display name, as MiniMessage or with legacy codes.
+    pub name: String,
+    pub health: f64,
+    pub scale: f64,
+    pub damage: f64,
+    pub speed: f64,
+    /// True if a boss knocked into the void comes back; false lets the void kill it.
+    pub void_respawn: bool,
+    /// How many blocks before the end of the phase the omen starts. 0 for none.
+    pub warning: u64,
+    /// Mobs that come with the boss: entity type and how many.
+    pub minions: Vec<(String, u32)>,
+    /// Items dropped when the boss dies: item and how many.
+    pub drops: Vec<(String, u32)>,
+    /// Commands run every time the boss is defeated, and only the first time.
+    pub commands: Vec<String>,
+    pub first_time_commands: Vec<String>,
+}
+
 /// Something that must hold before an island may start a phase.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Requirement {
@@ -113,6 +139,14 @@ pub fn material_id(name: &str) -> String {
 fn as_u64(v: &Value) -> Option<u64> {
     match v {
         Value::Number(n) => n.as_u64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn as_f64(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64(),
         Value::String(s) => s.trim().parse().ok(),
         _ => None,
     }
@@ -253,15 +287,47 @@ impl Loader<'_> {
                 }
             }
         }
-        for key in ["finale"] {
-            if body.get(key).is_some() {
-                self.warn(file, format!("'{key}' is not supported yet; ignored"));
-            }
+        if let Some(finale) = body.get("finale") {
+            phase.finale = self.finale(file, finale);
         }
         if phase.pool.is_empty() && phase.fixed.is_empty() && phase.first_block.is_none() {
             self.warn(file, "phase has no blocks");
         }
         phase
+    }
+
+    fn finale(&mut self, file: &str, finale: &Value) -> Option<Finale> {
+        if finale.get("mythic-boss").is_some() || finale.get("mythic-minions").is_some() {
+            self.warn(file, "the finale's MythicMobs mobs are not supported; using 'boss' and 'minions' alone");
+        }
+        let Some(boss) = finale.get("boss").and_then(as_str) else {
+            self.warn(file, "the finale has no 'boss'; ignored");
+            return None;
+        };
+        let number = |key: &str, default: f64| finale.get(key).and_then(as_f64).filter(|n| *n >= 0.0).unwrap_or(default);
+        let counted = |key: &str| -> Vec<(String, u32)> {
+            let Some(Value::Mapping(map)) = finale.get(key) else { return Vec::new() };
+            let pair = |(name, count): (&Value, &Value)| Some((material_id(&as_str(name)?), u32::try_from(as_u64(count)?).ok()?));
+            map.iter().filter_map(pair).filter(|(_, count)| *count > 0).collect()
+        };
+        let commands = |key: &str| match finale.get(key) {
+            Some(Value::Sequence(list)) => list.iter().filter_map(as_str).collect(),
+            _ => Vec::new(),
+        };
+        Some(Finale {
+            boss: material_id(&boss),
+            name: finale.get("name").and_then(as_str).unwrap_or_default(),
+            health: number("health", 100.0),
+            scale: number("scale", 1.0),
+            damage: number("damage", 0.0),
+            speed: number("speed", 0.0),
+            void_respawn: !matches!(finale.get("void-respawn"), Some(Value::Bool(false))),
+            warning: finale.get("warning").and_then(as_u64).unwrap_or(20),
+            minions: counted("minions"),
+            drops: counted("drops"),
+            commands: commands("commands"),
+            first_time_commands: commands("first-time-commands"),
+        })
     }
 
     fn chests(&mut self, file: &str, body: &Value, phase: &mut Phase) {
@@ -606,6 +672,17 @@ gotoAtEnd: 10
       probability: 2
   finale:
     boss: GIANT
+    mythic-boss: SkeletonKing
+    name: '<dark_green>The Colossus'
+    scale: 0.5
+    damage: 4
+    void-respawn: false
+    minions:
+      ZOMBIE: 2
+    drops:
+      IRON_INGOT: 8
+    commands:
+      - 'say [player] won'
 ";
     const PLAINS_CHESTS: &str = r#"
 '0':
@@ -706,7 +783,14 @@ gotoAtEnd: 10
         let warnings = p.warnings.join("\n");
         assert!(warnings.contains("BROKEN: weight must be"), "{warnings}");
         assert!(warnings.contains("'mythic-mob' is not supported"), "{warnings}");
-        assert!(warnings.contains("'finale' is not supported"), "{warnings}");
+        assert!(warnings.contains("MythicMobs mobs are not supported"), "{warnings}");
+        let finale = plains.finale.as_ref().unwrap();
+        assert_eq!((finale.boss.as_str(), finale.name.as_str()), ("minecraft:giant", "<dark_green>The Colossus"));
+        assert_eq!((finale.health, finale.scale, finale.damage, finale.speed), (100.0, 0.5, 4.0, 0.0));
+        assert_eq!((finale.void_respawn, finale.warning), (false, 20));
+        assert_eq!(finale.minions, vec![("minecraft:zombie".to_string(), 2)]);
+        assert_eq!(finale.drops, vec![("minecraft:iron_ingot".to_string(), 8)]);
+        assert_eq!(finale.commands, vec!["say [player] won"]);
         assert!(warnings.contains("1 chest items have extra data"), "{warnings}");
         let epic = &plains.chests.iter().find(|c| c.0 == Rarity::Epic).unwrap().1;
         let enchant = |id: &str, level| (format!("minecraft:{id}"), level);

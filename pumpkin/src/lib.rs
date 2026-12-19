@@ -5,11 +5,15 @@
 
 use std::sync::Arc;
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use bentobox_core::effects::AMBIENT_TICKS;
 use bentobox_core::locale::DEFAULT_LANGUAGE;
 use bentobox_core::{
     BentoBox, BlockPos, BreakOutcome, ChestItem, CommandSpec, Completes, Env, Flag, Root, GameMode, JsonFileStorage, Platform, PlatformError, PlayerHandle, PlayerId,
-    Task, WorldAccess,
+    Task, WorldAccess, BOSS_TICKS, Hurt, MobId, MobSpec, MobState,
 };
 use pumpkin_plugin_api::command::{
     Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, CommandSuggestion, CommandSuggestions, ConsumedArgs,
@@ -20,8 +24,11 @@ use pumpkin_plugin_api::events::{
     BlockBreakEvent, BlockDamageEvent, BlockExplodeEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent,
     BlockPlaceEvent, EntityChangeBlockEvent, EntityExplodeEvent, EventHandler, EventPriority, EventRef,
     PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
-    PlayerSpawnLocationEvent,
+    PlayerSpawnLocationEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, PlayerDeathEvent,
 };
+use pumpkin_plugin_api::host::boss_bar::{BossBar, BossBarColor, BossBarDivision};
+use pumpkin_plugin_api::host::world::WorldDifficulty;
+use pumpkin_plugin_api::{Attribute, DamageType};
 use pumpkin_plugin_api::host::event::InteractAction;
 use pumpkin_plugin_api::host::permission::PermissionLevel;
 use pumpkin_plugin_api::host::common::{BlockPos as HostPos, GameMode as GameModeKind, Hand, NbtEntry, NbtTag, NbtTree};
@@ -187,6 +194,15 @@ pub async fn on_load<G: GameMode>(context: Context) -> Result<(), String> {
         let bentobox = ambient.clone();
         async move { bentobox.ambient(&PumpkinPlatform { server }).await }
     });
+    let bosses = bentobox.clone();
+    scheduler::schedule_repeating_task(BOSS_TICKS, BOSS_TICKS, move |server| {
+        let bentobox = bosses.clone();
+        async move { bentobox.tick_bosses(&PumpkinPlatform { server }).await }
+    });
+    context.register_event_handler::<EntityDamageEvent, _>(BossGuard { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler::<EntityDamageByEntityEvent, _>(BossGuard { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler::<EntityDeathEvent, _>(BossGuard { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler::<PlayerDeathEvent, _>(BossGuard { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(RespawnHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<PlayerJoinEvent, _>(Presence { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<PlayerLeaveEvent, _>(Presence { bentobox: bentobox.clone() }, EventPriority::Normal, true);
@@ -253,6 +269,29 @@ impl Platform for PumpkinPlatform {
         }
     }
 
+    async fn show_bar(&self, key: &str, title: &str, progress: f32, viewers: &[PlayerId]) {
+        let known = BARS.with(|bars| bars.borrow().get(key).cloned());
+        let (bar, seen) = known.unwrap_or_else(|| (Rc::new(BossBar::new(text(title), BossBarColor::Red, BossBarDivision::NoDivision)), Vec::new()));
+        bar.set_health(progress).await;
+        for viewer in viewers.iter().filter(|v| !seen.contains(v)) {
+            if let Some(player) = self.player(viewer) {
+                bar.add_player(player.player).await;
+            }
+        }
+        for gone in seen.iter().filter(|s| !viewers.contains(s)) {
+            if let Some(player) = self.player(gone) {
+                bar.remove_player(player.player).await;
+            }
+        }
+        BARS.with(|bars| bars.borrow_mut().insert(key.to_string(), (bar, viewers.to_vec())));
+    }
+
+    async fn remove_bar(&self, key: &str) {
+        if let Some((bar, _)) = BARS.with(|bars| bars.borrow_mut().remove(key)) {
+            bar.remove_all().await;
+        }
+    }
+
     fn online_players(&self) -> Vec<PumpkinPlayer> {
         self.server.get_all_players().into_iter().map(|player| PumpkinPlayer { player }).collect()
     }
@@ -280,6 +319,14 @@ impl Platform for PumpkinPlatform {
         scheduler::schedule_delayed_task(ticks.max(1), move |server| task(PumpkinPlatform { server }));
     }
 }
+
+thread_local! {
+    /// The bars on show, by key, with who sees each.
+    static BARS: RefCell<HashMap<String, (Rc<BossBar>, Vec<PlayerId>)>> = RefCell::new(HashMap::new());
+}
+
+/// Marks the mobs this plugin made for a fight, so that leftovers can be found.
+const MOB_TAG: &str = "bentobox_mob";
 
 /// Marks the text displays this plugin made, so that only those are ever removed.
 const HOLOGRAM_TAG: &str = "bentobox_hologram";
@@ -417,6 +464,93 @@ impl WorldAccess for PumpkinWorld {
         self.world.get_block(host_pos(pos)).name
     }
 
+    fn is_peaceful(&self) -> bool {
+        matches!(self.world.get_difficulty(), WorldDifficulty::Peaceful)
+    }
+
+    async fn spawn_mob(&self, at: [f64; 3], spec: &MobSpec, _boss: bool) -> Option<MobId> {
+        let kind = entity_types::entity_type(&spec.kind)?;
+        let entity = self.world.spawn_entity(kind, (at[0], at[1], at[2])).await;
+        let Some(living) = entity.as_living() else {
+            entity.remove();
+            return None;
+        };
+        entity.add_scoreboard_tag(MOB_TAG);
+        if !spec.name.trim().is_empty() {
+            entity.set_custom_name(text(&spec.name));
+            entity.set_custom_name_visible(true);
+        }
+        if spec.scale > 0.0 {
+            living.set_attribute_base(Attribute::Scale, spec.scale);
+        }
+        let factor = if spec.health_factor > 0.0 { spec.health_factor } else { 1.0 };
+        if spec.health > 0.0 || factor != 1.0 {
+            let base = if spec.health > 0.0 { spec.health } else { f64::from(living.get_max_health()) };
+            let health = (base * factor) as f32;
+            living.set_max_health(health);
+            living.set_health(health);
+        }
+        if spec.damage > 0.0 {
+            living.set_attribute_base(Attribute::AttackDamage, spec.damage);
+        }
+        if spec.speed > 0.0 {
+            living.set_attribute_base(Attribute::MovementSpeed, spec.speed);
+        }
+        MobId::try_from(entity.get_id()).ok()
+    }
+
+    fn mob(&self, id: MobId) -> Option<MobState> {
+        let entity = self.world.get_entity_by_id(id).filter(|e| e.is_valid() && !e.is_dead())?;
+        let living = entity.as_living()?;
+        let (x, y, z) = entity.get_position();
+        Some(MobState { pos: [x, y, z], health: living.get_health(), max_health: living.get_max_health() })
+    }
+
+    async fn move_mob(&self, id: MobId, to: [f64; 3]) {
+        if let Some(entity) = self.world.get_entity_by_id(id) {
+            entity.set_fall_distance(0.0);
+            entity.teleport((to[0], to[1], to[2]), entity.get_world()).await;
+        }
+    }
+
+    fn remove_mob(&self, id: MobId) {
+        if let Some(entity) = self.world.get_entity_by_id(id) {
+            entity.remove();
+        }
+    }
+
+    fn aim_mob(&self, id: MobId, at: &PlayerId) {
+        let mob = self.world.get_entity_by_id(id).and_then(|e| e.as_mob());
+        let Some(mob) = mob.filter(|m| m.get_target().is_none()) else { return };
+        let target = pumpkin_plugin_api::uuid::parse(&at.0).and_then(|uuid| self.world.get_entity_by_uuid(uuid));
+        if target.is_some() {
+            mob.set_target(target);
+        }
+    }
+
+    fn clear_spawned_mobs(&self, center: BlockPos, radius: i32) {
+        let (x, z, r) = (f64::from(center.x), f64::from(center.z), f64::from(radius));
+        for entity in self.world.get_entities_in_box((x - r, -64.0, z - r), (x + r + 1.0, 320.0, z + r + 1.0)) {
+            if entity.has_scoreboard_tag(MOB_TAG) {
+                entity.remove();
+            }
+        }
+    }
+
+    async fn drop_item(&self, at: [f64; 3], item: &str, count: u32) {
+        let mut left = count;
+        while left > 0 {
+            let size = left.min(64);
+            let stack = pumpkin_plugin_api::ItemStack::new(item, size as u8);
+            self.world.drop_item_naturally((at[0], at[1], at[2]), stack).await;
+            left -= size;
+        }
+    }
+
+    async fn strike_lightning(&self, at: [f64; 3]) {
+        self.world.strike_lightning((at[0], at[1], at[2]), true).await;
+    }
+
     fn set_time_of_day(&self, ticks: u64) {
         // The two worlds' clocks are kept together (see `on_load`), so set both.
         if let Some(main) = &self.main {
@@ -443,6 +577,20 @@ struct PumpkinPlayer {
 impl PlayerHandle for PumpkinPlayer {
     async fn set_game_mode(&self, mode: &str) {
         self.player.set_gamemode(game_mode(mode)).await;
+    }
+
+    fn game_mode(&self) -> String {
+        match self.player.get_gamemode() {
+            GameModeKind::Creative => "CREATIVE",
+            GameModeKind::Adventure => "ADVENTURE",
+            GameModeKind::Spectator => "SPECTATOR",
+            _ => "SURVIVAL",
+        }
+        .into()
+    }
+
+    fn is_dead(&self) -> bool {
+        self.player.get_health() <= 0.0
     }
 
     fn locale(&self) -> String {
@@ -618,6 +766,74 @@ impl PlayerHandle for PumpkinUser {
     }
 }
 
+/// Tells the framework what happens to mobs and players, for its boss fights.
+struct BossGuard<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+}
+
+/// True for the kinds of damage that come from an entity. Those are judged when the
+/// server says who the entity was.
+fn dealt_by_entity(kind: DamageType) -> bool {
+    use DamageType::*;
+    matches!(
+        kind,
+        Arrow | Explosion | Fireball | Fireworks | IndirectMagic | MaceSmash | Magic | MobAttack | MobAttackNoAggro
+            | MobProjectile | PlayerAttack | PlayerExplosion | SonicBoom | Spear | Spit | Sting | Thorns | Thrown | Trident
+            | UnattributedFireball | WindCharge | WitherSkull
+    )
+}
+
+impl<G: GameMode> EventHandler<EntityDamageEvent> for BossGuard<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, EntityDamageEvent>) {
+        let Ok(data) = event.get() else { return };
+        if !self.bentobox.is_boss(data.entity_id) {
+            return;
+        }
+        let hurt = match data.damage_type {
+            DamageType::OutOfWorld => Hurt::Void,
+            DamageType::GenericKill => Hurt::Kill,
+            kind if dealt_by_entity(kind) => return,
+            _ => Hurt::Other,
+        };
+        if self.bentobox.boss_hurt(&PumpkinPlatform { server }, data.entity_id, hurt) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<EntityDamageByEntityEvent> for BossGuard<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, EntityDamageByEntityEvent>) {
+        let Ok(data) = event.get() else { return };
+        if !self.bentobox.is_boss(data.entity_id) {
+            return;
+        }
+        // A player, or what a player shot or threw.
+        let uuid = data.shooter_uuid.or_else(|| data.target_world.get_entity_by_id(data.damager_id).map(|e| e.get_uuid()));
+        let player = uuid.and_then(|uuid| server.get_player_by_uuid(uuid));
+        let hurt = player.map_or(Hurt::Other, |p| Hurt::Player(PlayerId(p.get_id().to_string())));
+        if self.bentobox.boss_hurt(&PumpkinPlatform { server }, data.entity_id, hurt) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<EntityDeathEvent> for BossGuard<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, EntityDeathEvent>) {
+        if let Ok(data) = event.get() {
+            self.bentobox.mob_died(&PumpkinPlatform { server }, data.entity_id);
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<PlayerDeathEvent> for BossGuard<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerDeathEvent>) {
+        if let Ok(data) = event.get() {
+            let (x, y, z) = data.player.get_position();
+            self.bentobox.player_died(&data.player.get_world().get_name(), [x, y, z]);
+        }
+    }
+}
+
 /// Shows what the game mode wants when a player starts to break a block.
 struct DamageHandler<G: GameMode> {
     bentobox: Arc<BentoBox<G>>,
@@ -655,7 +871,8 @@ impl<G: GameMode> EventHandler<BlockBreakEvent> for BreakHandler<G> {
         }
         // A second handle to the same player: the event keeps its own.
         let breaker = data.player.as_ref().and_then(|p| server.get_player_by_uuid(p.get_id())).map(|player| PumpkinPlayer { player });
-        if let Err(message) = self.bentobox.may_break(&world_name, pos, breaker.as_ref()).await {
+        let platform = PumpkinPlatform { server };
+        if let Err(message) = self.bentobox.may_break(&platform, &world_name, pos, breaker.as_ref()).await {
             if let (Some(player), false) = (&breaker, message.is_empty()) {
                 player.send_message(&message);
             }
@@ -708,7 +925,7 @@ impl<G: GameMode> EventHandler<BlockBreakEvent> for BreakHandler<G> {
                     player.damage_held_item(1).await;
                 }
                 let by = data.player.as_ref().map(|p| PlayerId(p.get_id().to_string()));
-                self.bentobox.apply_for(&PumpkinPlatform { server }, &world_name, by.as_ref(), new.effects.clone()).await;
+                self.bentobox.apply_for(&platform, &world_name, by.as_ref(), new.effects.clone()).await;
                 // Drop the items a tick later, well above the block and moving up. Dropped in
                 // the same tick they often ended up under the new block on the client.
                 let exp = data.exp;

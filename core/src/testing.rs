@@ -1,0 +1,296 @@
+//! Fakes for testing the framework and game modes without a server: a world, players and
+//! a platform that remember what was done to them. Turn on the `testing` feature to use
+//! them from another crate's tests.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::pin;
+use std::rc::Rc;
+use std::task::{Context, Poll, Waker};
+
+use crate::*;
+
+/// Runs a future that never really waits (all fakes are ready at once).
+pub fn block_on<F: Future>(f: F) -> F::Output {
+    let mut f = pin!(f);
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct FakeWorld {
+    pub blocks: Rc<RefCell<HashMap<BlockPos, String>>>,
+    pub requested: Rc<RefCell<Vec<(i32, i32)>>>,
+    pub loaded: Rc<RefCell<Vec<(i32, i32)>>>,
+    /// When set, requested chunks never arrive.
+    pub never_loads: bool,
+    /// Floating text on show.
+    pub texts: Rc<RefCell<Vec<([f64; 3], String)>>>,
+    pub biomes: Rc<RefCell<HashMap<BlockPos, String>>>,
+    pub sounds: Rc<RefCell<Vec<String>>>,
+    pub particles: Rc<RefCell<Vec<([f64; 3], String)>>>,
+    /// Mobs made with `spawn_mob`, by id (their place in the list).
+    pub mobs: Rc<RefCell<Vec<FakeMob>>>,
+    /// Items dropped, as `count item`.
+    pub drops: Rc<RefCell<Vec<String>>>,
+    pub lightning: Rc<RefCell<u32>>,
+    pub peaceful: bool,
+}
+
+/// A mob in a [`FakeWorld`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct FakeMob {
+    pub spec: MobSpec,
+    pub boss: bool,
+    pub pos: [f64; 3],
+    pub health: f32,
+    /// False once removed or killed.
+    pub alive: bool,
+    pub target: Option<PlayerId>,
+}
+
+impl WorldAccess for FakeWorld {
+    fn request_chunks(&self, min: (i32, i32), _max: (i32, i32)) {
+        self.requested.borrow_mut().push(min);
+    }
+    fn chunks_loaded(&self, min: (i32, i32), _max: (i32, i32)) -> bool {
+        self.loaded.borrow().contains(&min)
+    }
+    fn release_chunks(&self, min: (i32, i32), _max: (i32, i32)) {
+        self.requested.borrow_mut().retain(|c| *c != min);
+        self.loaded.borrow_mut().retain(|c| *c != min);
+    }
+    async fn set_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
+        if !self.loaded.borrow().contains(&(pos.x >> 4, pos.z >> 4)) {
+            return Err(PlatformError("write to unloaded chunk".into()));
+        }
+        self.blocks.borrow_mut().insert(pos, block.to_string());
+        Ok(())
+    }
+    async fn show_text(&self, at: [f64; 3], text: &str) -> Result<(), PlatformError> {
+        self.texts.borrow_mut().push((at, text.to_string()));
+        Ok(())
+    }
+    fn remove_text(&self, at: [f64; 3]) {
+        self.texts.borrow_mut().retain(|(pos, _)| *pos != at);
+    }
+    fn spawn_particles(&self, at: [f64; 3], particle: &str, _count: u32, _spread: [f64; 3], _speed: f32) {
+        self.particles.borrow_mut().push((at, particle.to_string()));
+    }
+    fn play_sound(&self, _at: [f64; 3], sound: &str, _volume: f32, _pitch: f32) {
+        self.sounds.borrow_mut().push(sound.to_string());
+    }
+    fn set_biome(&self, pos: BlockPos, biome: &str) -> bool {
+        self.biomes.borrow_mut().insert(pos, biome.to_string());
+        true
+    }
+    async fn delete_chunk(&self, x: i32, z: i32) -> bool {
+        if self.loaded.borrow().contains(&(x, z)) {
+            return false;
+        }
+        self.blocks.borrow_mut().retain(|pos, _| (pos.x >> 4, pos.z >> 4) != (x, z));
+        true
+    }
+    fn get_block(&self, pos: BlockPos) -> String {
+        self.blocks.borrow().get(&pos).cloned().unwrap_or_else(|| "minecraft:air".into())
+    }
+    fn is_peaceful(&self) -> bool {
+        self.peaceful
+    }
+    async fn spawn_mob(&self, at: [f64; 3], spec: &MobSpec, boss: bool) -> Option<MobId> {
+        if spec.kind.contains("nonsense") {
+            return None;
+        }
+        let health = (if spec.health > 0.0 { spec.health } else { 20.0 }) * if spec.health_factor > 0.0 { spec.health_factor } else { 1.0 };
+        let mut mobs = self.mobs.borrow_mut();
+        mobs.push(FakeMob { spec: spec.clone(), boss, pos: at, health: health as f32, alive: true, target: None });
+        Some(mobs.len() as MobId - 1)
+    }
+    fn mob(&self, id: MobId) -> Option<MobState> {
+        let mobs = self.mobs.borrow();
+        let mob = mobs.get(id as usize).filter(|m| m.alive)?;
+        let max = (if mob.spec.health > 0.0 { mob.spec.health } else { 20.0 }) * if mob.spec.health_factor > 0.0 { mob.spec.health_factor } else { 1.0 };
+        Some(MobState { pos: mob.pos, health: mob.health, max_health: max as f32 })
+    }
+    async fn move_mob(&self, id: MobId, to: [f64; 3]) {
+        if let Some(mob) = self.mobs.borrow_mut().get_mut(id as usize) {
+            mob.pos = to;
+        }
+    }
+    fn remove_mob(&self, id: MobId) {
+        if let Some(mob) = self.mobs.borrow_mut().get_mut(id as usize) {
+            mob.alive = false;
+        }
+    }
+    fn aim_mob(&self, id: MobId, at: &PlayerId) {
+        if let Some(mob) = self.mobs.borrow_mut().get_mut(id as usize) {
+            mob.target.get_or_insert_with(|| at.clone());
+        }
+    }
+    fn clear_spawned_mobs(&self, _center: BlockPos, _radius: i32) {
+        self.mobs.borrow_mut().iter_mut().for_each(|m| m.alive = false);
+    }
+    async fn drop_item(&self, _at: [f64; 3], item: &str, count: u32) {
+        self.drops.borrow_mut().push(format!("{count} {item}"));
+    }
+    async fn strike_lightning(&self, _at: [f64; 3]) {
+        *self.lightning.borrow_mut() += 1;
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct FakePlayer {
+    pub id: &'static str,
+    pub messages: Rc<RefCell<Vec<String>>>,
+    pub at: Rc<RefCell<Option<(String, [f64; 3])>>>,
+    /// Holds admin permissions.
+    pub admin: bool,
+    pub console: bool,
+    /// Client language; empty means the default.
+    pub language: &'static str,
+    pub game_mode: Rc<RefCell<String>>,
+    pub dead: Rc<RefCell<bool>>,
+}
+
+impl FakePlayer {
+    pub fn named(id: &'static str) -> Self {
+        Self { id, ..Default::default() }
+    }
+    /// The last thing the player was told, without colours.
+    pub fn last_message(&self) -> String {
+        self.messages.borrow().last().map(|m| text::to_plain(m)).unwrap_or_default()
+    }
+    /// Everything the player has been told, without colours.
+    pub fn heard(&self) -> String {
+        self.messages.borrow().iter().map(|m| text::to_plain(m)).collect::<Vec<_>>().join("\n")
+    }
+}
+
+impl PlayerHandle for FakePlayer {
+    fn is_player(&self) -> bool {
+        !self.console
+    }
+    async fn has_permission(&self, node: &str) -> bool {
+        self.admin || !node.contains(".admin")
+    }
+    async fn set_game_mode(&self, mode: &str) {
+        *self.game_mode.borrow_mut() = mode.to_string();
+    }
+    fn game_mode(&self) -> String {
+        let mode = self.game_mode.borrow();
+        if mode.is_empty() { "SURVIVAL".into() } else { mode.clone() }
+    }
+    fn is_dead(&self) -> bool {
+        *self.dead.borrow()
+    }
+    fn locale(&self) -> String {
+        if self.language.is_empty() { "en_us".into() } else { self.language.into() }
+    }
+    fn id(&self) -> PlayerId {
+        PlayerId(self.id.into())
+    }
+    fn name(&self) -> String {
+        self.id.into()
+    }
+    fn send_message(&self, message: &str) {
+        self.messages.borrow_mut().push(message.into());
+    }
+    fn position(&self) -> [f64; 3] {
+        self.at.borrow().as_ref().map_or([0.0; 3], |at| at.1)
+    }
+    fn world(&self) -> String {
+        self.at.borrow().as_ref().map_or_else(|| "world".into(), |at| at.0.clone())
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct FakePlatform {
+    pub world: Option<FakeWorld>,
+    pub online: Rc<RefCell<Vec<FakePlayer>>>,
+    pub tasks: Rc<RefCell<Vec<Task<FakePlatform>>>>,
+    /// Server commands run, as `who: command`, and errors logged.
+    pub commands: Rc<RefCell<Vec<String>>>,
+    /// Bars on show, by key: title, progress and who sees them.
+    pub bars: Rc<RefCell<HashMap<String, (String, f32, Vec<PlayerId>)>>>,
+}
+
+impl FakePlatform {
+    pub fn with_world(world: FakeWorld) -> Self {
+        Self { world: Some(world), ..Default::default() }
+    }
+
+    pub fn join(&self, id: &'static str) -> FakePlayer {
+        let player = FakePlayer::named(id);
+        self.online.borrow_mut().push(player.clone());
+        player
+    }
+
+    /// Plays server ticks until no scheduled work is left. Requested chunks arrive at the
+    /// start of each tick, between callbacks, as on the real server.
+    pub fn run_ticks(&self) -> u32 {
+        let mut ticks = 0;
+        loop {
+            if let Some(world) = self.world.as_ref().filter(|w| !w.never_loads) {
+                let requested = world.requested.borrow().clone();
+                world.loaded.borrow_mut().extend(requested);
+            }
+            let due = std::mem::take(&mut *self.tasks.borrow_mut());
+            if due.is_empty() {
+                return ticks;
+            }
+            for task in due {
+                block_on(task(self.clone()));
+            }
+            ticks += 1;
+            assert!(ticks < 1000, "scheduled work never finished");
+        }
+    }
+}
+
+impl Platform for FakePlatform {
+    type World = FakeWorld;
+    type Player = FakePlayer;
+    fn world(&self, _name: &str) -> Option<FakeWorld> {
+        self.world.clone()
+    }
+    fn player(&self, id: &PlayerId) -> Option<FakePlayer> {
+        self.online.borrow().iter().find(|p| p.id == id.0).cloned()
+    }
+    fn player_by_name(&self, name: &str) -> Option<FakePlayer> {
+        self.online.borrow().iter().find(|p| p.id.eq_ignore_ascii_case(name)).cloned()
+    }
+    async fn show_bar(&self, key: &str, title: &str, progress: f32, viewers: &[PlayerId]) {
+        self.bars.borrow_mut().insert(key.to_string(), (title.to_string(), progress, viewers.to_vec()));
+    }
+    async fn remove_bar(&self, key: &str) {
+        self.bars.borrow_mut().remove(key);
+    }
+    async fn run_command(&self, by: Option<&FakePlayer>, command: &str) -> bool {
+        self.commands.borrow_mut().push(format!("{}: {command}", by.map_or("console", |p| p.id)));
+        !command.contains("nonsense")
+    }
+    fn log(&self, error: bool, message: &str) {
+        self.commands.borrow_mut().push(format!("{} {message}", if error { "ERROR" } else { "LOG" }));
+    }
+    fn online_players(&self) -> Vec<FakePlayer> {
+        self.online.borrow().clone()
+    }
+    async fn teleport(&self, player: &FakePlayer, world: &str, pos: [f64; 3]) -> Result<(), PlatformError> {
+        *player.at.borrow_mut() = Some((world.into(), pos));
+        Ok(())
+    }
+    fn now_ms(&self) -> u64 {
+        1_800_000_000_000
+    }
+    fn run_later(&self, ticks: u64, task: Task<Self>) {
+        // Long waits (retrying something seconds later) are outside what a test plays through.
+        if ticks < 100 {
+            self.tasks.borrow_mut().push(task);
+        }
+    }
+}

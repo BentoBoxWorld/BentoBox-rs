@@ -8,10 +8,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use bentobox_core::storage::{self, Storage};
-use bentobox_core::{Completes, Effect, 
-    BentoBox, CommandCall, CommandSpec, Fail, Platform, PlayerHandle, Root, BlockPos, BreakOutcome, Env, GameMode, Island, PlatformError, Replacement, WorldAccess, WorldSettings,
+use bentobox_core::{
+    BentoBox, BlockPos, BossSpec, BreakOutcome, CommandCall, CommandSpec, Completes, Effect, Env, Fail, GameMode, Island, MobSpec,
+    Platform, PlatformError, PlayerHandle, PlayerId, Replacement, Root, WorldAccess, WorldSettings,
 };
-use phases::{Entry, Phase, Phases, Requirement};
+use phases::{Entry, Finale, Phase, Phases, Requirement};
 use serde::{Deserialize, Serialize};
 
 const TABLE: &str = "OneBlockIslands";
@@ -34,6 +35,9 @@ pub struct Config {
     pub magic_block_particle: String,
     /// Particles that fly off the magic block when a player hits it. Empty for none.
     pub magic_block_hit_particle: String,
+    /// A phase whose file has a finale ends with a boss that must be defeated before the
+    /// magic block moves on. False turns all finales off.
+    pub phase_finales: bool,
     pub world: WorldSettings,
 }
 
@@ -46,6 +50,7 @@ impl Default for Config {
             mob_warning: 5,
             magic_block_particle: "minecraft:enchant".into(),
             magic_block_hit_particle: "minecraft:electric_spark".into(),
+            phase_finales: true,
             world: WorldSettings {
                 friendly_name: "OneBlock".into(),
                 world_name: "oneblock_world".into(),
@@ -76,6 +81,18 @@ fn biome(center: BlockPos, biome: Option<&String>) -> Option<Effect> {
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
+
+/// How a boss's health grows with the players on the island (half again for each one after
+/// the first, up to four) and shrinks with fights lost (a tenth each, down to half), as in
+/// Java AOneBlock.
+fn health_factor(players: usize, fails: u32) -> f64 {
+    let extra = players.clamp(1, 4) - 1;
+    let mercy = (1.0 - 0.1 * f64::from(fails)).max(0.5);
+    (1.0 + 0.5 * extra as f64) * mercy
+}
+
+/// How many blocks from the end of a phase the bell tolls for its boss.
+const BELL_AT: u64 = 5;
 
 /// How many blocks ahead random blocks are picked, as in Java AOneBlock.
 const MAX_LOOK_AHEAD: usize = 5;
@@ -113,6 +130,15 @@ pub struct OneBlockIsland {
     /// When the island last changed phase, in milliseconds since the Unix epoch.
     #[serde(default)]
     pub last_phase_change_time: u64,
+    /// The phase whose boss stands between the island and the next phase. Empty for none.
+    #[serde(default)]
+    pub finale_pending: String,
+    /// Fights lost against the pending boss. Each makes the next one easier.
+    #[serde(default)]
+    pub finale_fails: u32,
+    /// The phases whose boss the island has beaten at least once.
+    #[serde(default)]
+    pub defeated_finales: std::collections::BTreeSet<String>,
 }
 
 pub struct OneBlock {
@@ -185,6 +211,8 @@ impl OneBlock {
             record.block_number = self.phases.wrap(block_number);
             record.lifetime = lifetime.unwrap_or(record.lifetime);
             record.phase_name = self.phases.locate(record.block_number).0.name.clone();
+            record.finale_fails = 0;
+            self.arm(record);
             record.clone()
         };
         let _ = storage::save(&*self.storage, TABLE, &record.unique_id, &record);
@@ -197,6 +225,71 @@ impl OneBlock {
         [f64::from(center.x) + offset[0], f64::from(center.y) + offset[1], f64::from(center.z) + offset[2]]
     }
 
+    /// If the island is on the last block of a phase that has a boss, the boss is next.
+    fn arm(&self, record: &mut OneBlockIsland) {
+        let here = self.phases.locate(record.block_number).0;
+        let next = self.phases.locate(self.phases.wrap(record.block_number + 1)).0;
+        let armed = self.config.phase_finales && here.finale.is_some() && next.name != here.name;
+        record.finale_pending = if armed { here.name.clone() } else { String::new() };
+    }
+
+    /// The boss the island must beat before it can leave its phase.
+    fn pending_finale(&self, record: &OneBlockIsland) -> Option<&Finale> {
+        if !self.config.phase_finales || record.finale_pending.is_empty() || record.finale_pending != record.phase_name {
+            return None;
+        }
+        self.phases.phases.iter().find(|p| p.name == record.finale_pending)?.finale.as_ref()
+    }
+
+    /// Changes an island's record and saves it.
+    fn update(&self, island_id: &str, change: impl FnOnce(&mut OneBlockIsland)) {
+        let record = {
+            let mut islands = self.islands.lock().unwrap();
+            let Some(record) = islands.get_mut(island_id) else { return };
+            change(record);
+            record.clone()
+        };
+        let _ = storage::save(&*self.storage, TABLE, &record.unique_id, &record);
+    }
+
+    /// The boss fight that ends a phase, for the framework to run.
+    fn boss_spec(&self, island: &Island, record: &OneBlockIsland, finale: &Finale, players: usize) -> BossSpec {
+        let center = island.center;
+        BossSpec {
+            tag: record.finale_pending.clone(),
+            boss: MobSpec {
+                kind: finale.boss.clone(),
+                name: finale.name.clone(),
+                health: finale.health,
+                health_factor: health_factor(players, record.finale_fails),
+                scale: finale.scale,
+                damage: finale.damage,
+                speed: finale.speed,
+            },
+            minions: finale.minions.clone(),
+            home: [f64::from(center.x) + 0.5, f64::from(center.y) + 1.0, f64::from(center.z) + 0.5],
+            void_respawn: finale.void_respawn,
+            start_message: "aoneblock.finale.start".into(),
+            defeated_message: "aoneblock.finale.defeated".into(),
+            retreat_message: "aoneblock.finale.retreat".into(),
+        }
+    }
+
+    /// Fills in the placeholders OneBlock knows in a phase's commands. The framework fills
+    /// in `[player]` and `[owner]`.
+    fn fill_commands(island: &Island, commands: &[String], phase: &str, blocks: u64) -> Vec<String> {
+        let fill = |c: &String| {
+            c.replace("[island]", island.name.as_deref().unwrap_or(""))
+                .replace("[phase]", phase)
+                .replace("[blocks]", &blocks.to_string())
+                // No Level, Bank or economy to ask yet.
+                .replace("[level]", "0")
+                .replace("[bank-balance]", "0.0")
+                .replace("[eco-balance]", "0.0")
+        };
+        commands.iter().map(fill).collect()
+    }
+
     fn hologram(&self, center: BlockPos, text: &str) -> Option<Effect> {
         let ticks = (self.config.hologram_duration > 0).then(|| self.config.hologram_duration * 20);
         (self.config.holograms && !text.trim().is_empty())
@@ -207,18 +300,7 @@ impl OneBlock {
     /// for `new`, with the placeholders OneBlock knows filled in. The framework fills in
     /// `[player]` and `[owner]`.
     fn phase_commands(&self, island: &Island, old: &str, new: &Phase, first_time: bool) -> Vec<Effect> {
-        let fill = |commands: &[String], phase: &str| -> Vec<String> {
-            let fill = |c: &String| {
-                c.replace("[island]", island.name.as_deref().unwrap_or(""))
-                    .replace("[phase]", phase)
-                    .replace("[blocks]", &new.start.to_string())
-                    // No Level, Bank or economy to ask yet.
-                    .replace("[level]", "0")
-                    .replace("[bank-balance]", "0.0")
-                    .replace("[eco-balance]", "0.0")
-            };
-            commands.iter().map(fill).collect()
-        };
+        let fill = |commands: &[String], phase: &str| Self::fill_commands(island, commands, phase, new.start);
         let effect = |commands: Vec<String>, what: String| Effect::Commands { owner: island.owner.clone(), commands, what };
         let mut effects = Vec::new();
         if let Some(old) = self.phases.phases.iter().find(|p| p.name == old) {
@@ -261,6 +343,19 @@ impl OneBlock {
             }
         }
         out.effects.extend(selection.phase.holograms.get(&selection.position).and_then(|text| self.hologram(center, text)));
+        // The last blocks before a boss are forewarned by a heartbeat that rises in pitch,
+        // then a bell.
+        let to_go = selection.phase.length.saturating_sub(selection.position);
+        if let Some(finale) = selection.phase.finale.as_ref().filter(|f| self.config.phase_finales && (1..=f.warning).contains(&to_go)) {
+            let nearness = 1.0 - to_go as f32 / finale.warning as f32;
+            let above = [block[0], block[1] + 0.5, block[2]];
+            out.effects.push(Effect::Sound { at: block, sound: "minecraft:entity.warden.heartbeat".into(), volume: 2.0, pitch: 0.5 + 1.5 * nearness });
+            let count = 5 + (20.0 * nearness).round() as u32;
+            out.effects.push(Effect::Particles { at: above, particle: "minecraft:raid_omen".into(), count, spread: [0.5, 0.2, 0.5], speed: 0.0 });
+            if to_go == BELL_AT.min(finale.warning) {
+                out.effects.push(Effect::Sound { at: block, sound: "minecraft:block.bell.resonate".into(), volume: 2.0, pitch: 0.8 });
+            }
+        }
         if selection.position == 0 {
             out.title = Some(format!("&a{}", selection.phase.name));
             out.effects.extend(biome(center, selection.phase.biome.as_ref()));
@@ -408,14 +503,45 @@ impl GameMode for OneBlock {
         self.phases.warnings.clone()
     }
 
-    async fn may_break<U: PlayerHandle>(&self, bentobox: &BentoBox<Self>, island: &Island, pos: BlockPos, player: Option<&U>) -> Result<(), String> {
+    async fn may_break<P: Platform, U: PlayerHandle>(
+        &self,
+        bentobox: &Arc<BentoBox<Self>>,
+        platform: &P,
+        island: &Island,
+        pos: BlockPos,
+        player: Option<&U>,
+    ) -> Result<(), String> {
         if pos != island.center {
             return Ok(());
         }
         // Is the next block the start of a phase the island is not in yet?
         let record = self.islands.lock().unwrap().get(&island.unique_id).cloned().unwrap_or_default();
         let phase = self.phases.locate(self.phases.wrap(record.block_number + 1)).0;
-        if phase.name == record.phase_name || phase.requirements.is_empty() {
+        if phase.name == record.phase_name {
+            return Ok(());
+        }
+        // The old phase's boss, if it has one, must be defeated first.
+        if let Some(finale) = self.pending_finale(&record) {
+            let waive = |this: &Self| this.update(&island.unique_id, |r| (r.finale_pending, r.finale_fails) = (String::new(), 0));
+            if platform.world(&island.world).is_some_and(|w| w.is_peaceful()) {
+                // No boss can exist in a peaceful world.
+                waive(self);
+            } else if let Some(name) = bentobox.boss_on(&island.unique_id) {
+                let language = player.map_or_else(|| bentobox_core::locale::DEFAULT_LANGUAGE.to_string(), PlayerHandle::locale);
+                return Err(bentobox.tr(&language, "aoneblock.finale.defeat-boss", &[("name", &name)]));
+            } else {
+                // Only a player can summon the boss.
+                let Some(player) = player else { return Err(String::new()) };
+                let players = bentobox.fighters(platform, island).len();
+                let spec = self.boss_spec(island, &record, finale, players);
+                if bentobox.start_boss(platform, island, spec, Some(&player.id())).await {
+                    return Err(String::new());
+                }
+                // A boss that cannot be made does not hold the island back.
+                waive(self);
+            }
+        }
+        if phase.requirements.is_empty() {
             return Ok(());
         }
         // As in Java AOneBlock, only a player can meet requirements.
@@ -439,6 +565,40 @@ impl GameMode for OneBlock {
         Ok(())
     }
 
+    fn on_boss_defeated(&self, _bentobox: &BentoBox<Self>, island: &Island, tag: &str, _killer: Option<&PlayerId>) -> Vec<Effect> {
+        let mut first_time = false;
+        self.update(&island.unique_id, |record| {
+            first_time = record.defeated_finales.insert(tag.to_string());
+            (record.finale_pending, record.finale_fails) = (String::new(), 0);
+        });
+        let Some(phase) = self.phases.phases.iter().find(|p| p.name == tag) else { return Vec::new() };
+        let Some(finale) = &phase.finale else { return Vec::new() };
+        let center = island.center;
+        let top = [f64::from(center.x) + 0.5, f64::from(center.y) + 1.0, f64::from(center.z) + 0.5];
+        let mut effects: Vec<Effect> =
+            finale.drops.iter().map(|(item, count)| Effect::Drop { at: top, item: item.clone(), count: *count }).collect();
+        effects.push(Effect::Sound { at: top, sound: "minecraft:ui.toast.challenge_complete".into(), volume: 2.0, pitch: 1.0 });
+        effects.push(Effect::Particles { at: top, particle: "minecraft:totem_of_undying".into(), count: 80, spread: [0.5, 1.0, 0.5], speed: 0.4 });
+        let mut run = |commands: &[String], what: String| {
+            if !commands.is_empty() {
+                let commands = Self::fill_commands(island, commands, tag, phase.start);
+                effects.push(Effect::Commands { owner: island.owner.clone(), commands, what });
+            }
+        };
+        run(&finale.commands, format!("defeating the boss of {tag}"));
+        if first_time {
+            run(&finale.first_time_commands, format!("first time defeating the boss of {tag}"));
+        }
+        effects
+    }
+
+    fn on_boss_retreated(&self, island: &Island, _tag: &str, player_died: bool) {
+        // Each lost fight makes the next one easier.
+        if player_died {
+            self.update(&island.unique_id, |record| record.finale_fails += 1);
+        }
+    }
+
     fn on_block_break(&self, island: &Island, pos: BlockPos) -> BreakOutcome {
         if pos != island.center {
             return BreakOutcome::Allow;
@@ -459,6 +619,8 @@ impl GameMode for OneBlock {
                 record.phase_name = phase.name.clone();
                 record.last_phase_change_time = now_ms();
             }
+            // If that was the last block of the phase, its boss is next.
+            self.arm(record);
             record.clone()
         };
         // A failed save only loses the count for this one block; the game goes on.
@@ -471,7 +633,8 @@ impl GameMode for OneBlock {
 
 #[cfg(test)]
 mod tests {
-    use bentobox_core::{MemoryStorage, PlayerId, RanksManager};
+    use bentobox_core::testing::{FakePlatform, FakePlayer, FakeWorld, block_on};
+    use bentobox_core::{Hurt, MemoryStorage, PlayerId, RanksManager};
 
     use super::*;
 
@@ -672,17 +835,14 @@ mod tests {
         let ob = oneblock(storage.clone());
         let mut phases = ob.phases.phases.clone();
         phases[1].requirements = vec![Requirement::Permission("ready.for.battle".into()), Requirement::Cooldown(60)];
-        let config = Config::default();
+        // Plains ends with a boss, which is another test's business.
+        let config = Config { phase_finales: false, ..Default::default() };
         let ob = OneBlock::new(config, Phases { phases, ..ob.phases }, storage.clone(), 1).unwrap();
-        // Loading writes the phase and locale files, so give it a folder to throw away.
-        let data_dir = std::env::temp_dir().join(format!("bentobox-oneblock-test-{}", std::process::id()));
-        let env = Env { data_dir: data_dir.clone(), storage, minecraft_version: "26.4".into() };
-        let bentobox = BentoBox::<OneBlock>::load(&env).unwrap();
-        let _ = std::fs::remove_dir_all(&data_dir);
+        let (bentobox, platform, _alice, _) = loaded("requirements");
         let island = island();
         let last_of_first = ob.phases.phases[1].start - 1;
         let may = |ob: &OneBlock, player: Option<&Tester>| {
-            let result = pollster(ob.may_break(&bentobox, &island, island.center, player));
+            let result = block_on(ob.may_break(&bentobox, &platform, &island, island.center, player));
             result.map_err(|m| bentobox_core::text::to_plain(&m))
         };
 
@@ -701,17 +861,120 @@ mod tests {
         ob.islands.lock().unwrap().get_mut(&island.unique_id).unwrap().last_phase_change_time = now_ms() - 61_000;
         assert_eq!(may(&ob, Some(&ready)), Ok(()));
         // Other blocks are never held.
-        assert_eq!(pollster(ob.may_break(&bentobox, &island, BlockPos::new(3, 120, 3), None::<&Tester>)), Ok(()));
+        assert_eq!(block_on(ob.may_break(&bentobox, &platform, &island, BlockPos::new(3, 120, 3), None::<&Tester>)), Ok(()));
     }
 
-    /// Runs a future that never has to wait.
-    fn pollster<F: std::future::Future>(future: F) -> F::Output {
-        let mut future = std::pin::pin!(future);
-        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-        match future.as_mut().poll(&mut context) {
-            std::task::Poll::Ready(output) => output,
-            std::task::Poll::Pending => panic!("the future waited"),
+    /// OneBlock loaded into the framework with its shipped phases, a fake server, and a
+    /// player who has made an island and stands on it.
+    fn loaded(test: &str) -> (Arc<BentoBox<OneBlock>>, FakePlatform, FakePlayer, Island) {
+        // Loading writes the phase and locale files, so give it a folder to throw away.
+        let data_dir = std::env::temp_dir().join(format!("bentobox-oneblock-test-{}-{test}", std::process::id()));
+        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let bentobox = Arc::new(BentoBox::<OneBlock>::load(&env).unwrap());
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let platform = FakePlatform::with_world(FakeWorld::default());
+        let alice = platform.join("alice");
+        bentobox.island_command(&platform, &alice);
+        platform.run_ticks();
+        let island = bentobox.own_island(&alice.id()).ok().unwrap();
+        (bentobox, platform, alice, island)
+    }
+
+    /// Mines the magic block as a player would: asks first, then breaks.
+    fn mine(bb: &Arc<BentoBox<OneBlock>>, platform: &FakePlatform, player: &FakePlayer, island: &Island) -> Result<Replacement, String> {
+        block_on(bb.may_break(platform, &island.world, island.center, Some(player))).map_err(|m| bentobox_core::text::to_plain(&m))?;
+        match bb.block_break(&island.world, island.center) {
+            BreakOutcome::Replace(r) => Ok(r),
+            other => panic!("expected a replacement, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_phase_with_a_finale_ends_with_a_boss_that_must_be_beaten() {
+        let (bb, platform, alice, island) = loaded("finale");
+        let world = platform.world.clone().unwrap();
+        let id = &island.unique_id;
+        let last_of_plains = bb.game_mode.phases.phases[1].start - 1;
+        let record = || bb.game_mode.islands.lock().unwrap()[id].clone();
+        let sounds = |r: &Replacement| -> Vec<String> {
+            r.effects.iter().filter_map(|e| if let Effect::Sound { sound, .. } = e { Some(sound.clone()) } else { None }).collect()
+        };
+
+        // The last blocks are forewarned by a heartbeat, and a bell five from the end.
+        bb.game_mode.set_count(id, last_of_plains - 25, None);
+        assert!(!sounds(&mine(&bb, &platform, &alice, &island).unwrap()).iter().any(|s| s.contains("heartbeat")));
+        bb.game_mode.set_count(id, last_of_plains - 5, None);
+        let heard = sounds(&mine(&bb, &platform, &alice, &island).unwrap());
+        assert!(heard.iter().any(|s| s.contains("warden.heartbeat")) && heard.iter().any(|s| s.contains("bell")), "{heard:?}");
+
+        // Mining the last block arms the boss; the next hit summons it instead of mining.
+        bb.game_mode.set_count(id, last_of_plains - 1, None);
+        mine(&bb, &platform, &alice, &island).unwrap();
+        assert_eq!(record().finale_pending, "Plains");
+        assert_eq!(mine(&bb, &platform, &alice, &island), Err(String::new()));
+        let mobs = world.mobs.borrow().clone();
+        assert_eq!(mobs.len(), 3, "the boss and two zombies");
+        assert!(mobs[0].boss && mobs[0].spec.kind == "minecraft:giant" && mobs[0].health == 100.0, "{:?}", mobs[0]);
+        assert_eq!(mobs[0].target, Some(alice.id()));
+        assert_eq!(mobs[0].pos, [0.5, f64::from(island.center.y) + 1.0, 0.5]);
+        assert!(alice.heard().contains("The Colossus rises from the magic block!"), "{}", alice.heard());
+        assert_eq!(platform.bars.borrow().values().next().unwrap().2, vec![alice.id()]);
+        assert_eq!(*world.lightning.borrow(), 1);
+        // The block stays sealed, and only players can hurt the boss.
+        assert_eq!(mine(&bb, &platform, &alice, &island), Err("The magic block is sealed until The Colossus is defeated!".into()));
+        assert_eq!(record().block_number, last_of_plains);
+        assert!(bb.boss_hurt(&platform, 0, Hurt::Other));
+        assert!(!bb.boss_hurt(&platform, 0, Hurt::Player(alice.id())));
+        // A boss that wanders off the island is brought back, and the bar follows its health.
+        world.mobs.borrow_mut()[0].pos = [900.0, 100.0, 0.0];
+        world.mobs.borrow_mut()[0].health = 25.0;
+        block_on(bb.tick_bosses(&platform));
+        assert_eq!(world.mobs.borrow()[0].pos[0], 0.5);
+        assert_eq!(platform.bars.borrow().values().next().unwrap().1, 0.25);
+
+        // Killing it drops the loot, clears the minions and opens the next phase.
+        world.mobs.borrow_mut()[0].alive = false;
+        bb.mob_died(&platform, 0);
+        platform.run_ticks();
+        assert_eq!(*world.drops.borrow(), ["8 minecraft:iron_ingot", "8 minecraft:bread"]);
+        assert!(world.mobs.borrow().iter().all(|m| !m.alive));
+        assert!(platform.bars.borrow().is_empty());
+        assert!(alice.last_message().contains("The Colossus has been defeated!"), "{}", alice.last_message());
+        assert!(record().defeated_finales.contains("Plains") && record().finale_pending.is_empty());
+        mine(&bb, &platform, &alice, &island).unwrap();
+        assert_eq!(record().phase_name, "Underground");
+    }
+
+    #[test]
+    fn a_boss_leaves_when_nobody_is_left_and_is_weaker_next_time() {
+        let (bb, platform, alice, island) = loaded("retreat");
+        let world = platform.world.clone().unwrap();
+        let id = &island.unique_id;
+        bb.game_mode.set_count(id, bb.game_mode.phases.phases[1].start - 1, None);
+        assert_eq!(mine(&bb, &platform, &alice, &island), Err(String::new()));
+        // Alice dies and respawns elsewhere; ten seconds later the boss gives up.
+        bb.player_died(&island.world, alice.position());
+        *alice.at.borrow_mut() = Some(("world".into(), [0.0, 64.0, 0.0]));
+        for _ in 0..19 {
+            block_on(bb.tick_bosses(&platform));
+        }
+        assert!(bb.boss_on(id).is_some());
+        block_on(bb.tick_bosses(&platform));
+        assert!(bb.boss_on(id).is_none() && world.mobs.borrow().iter().all(|m| !m.alive));
+        assert_eq!(bb.game_mode.islands.lock().unwrap()[id].finale_fails, 1);
+        // Back on the island, hitting the block summons it again, a tenth weaker, and
+        // stronger for a second player.
+        *alice.at.borrow_mut() = Some((island.world.clone(), [0.5, 121.0, 0.5]));
+        let bob = platform.join("bob");
+        *bob.at.borrow_mut() = Some((island.world.clone(), [3.5, 121.0, 0.5]));
+        assert_eq!(mine(&bb, &platform, &alice, &island), Err(String::new()));
+        assert_eq!(world.mobs.borrow().last().map(|m| m.spec.kind.clone()), Some("minecraft:zombie".into()));
+        let boss = world.mobs.borrow().iter().rfind(|m| m.boss).cloned().unwrap();
+        assert_eq!(boss.health, 135.0, "100 x 1.5 for two players x 0.9 for one lost fight");
+        // In a peaceful world there is no boss to beat.
+        block_on(bb.stop_boss(&platform, id));
+        let peaceful = FakePlatform { world: Some(FakeWorld { peaceful: true, ..world.clone() }), ..platform.clone() };
+        assert!(mine(&bb, &peaceful, &alice, &island).is_ok());
     }
 
     #[test]

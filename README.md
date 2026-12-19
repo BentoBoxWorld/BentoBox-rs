@@ -32,6 +32,8 @@ commands do not exist yet.
 
 - The magic block is marked by glyphs drifting into it and sparks when it is hit.
 - Phase requirements: permission and cooldown.
+- Phase finales: the boss that must be beaten before the next phase, with its health bar,
+  minions, drops and commands, and the heartbeat and bell that warn of it.
 - Phase start and end commands, with Java's placeholders and `[SUDO]`.
 - Phase holograms and biomes, a welcome hologram on a new island, and warning sounds
   before hostile mobs appear.
@@ -40,7 +42,7 @@ commands do not exist yet.
 
 ## Not done yet
 
-Phase finales; the level, bank and economy phase requirements; the
+MythicMobs bosses in finales; a finale boss can still change blocks (creepers, withers); the level, bank and economy phase requirements; the
 settings panel;
 most admin commands.
 
@@ -74,9 +76,18 @@ What it needs is offered by the framework, the same way for every game mode:
   `bentobox.tell(user, key, vars)`. MiniMessage, per-player language.
 - **World effects**: hooks such as `on_block_break`, `on_block_damage`, `on_island_created`
   and `on_island_ambient` return
-  `Effect`s (`Hologram`, `RemoveHologram`, `Sound`, `Particles`, `Biome`, `Commands`) and the framework carries them out.
+  `Effect`s (`Hologram`, `RemoveHologram`, `Sound`, `Particles`, `Biome`, `Commands`, `Drop`,
+  `Lightning`) and the framework carries them out.
   The same services can be called directly: `bentobox.show_hologram(..)`,
   `set_biome_around(..)`.
+- **Refusing a break**: `may_break` can stop a block being broken and say why, after asking
+  the player's permissions or starting something.
+- **Boss fights**: `bentobox.start_boss(..)` with a `BossSpec` runs a fight on an island: the
+  boss and its minions, a health bar for the players there, only players able to hurt it,
+  the boss brought back if it leaves, and gone when nobody is left. `on_boss_defeated` and
+  `on_boss_retreated` say how it ended.
+- **Tests**: `bentobox_core::testing` (feature `testing`) has a fake server, world and
+  players that remember what was done to them, so a game mode can be tested natively.
 - **Storage**: `storage::save/load` keep any serde type as JSON by table and id.
 - **Config**: `load_config` reads a TOML file over the type's defaults.
 

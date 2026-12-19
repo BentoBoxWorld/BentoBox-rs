@@ -35,6 +35,10 @@ pub enum Effect {
     Commands { owner: Option<PlayerId>, commands: Vec<String>, what: String },
     /// Sets the biome in the cube reaching `radius` blocks from `center` in every direction.
     Biome { center: BlockPos, radius: i32, biome: String },
+    /// Items dropped on the ground.
+    Drop { at: [f64; 3], item: String, count: u32 },
+    /// A lightning flash that harms nothing.
+    Lightning { at: [f64; 3] },
 }
 
 /// The server console as the sender of a command. What it is told goes to the log.
@@ -102,6 +106,16 @@ impl<G: GameMode> BentoBox<G> {
                 Effect::Particles { at, particle, count, spread, speed } => {
                     if let Some(world) = platform.world(world) {
                         world.spawn_particles(at, &particle, count, spread, speed);
+                    }
+                }
+                Effect::Drop { at, item, count } => {
+                    if let Some(world) = platform.world(world) {
+                        world.drop_item(at, &item, count).await;
+                    }
+                }
+                Effect::Lightning { at } => {
+                    if let Some(world) = platform.world(world) {
+                        world.strike_lightning(at).await;
                     }
                 }
                 Effect::Biome { center, radius, biome } => {

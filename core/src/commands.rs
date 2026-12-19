@@ -571,6 +571,7 @@ impl<G: GameMode> BentoBox<G> {
 
     /// Removes an island for good: the game mode's part, its record, then everything built on it.
     async fn remove_island<P: Platform>(self: &Arc<Self>, platform: &P, island: &Island) -> Result<(), Fail> {
+        self.stop_boss(platform, &island.unique_id).await;
         if let Some(world) = platform.world(&island.world) {
             self.game_mode.remove_island(&world, island).await;
         }

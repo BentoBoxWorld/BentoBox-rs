@@ -11,7 +11,7 @@ use crate::effects::Effect;
 use crate::commands::{CommandCall, CommandSpec, Fail, Root};
 use crate::platform::{Platform, PlayerHandle};
 use crate::storage::Storage;
-use crate::types::BlockPos;
+use crate::types::{BlockPos, PlayerId};
 
 /// The world settings every game mode has. Names follow Java BentoBox's config.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -185,15 +185,28 @@ pub trait GameMode: Send + Sync + Sized + 'static {
     /// Called before [`on_block_break`](Self::on_block_break), with whoever is breaking
     /// the block if it is a player. Return `Err` with a message for the player, already in
     /// their language, to stop the break; the message may be empty.
-    async fn may_break<U: PlayerHandle>(
+    async fn may_break<P: Platform, U: PlayerHandle>(
         &self,
-        _bentobox: &BentoBox<Self>,
+        _bentobox: &Arc<BentoBox<Self>>,
+        _platform: &P,
         _island: &Island,
         _pos: BlockPos,
         _player: Option<&U>,
     ) -> Result<(), String> {
         Ok(())
     }
+
+    /// Called when the boss of a fight started with [`BentoBox::start_boss`] has been
+    /// killed. `tag` is the fight's [`BossSpec::tag`](crate::BossSpec::tag) and `killer`
+    /// the player who last hit the boss. The effects are carried out for the killer, or
+    /// the island's owner when there is none.
+    fn on_boss_defeated(&self, _bentobox: &BentoBox<Self>, _island: &Island, _tag: &str, _killer: Option<&PlayerId>) -> Vec<Effect> {
+        Vec::new()
+    }
+
+    /// Called when a boss has left without being beaten, because nobody was left to fight
+    /// it or it disappeared. `player_died` is true if it killed someone first.
+    fn on_boss_retreated(&self, _island: &Island, _tag: &str, _player_died: bool) {}
 
     /// Called when a player starts to break a block on an island. Returns what to show.
     fn on_block_damage(&self, _island: &Island, _pos: BlockPos) -> Vec<Effect> {

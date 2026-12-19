@@ -7,6 +7,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use crate::bosses::{MobId, MobSpec, MobState};
 use crate::types::{BlockPos, PlayerId};
 
 /// An error reported by the server side.
@@ -73,6 +74,40 @@ pub trait WorldAccess {
 
     /// Sets the time of day in ticks (1000 is morning). Platforms without it do nothing.
     fn set_time_of_day(&self, _ticks: u64) {}
+
+    /// True if the world's difficulty is peaceful, where hostile mobs cannot exist.
+    fn is_peaceful(&self) -> bool {
+        false
+    }
+
+    /// Makes a mob and returns the server's number for it, or `None` if it could not be
+    /// made. `boss` marks the one a fight is about.
+    async fn spawn_mob(&self, _at: [f64; 3], _spec: &MobSpec, _boss: bool) -> Option<MobId> {
+        None
+    }
+
+    /// Where a mob made with [`spawn_mob`](Self::spawn_mob) is and how it is doing. `None`
+    /// once it is dead or gone.
+    fn mob(&self, _id: MobId) -> Option<MobState> {
+        None
+    }
+
+    async fn move_mob(&self, _id: MobId, _to: [f64; 3]) {}
+
+    fn remove_mob(&self, _id: MobId) {}
+
+    /// Sets a mob on a player, unless it is already after someone.
+    fn aim_mob(&self, _id: MobId, _at: &PlayerId) {}
+
+    /// Removes mobs made with [`spawn_mob`](Self::spawn_mob) that are still around
+    /// `center`, within `radius` blocks on x and z at any height.
+    fn clear_spawned_mobs(&self, _center: BlockPos, _radius: i32) {}
+
+    /// Drops `count` of an item on the ground, in as many stacks as it takes.
+    async fn drop_item(&self, _at: [f64; 3], _item: &str, _count: u32) {}
+
+    /// Shows a lightning flash that harms nothing.
+    async fn strike_lightning(&self, _at: [f64; 3]) {}
 }
 
 /// Whoever sent a command or is being talked to: usually an online player, sometimes the
@@ -92,6 +127,13 @@ pub trait PlayerHandle {
     /// Puts the player in a game mode: `SURVIVAL`, `CREATIVE`, `ADVENTURE` or `SPECTATOR`.
     /// Does nothing for the console or on platforms without it.
     async fn set_game_mode(&self, _mode: &str) {}
+    /// The player's game mode: SURVIVAL, CREATIVE, ADVENTURE or SPECTATOR.
+    fn game_mode(&self) -> String {
+        "SURVIVAL".into()
+    }
+    fn is_dead(&self) -> bool {
+        false
+    }
     fn id(&self) -> PlayerId;
     fn name(&self) -> String;
     /// Sends a chat message, written in MiniMessage (see [`crate::text`]).
@@ -130,6 +172,12 @@ pub trait Platform: Sized + 'static {
 
     /// The players who are online.
     fn online_players(&self) -> Vec<Self::Player>;
+
+    /// Shows a bar across the top of the screen to `viewers` and nobody else, making it if
+    /// need be. `key` names the bar, `title` is MiniMessage and `progress` runs 0 to 1.
+    async fn show_bar(&self, _key: &str, _title: &str, _progress: f32, _viewers: &[PlayerId]) {}
+
+    async fn remove_bar(&self, _key: &str) {}
 
     /// Milliseconds since the Unix epoch.
     fn now_ms(&self) -> u64;

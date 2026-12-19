@@ -4,6 +4,7 @@
 //! in [`platform`], which the adapter crate implements and tests replace with fakes.
 
 pub mod bentobox;
+pub mod bosses;
 pub mod commands;
 pub mod deletion;
 pub mod effects;
@@ -19,10 +20,13 @@ pub mod storage;
 pub mod text;
 pub mod types;
 
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 #[cfg(test)]
 mod tests;
 
 pub use bentobox::BentoBox;
+pub use bosses::{BOSS_TICKS, BossSpec, Hurt, MobId, MobSpec, MobState};
 pub use commands::{Action, CommandCall, CommandSpec, Completes, Fail, RankChange, Root};
 pub use effects::{Effect, set_biome_around};
 pub use flags::Flag;

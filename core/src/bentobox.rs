@@ -32,6 +32,7 @@ pub struct BentoBox<G: GameMode> {
     /// Holograms on show, by world and position, each with the number it was given, and
     /// the last number given out.
     pub(crate) holograms: Mutex<(HashMap<String, u64>, u64)>,
+    pub(crate) bosses: Mutex<crate::bosses::Bosses>,
     pub(crate) player_commands: CommandSpec,
     pub(crate) admin_commands: CommandSpec,
 }
@@ -102,6 +103,7 @@ impl<G: GameMode> BentoBox<G> {
             deletions: Mutex::new(deletions.into_iter().map(Into::into).collect()),
             deleting: Default::default(),
             holograms: Default::default(),
+            bosses: Default::default(),
             storage: storage.clone(),
             players: Mutex::new(players),
             invites: Mutex::new(HashMap::new()),
@@ -282,9 +284,9 @@ impl<G: GameMode> BentoBox<G> {
 
     /// Asks the game mode whether a block may be broken at all. See
     /// [`GameMode::may_break`]. Call before [`block_break`](Self::block_break).
-    pub async fn may_break<U: PlayerHandle>(&self, world: &str, pos: BlockPos, player: Option<&U>) -> Result<(), String> {
+    pub async fn may_break<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, world: &str, pos: BlockPos, player: Option<&U>) -> Result<(), String> {
         match self.island_at(world, pos) {
-            Some(island) => self.game_mode.may_break(self, &island, pos, player).await,
+            Some(island) => self.game_mode.may_break(self, platform, &island, pos, player).await,
             None => Ok(()),
         }
     }
