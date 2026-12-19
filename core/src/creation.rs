@@ -303,11 +303,17 @@ impl<G: GameMode> BentoBox<G> {
 
     /// Who an island's blueprints are pasted for: the owner's name, and the welcome sign's
     /// lines, which a game mode's locale files give as `<game mode>.sign.line0` to `line3`.
-    fn paste_for(&self, island: &Island, language: &str) -> PasteFor {
+    pub(crate) fn paste_for(&self, island: &Island, language: &str) -> PasteFor {
         let owner = island.owner.as_ref().map(|owner| self.name_of(owner)).unwrap_or_default();
         let line = |n: usize| {
             let key = format!("{}.sign.line{n}", self.game_mode.name().to_lowercase());
-            if self.locales.has(&key) { self.tr(language, &key, &[("name", &owner)]) } else { String::new() }
+            let text = if self.locales.has(&key) { self.tr(language, &key, &[("name", &owner)]) } else { String::new() };
+            match &island.owner {
+                Some(id) if text.contains('%') => {
+                    self.replace_placeholders_for(&crate::placeholders::Viewer::at(id, language, &island.world, island.center), &text)
+                }
+                _ => text,
+            }
         };
         PasteFor { welcome: [line(0), line(1), line(2), line(3)], owner }
     }

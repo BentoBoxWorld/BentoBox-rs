@@ -97,7 +97,10 @@ impl<G: GameMode> BentoBox<G> {
                         platform.log(true, &format!("Could not execute {what} command: {failed}"));
                     }
                 }
-                Effect::Hologram { at, text, ticks } => self.show_hologram(platform, world, at, &text, ticks).await,
+                Effect::Hologram { at, text, ticks } => {
+                    let text = self.fill_at(platform, player, world, at, text);
+                    self.show_hologram(platform, world, at, &text, ticks).await
+                }
                 Effect::RemoveHologram { at } => self.remove_hologram(platform, world, at),
                 Effect::Sound { at, sound, volume, pitch } => {
                     if let Some(world) = platform.world(world) {
@@ -200,6 +203,13 @@ impl<G: GameMode> BentoBox<G> {
         let mut failed = Vec::new();
         for command in commands {
             let mut command = command.replace("[player]", &player_name).replace("[owner]", &owner_name);
+            if command.contains('%') {
+                command = match (&online, player) {
+                    (Some(online), _) => self.replace_placeholders(online, &command),
+                    (None, Some(id)) => self.replace_placeholders_for(&crate::placeholders::Viewer::away(id, crate::locale::DEFAULT_LANGUAGE), &command),
+                    (None, None) => command,
+                };
+            }
             if command.contains("[level]") {
                 // The island's level, if an addon keeps one.
                 let island = owner.or(player).and_then(|id| self.own_island(id).ok());

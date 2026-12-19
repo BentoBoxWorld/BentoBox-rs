@@ -7,3 +7,6 @@ bentobox-rs:
   homes:
     default: 'default'
     cannot-delete-default: '<red>The default home cannot be deleted. Use sethome to move it.</red>'
+  placeholders:
+    parameters: '[player]'
+    description: 'list every placeholder with its value for you or for a player'

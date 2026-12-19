@@ -5,6 +5,8 @@
 //! An island is counted a few chunks at a time, over several ticks, one island after
 //! another. Other code asks for an island's level with `bentobox.request("level", island)`.
 
+mod placeholders;
+
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1012,6 +1014,14 @@ impl Addon for Level {
             "level" if self.enabled => Some(self.level_of(&island.unique_id).to_string()),
             _ => None,
         }
+    }
+
+    fn placeholders(&self) -> Vec<(String, String)> {
+        self.placeholder_list()
+    }
+
+    fn placeholder<G: GameMode>(&self, bentobox: &BentoBox<G>, name: &str, viewer: &bentobox_core::Viewer) -> Option<String> {
+        self.placeholder_value(bentobox, name, viewer)
     }
 }
 
