@@ -415,15 +415,29 @@ impl Platform for PumpkinPlatform {
     }
 }
 
-thread_local! {
-    /// The bars on show, by key, with who sees each and its title.
-    static BARS: RefCell<HashMap<String, (Rc<BossBar>, Vec<PlayerId>, String)>> = RefCell::new(HashMap::new());
+/// State the adapter keeps between calls from the server. The plugin runs on one thread,
+/// but each call from the server may be a task of its own, so this is a plain static
+/// rather than a thread-local.
+struct Shared<T>(std::sync::LazyLock<SharedCell<T>>);
+struct SharedCell<T>(RefCell<T>);
+// SAFETY: a WASM plugin has a single thread, and no borrow is held across an await.
+unsafe impl<T> Send for SharedCell<T> {}
+unsafe impl<T> Sync for SharedCell<T> {}
+
+impl<T: Default> Shared<T> {
+    const fn new() -> Self {
+        Self(std::sync::LazyLock::new(|| SharedCell(RefCell::new(T::default()))))
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&RefCell<T>) -> R) -> R {
+        f(&self.0.0)
+    }
 }
 
-thread_local! {
-    /// The menu each player has open: its inventory, title, rows and the items shown.
-    static MENUS: RefCell<HashMap<PlayerId, (Rc<Inventory>, String, u8, Vec<PanelItem>)>> = RefCell::new(HashMap::new());
-}
+/// The bars on show, by key, with who sees each and its title.
+static BARS: Shared<HashMap<String, (Rc<BossBar>, Vec<PlayerId>, String)>> = Shared::new();
+/// The menu each player has open: its inventory, title, rows and the items shown.
+static MENUS: Shared<HashMap<PlayerId, (Rc<Inventory>, String, u8, Vec<PanelItem>)>> = Shared::new();
 
 /// The chest menu with this many rows.
 fn screen(rows: u8) -> Screen {
