@@ -399,7 +399,7 @@ fn help_lists_only_what_the_sender_may_use() {
     }
     // Admin commands need the permission; the console has it.
     assert!(admin(&bb, &platform, &alice, &["info", "alice"]).contains("don't have the permission"));
-    assert!(admin(&bb, &platform, &alice, &["info", "alice"]).contains("test.admin.info"));
+    assert!(admin(&bb, &platform, &alice, &["info", "alice"]).contains("test.mod.info"));
 }
 
 #[test]

@@ -255,16 +255,16 @@ impl CommandSpec {
     pub fn player_root() -> Self {
         let c = Self::new;
         c("", "island", true, Action::Island).key("commands.island.help").with(vec![
-            c("create", "island.create", true, Action::Create).completing(&[Completes::Bundles]),
-            c("go", "island.go", true, Action::Go).completing(&[Completes::Homes]),
+            c("create", "island.create", true, Action::Create).aliased(&["new"]).completing(&[Completes::Bundles]),
+            c("go", "island.home", true, Action::Go).aliased(&["home", "h"]).key("commands.island.go").completing(&[Completes::Homes]),
             c("sethome", "island.sethome", true, Action::SetHome).completing(&[Completes::Homes]),
             c("homes", "island.homes", true, Action::Homes),
             c("deletehome", "island.deletehome", true, Action::DeleteHome).completing(&[Completes::Homes]),
             c("renamehome", "island.renamehome", true, Action::RenameHome).completing(&[Completes::Homes]),
             c("lock", "island.lock", true, Action::Lock),
             c("near", "island.near", true, Action::Near),
-            c("reset", "island.reset", true, Action::Reset).completing(&[Completes::Bundles]),
-            c("settings", "island.settings", true, Action::Settings),
+            c("reset", "island.reset", true, Action::Reset).aliased(&["restart"]).completing(&[Completes::Bundles]),
+            c("settings", "island.settings", true, Action::Settings).aliased(&["flags", "options"]),
             c("spawn", "island.spawn", true, Action::Spawn),
             c("team", "island.team", true, Action::Team).with(vec![
                 c("invite", "island.team.invite", true, Action::TeamInvite).completing(&[Completes::Players]),
@@ -274,20 +274,26 @@ impl CommandSpec {
                 c("leave", "island.team.leave", true, Action::TeamLeave),
                 c("kick", "island.team.kick", true, Action::TeamKick).completing(&[Completes::TeamMembers]),
                 c("trust", "island.team.trust", true, Action::TeamRank(RankChange::Trust)).completing(&[Completes::Players]),
-                c("untrust", "island.team.untrust", true, Action::TeamRank(RankChange::Untrust)).completing(&[Completes::Players]),
+                c("untrust", "island.team.trust", true, Action::TeamRank(RankChange::Untrust))
+                    .key("commands.island.team.untrust")
+                    .completing(&[Completes::Players]),
                 c("coop", "island.team.coop", true, Action::TeamRank(RankChange::Coop)).completing(&[Completes::Players]),
-                c("uncoop", "island.team.uncoop", true, Action::TeamRank(RankChange::Uncoop)).completing(&[Completes::Players]),
+                c("uncoop", "island.team.coop", true, Action::TeamRank(RankChange::Uncoop))
+                    .key("commands.island.team.uncoop")
+                    .completing(&[Completes::Players]),
                 c("promote", "island.team.promote", true, Action::TeamRank(RankChange::Promote)).completing(&[Completes::TeamMembers]),
-                c("demote", "island.team.demote", true, Action::TeamRank(RankChange::Demote)).completing(&[Completes::TeamMembers]),
+                c("demote", "island.team.promote", true, Action::TeamRank(RankChange::Demote))
+                    .key("commands.island.team.demote")
+                    .completing(&[Completes::TeamMembers]),
                 c("setowner", "island.team.setowner", true, Action::TeamRank(RankChange::SetOwner)).completing(&[Completes::TeamMembers]),
             ]),
             c("setname", "island.name", true, Action::SetName).key("commands.island.setname"),
             c("resetname", "island.name", true, Action::ResetName).key("commands.island.resetname"),
             c("ban", "island.ban", true, Action::Ban).completing(&[Completes::Players]),
-            c("unban", "island.unban", true, Action::Unban).completing(&[Completes::Banned]),
-            c("banlist", "island.banlist", true, Action::BanList),
+            c("unban", "island.ban", true, Action::Unban).aliased(&["pardon"]).key("commands.island.unban").completing(&[Completes::Banned]),
+            c("banlist", "island.ban", true, Action::BanList).aliased(&["banned", "bans"]).key("commands.island.banlist"),
             c("expel", "island.expel", true, Action::Expel).completing(&[Completes::Players]),
-            c("info", "island.info", false, Action::Info).completing(&[Completes::Players]),
+            c("info", "island.info", false, Action::Info).aliased(&["who"]).completing(&[Completes::Players]),
             c("help", "island.help", false, Action::Help).key("commands.help"),
         ])
     }
@@ -296,23 +302,23 @@ impl CommandSpec {
     pub fn admin_root() -> Self {
         let c = Self::new;
         c("", "admin", false, Action::Help).key("commands.admin.help").with(vec![
-            c("info", "admin.info", false, Action::AdminInfo).completing(&[Completes::Players]),
+            c("info", "mod.info", false, Action::AdminInfo).key("commands.admin.info").completing(&[Completes::Players]),
             c("delete", "admin.delete", false, Action::AdminDelete).completing(&[Completes::Players]),
             c("setrange", "admin.setrange", false, Action::AdminSetRange).completing(&[Completes::Players]),
             c("tp", "admin.tp", true, Action::AdminTeleport).completing(&[Completes::Players]),
-            c("resetname", "admin.resetname", false, Action::AdminResetName).completing(&[Completes::Players]),
+            c("resetname", "mod.resetname", false, Action::AdminResetName).key("commands.admin.resetname").completing(&[Completes::Players]),
             c("getrank", "admin.getrank", false, Action::AdminGetRank).completing(&[Completes::Players, Completes::Players]),
             c("setrank", "admin.setrank", false, Action::AdminSetRank).completing(&[Completes::Players, Completes::Ranks, Completes::Players]),
-            c("settings", "admin.settings", true, Action::AdminSettings).completing(&[Completes::Players]),
+            c("settings", "admin.settings", true, Action::AdminSettings).aliased(&["flags", "options"]).completing(&[Completes::Players]),
             c("resetflags", "admin.resetflags", false, Action::AdminResetFlags),
-            c("version", "admin.version", false, Action::AdminVersion),
-            c("reload", "admin.reload", false, Action::AdminReload),
+            c("version", "admin.version", false, Action::AdminVersion).aliased(&["v", "ver"]),
+            c("reload", "admin.reload", false, Action::AdminReload).aliased(&["rl"]),
             c("placeholders", "admin.placeholders", false, Action::AdminPlaceholders).key("bentobox-rs.placeholders").completing(&[Completes::Players]),
-            c("team", "admin.team", false, Action::Help).with(vec![
-                c("add", "admin.team.add", false, Action::AdminTeamAdd).completing(&[Completes::Players, Completes::Players]),
-                c("kick", "admin.team.kick", false, Action::AdminTeamKick).completing(&[Completes::Players]),
-                c("setowner", "admin.team.setowner", false, Action::AdminTeamSetOwner).completing(&[Completes::Players]),
-                c("disband", "admin.team.disband", false, Action::AdminTeamDisband).completing(&[Completes::Players]),
+            c("team", "mod.team", false, Action::Help).key("commands.admin.team").with(vec![
+                c("add", "mod.team.add", false, Action::AdminTeamAdd).key("commands.admin.team.add").completing(&[Completes::Players, Completes::Players]),
+                c("kick", "mod.team.kick", false, Action::AdminTeamKick).key("commands.admin.team.kick").completing(&[Completes::Players]),
+                c("setowner", "mod.team.setowner", false, Action::AdminTeamSetOwner).key("commands.admin.team.setowner").completing(&[Completes::Players]),
+                c("disband", "mod.team.disband", false, Action::AdminTeamDisband).key("commands.admin.team.disband").completing(&[Completes::Players]),
                 c("disbandall", "mod.team.disbandall", false, Action::AdminTeamDisbandAll).key("commands.admin.team.disbandall"),
                 c("maxsize", "mod.team.maxsize", false, Action::AdminTeamMaxSize).key("commands.admin.team.maxsize").completing(&[Completes::Players]),
             ]),

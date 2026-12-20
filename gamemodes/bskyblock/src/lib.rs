@@ -112,7 +112,10 @@ mod tests {
 
     fn setup() -> (Arc<BentoBox<BSkyBlock>>, FakePlatform, FakeWorld, FakeWorld) {
         // Loading writes the config, blueprints and locales: not into the source tree.
-        let data_dir = std::env::temp_dir().join(format!("bentobox-bskyblock-test-{}", std::process::id()));
+        // Each test has a folder of its own, as tests run side by side.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let data_dir = std::env::temp_dir().join(format!("bentobox-bskyblock-test-{}-{number}", std::process::id()));
         let env = Env { data_dir, storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
         let bentobox = Arc::new(BentoBox::<BSkyBlock>::load(&env).unwrap());
         let (world, nether) = (FakeWorld::default(), FakeWorld::default());
