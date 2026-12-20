@@ -18,12 +18,12 @@ use bentobox_core::storage::{self, Storage};
 use bentobox_core::text::to_plain;
 use bentobox_core::{
     Addon, BentoBox, BlockPos, Button, ButtonTemplate, ChestItem, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform,
-    PlayerHandle, PlayerId, Reloadable, Root, WorldAccess,
+    PlayerHandle, PlayerId, Reloadable, Root, StateParts, WorldAccess,
 };
 use serde_yaml_ng::Value;
 
 use data::Reward;
-pub use data::{Challenge, Definitions, Level, LevelStatus, Progress, Requirements};
+pub use data::{Challenge, Definitions, Level, LevelStatus, Progress, Requirements, Surroundings};
 
 /// The table progress is saved in, as in Java.
 const TABLE: &str = "ChallengesPlayerData";
@@ -172,8 +172,22 @@ fn grouped(items: &[ChestItem]) -> Vec<(String, u32)> {
 }
 
 /// A block or entity name with `minecraft:` in front, as the definitions have them.
-fn namespaced(name: &str) -> String {
-    if name.contains(':') { name.to_string() } else { format!("minecraft:{name}") }
+fn ids(wanted: &[(String, u32)]) -> Vec<&str> {
+    wanted.iter().map(|(id, _)| id.as_str()).collect()
+}
+
+/// The square of the distance, which puts things in the same order.
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
+}
+
+/// Of the things found, each with its distance and kind, the nearest of each kind wanted,
+/// `factor` times over.
+fn nearest<T>(mut found: Vec<(f64, String, T)>, wanted: &[(String, u32)], factor: u32) -> Vec<T> {
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut left: HashMap<&str, u32> = wanted.iter().map(|(id, count)| (id.as_str(), count.saturating_mul(factor))).collect();
+    let mut take = |kind: &str| left.get_mut(kind).filter(|left| **left > 0).map(|left| *left -= 1).is_some();
+    found.into_iter().filter(|(_, kind, _)| take(kind)).map(|(_, _, thing)| thing).collect()
 }
 
 impl Challenges {
@@ -390,7 +404,7 @@ impl Challenges {
     ) -> Result<u32, Refusal> {
         match &challenge.requirements {
             Requirements::Inventory { items, take } => Self::inventory_factor(attempt.player, items, *take, available).await,
-            Requirements::Island { blocks, entities, radius } => Self::surroundings_factor(attempt, blocks, entities, *radius, available),
+            Requirements::Island(near) => Self::surroundings_factor(attempt, island, near, available).await,
             Requirements::Other { experience, take_experience, level } => {
                 if *level > 0 {
                     // The Level addon answers; without it the challenge cannot be done.
@@ -406,7 +420,8 @@ impl Challenges {
         }
     }
 
-    /// Items the player carries.
+    /// Items the player carries. If they cannot all be taken, the player's inventory is put
+    /// back as it was and the challenge is not completed.
     async fn inventory_factor<U: PlayerHandle>(player: &U, items: &[ChestItem], take: bool, available: u32) -> Result<u32, Refusal> {
         let creative = player.game_mode().eq_ignore_ascii_case("CREATIVE");
         let needed = if creative { Vec::new() } else { grouped(items) };
@@ -419,45 +434,57 @@ impl Challenges {
             }
             factor = factor.min(have / count);
         }
-        if take {
+        if take && !needed.is_empty() {
+            let cannot = || Refusal::key("challenges.errors.cannot-remove-items");
+            let parts = StateParts { inventory: true, ..StateParts::default() };
+            let before = player.save_state(&parts).await.map_err(|_| cannot())?;
             for (item, count) in &needed {
                 let wanted = count * factor;
                 if player.take_item(item, wanted).await < wanted {
-                    return Err(Refusal::key("challenges.errors.cannot-remove-items"));
+                    player.restore_state(&before, &parts).await;
+                    return Err(cannot());
                 }
             }
         }
         Ok(factor)
     }
 
-    /// Blocks and mobs near the player.
-    fn surroundings_factor<G: GameMode, P: Platform>(
+    /// Blocks and mobs near the player, on their island. The nearest of them are removed
+    /// if the challenge says so.
+    async fn surroundings_factor<G: GameMode, P: Platform>(
         attempt: &Attempt<'_, G, P>,
-        blocks: &[(String, u32)],
-        entities: &[(String, u32)],
-        radius: i32,
+        island: &Island,
+        near: &Surroundings,
         available: u32,
     ) -> Result<u32, Refusal> {
         let Attempt { bentobox, platform, player } = *attempt;
         let settings = bentobox.game_mode.settings();
         let world = platform.world(&settings.world_name).ok_or_else(|| Refusal::key("general.errors.wrong-world"))?;
-        let radius = radius.min(settings.distance_between_islands);
-        let (r, reach, at, feet) = (radius, f64::from(radius), player.position(), feet(player));
-        let found_blocks: HashMap<String, u64> = if blocks.is_empty() {
-            HashMap::new()
+        let r = near.radius.min(settings.distance_between_islands);
+        let (at, feet) = (player.position(), feet(player));
+        // Not those of a neighbour.
+        let (min, max) = (
+            BlockPos::new((feet.x - r).max(island.center.x - island.range), feet.y - r, (feet.z - r).max(island.center.z - island.range)),
+            BlockPos::new((feet.x + r).min(island.center.x + island.range - 1), feet.y + r, (feet.z + r).min(island.center.z + island.range - 1)),
+        );
+        let mut blocks = if near.blocks.is_empty() { Vec::new() } else { world.find_blocks_in(min, max, &ids(&near.blocks)) };
+        if near.remove_blocks {
+            // Such as OneBlock's magic block, which is not the player's to give.
+            blocks.retain(|(pos, _)| !bentobox.is_fixed_block(&settings.world_name, *pos));
+        }
+        let reach = f64::from(r);
+        let mobs = if near.entities.is_empty() {
+            Vec::new()
         } else {
-            let found = world.count_blocks_in(BlockPos::new(feet.x - r, feet.y - r, feet.z - r), BlockPos::new(feet.x + r, feet.y + r, feet.z + r));
-            found.into_iter().map(|(name, count)| (namespaced(&name), count)).collect()
+            let (low, high) = ([f64::from(min.x), at[1] - reach, f64::from(min.z)], [f64::from(max.x + 1), at[1] + reach, f64::from(max.z + 1)]);
+            world.find_entities_in(low, high, &ids(&near.entities))
         };
-        let found_entities = if entities.is_empty() {
-            HashMap::new()
-        } else {
-            world.count_entities([at[0] - reach, at[1] - reach, at[2] - reach], [at[0] + reach, at[1] + reach, at[2] + reach])
-        };
-        let have_blocks = blocks.iter().map(|(id, needed)| (id, *needed, found_blocks.get(id).copied().unwrap_or(0)));
-        let have_entities = entities.iter().map(|(id, needed)| (id, *needed, u64::from(found_entities.get(id).copied().unwrap_or(0))));
+
+        let count = |id: &String, found: &mut dyn Iterator<Item = &String>| found.filter(|other| *other == id).count() as u64;
+        let have_blocks = near.blocks.iter().map(|(id, needed)| (id, *needed, count(id, &mut blocks.iter().map(|(_, id)| id))));
+        let have_entities = near.entities.iter().map(|(id, needed)| (id, *needed, count(id, &mut mobs.iter().map(|mob| &mob.kind))));
         let mut factor = available;
-        let mut refusal = Refusal::with("challenges.errors.not-close-enough", &[("number", &radius.to_string())]);
+        let mut refusal = Refusal::with("challenges.errors.not-close-enough", &[("number", &r.to_string())]);
         for (id, needed, have) in have_blocks.chain(have_entities) {
             if have < u64::from(needed) {
                 let amount = (u64::from(needed) - have).to_string();
@@ -466,7 +493,26 @@ impl Challenges {
                 factor = factor.min(u32::try_from(have / u64::from(needed.max(1))).unwrap_or(u32::MAX));
             }
         }
-        if refusal.0.len() > 1 { Err(refusal) } else { Ok(factor) }
+        if refusal.0.len() > 1 {
+            return Err(refusal);
+        }
+
+        if near.remove_entities {
+            let found = mobs.into_iter().map(|mob| (distance(at, mob.at), mob.kind, mob.id)).collect();
+            for id in nearest(found, &near.entities, factor) {
+                world.remove_mob(id);
+            }
+        }
+        if near.remove_blocks {
+            let middle = |pos: &BlockPos| [f64::from(pos.x) + 0.5, f64::from(pos.y) + 0.5, f64::from(pos.z) + 0.5];
+            let found = blocks.into_iter().map(|(pos, id)| (distance(at, middle(&pos)), id, pos)).collect();
+            for pos in nearest(found, &near.blocks, factor) {
+                if let Err(e) = world.set_block(pos, "minecraft:air").await {
+                    platform.log(true, &format!("Challenges could not remove the block at {} {} {}: {}", pos.x, pos.y, pos.z, e.0));
+                }
+            }
+        }
+        Ok(factor)
     }
 
     /// Experience points, which the challenge may take.
@@ -645,15 +691,15 @@ impl Challenges {
                     ("warning", if *take { tr("inventory.warning", &[]) } else { String::new() }),
                 ],
             ),
-            Requirements::Island { blocks, entities, radius } => compose(
+            Requirements::Island(Surroundings { blocks, entities, radius, remove_blocks, remove_entities }) => compose(
                 &tr("island.lore", &[]),
                 &[
                     ("blocks", list("island.blocks-title", "island.block-value", "island.blocks-value", "material", blocks)),
                     ("entities", list("island.entities-title", "island.entity-value", "island.entities-value", "entity", entities)),
                     ("biomes", String::new()),
                     ("search-radius", tr("island.search-radius", &[("number", &radius.to_string())])),
-                    ("warning-block", String::new()),
-                    ("warning-entity", String::new()),
+                    ("warning-block", if *remove_blocks { tr("island.warning-block", &[]) } else { String::new() }),
+                    ("warning-entity", if *remove_entities { tr("island.warning-entity", &[]) } else { String::new() }),
                 ],
             ),
             Requirements::Other { experience, take_experience, level } => compose(
@@ -735,7 +781,7 @@ impl Challenges {
             .challenges_of(selected)
             .into_iter()
             .filter(|c| c.deployed)
-            .filter(|c| !(self.config.remove_complete_one_time && !c.repeatable && progress.is_done(&c.id)))
+            .filter(|c| !(!c.repeatable && progress.is_done(&c.id) && (self.config.remove_complete_one_time || c.remove_when_completed)))
             .collect();
         let per = |kind: &str| bentobox.template("main_panel").map_or(0, |t| t.count(kind)).max(1);
         let (per_challenges, per_levels) = (per("CHALLENGE"), per("LEVEL"));
@@ -1160,7 +1206,7 @@ mod tests {
         }
         assert_eq!((cobble.reward_items[0].item.as_str(), cobble.reward_items[0].count), ("minecraft:gravel", 4));
         let zoo = definitions.challenge("enderkiller").unwrap();
-        assert!(matches!(&zoo.requirements, Requirements::Island { entities, .. } if entities.contains(&("minecraft:zombified_piglin".to_string(), 1))));
+        assert!(matches!(&zoo.requirements, Requirements::Island(near) if near.entities.contains(&("minecraft:zombified_piglin".to_string(), 1))));
         let order: Vec<&str> = definitions.levels.iter().map(|l| l.id.as_str()).collect();
         assert_eq!(order, ["novice", "competent", "expert", "advanced", "elite"]);
         assert_eq!(definitions.challenges_of("novice").len(), 14);
@@ -1254,6 +1300,98 @@ mod tests {
         *alice.at.borrow_mut() = Some((island.world.clone(), [5000.0, 100.0, 5000.0]));
         let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "cobblecollector"]);
         assert!(heard.contains("You must be on your island to do that!"), "{heard}");
+    }
+
+    /// One repeatable challenge of a type, with its parameters.
+    fn only(bentobox: &Arc<BentoBox<Mode>>, kind: &str, parameters: serde_json::Value) {
+        let json = serde_json::json!({"challengeList": [{
+            "uniqueId": "only", "friendlyName": "only", "deployed": true, "description": [], "icon": "", "order": 1, "challengeType": kind,
+            "environment": [], "level": "", "repeatable": true, "requirements": {"parameters": parameters}
+        }], "challengeLevelList": []});
+        let challenges = bentobox.addon::<Challenges>().unwrap();
+        *challenges.definitions.write().unwrap() = Arc::new(Definitions::parse(&json.to_string()).unwrap());
+    }
+
+    #[test]
+    fn the_nearest_blocks_and_mobs_are_removed() {
+        let (bentobox, platform, alice, island) = loaded("removed");
+        let world = platform.world.as_ref().unwrap();
+        only(
+            &bentobox,
+            "ISLAND",
+            serde_json::json!({"requiredBlocks": {"DIAMOND_BLOCK": 2}, "removeBlocks": true, "requiredEntities": {"COW": 1}, "removeEntities": true, "searchRadius": 10}),
+        );
+        let feet = feet(&alice);
+        world.loaded.borrow_mut().extend([-1, 0].into_iter().flat_map(|x| [-1, 0].map(|z| ((feet.x >> 4) + x, (feet.z >> 4) + z))));
+        let put = |dx: i32, block: &str| world.blocks.borrow_mut().insert(BlockPos::new(feet.x + dx, feet.y + 1, feet.z), block.into());
+        for dx in [-6, -4, 1, 2, 5] {
+            put(dx, "minecraft:diamond_block");
+        }
+        put(3, "minecraft:gold_block");
+        let cow = |dx: f64, kind: &str| FakeMob {
+            spec: MobSpec { kind: kind.into(), ..Default::default() },
+            boss: false,
+            pos: [f64::from(feet.x) + dx, f64::from(feet.y), f64::from(feet.z)],
+            health: 1.0,
+            alive: true,
+            target: None,
+        };
+        world.mobs.borrow_mut().extend([cow(8.0, "minecraft:cow"), cow(2.0, "minecraft:cow"), cow(1.0, "minecraft:pig"), cow(5.0, "minecraft:cow")]);
+        // Five blocks are enough for two times, however often it is asked for.
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "only", "9"]);
+        assert!(heard.contains("2 times"), "{heard} / {:?}", platform.commands.borrow());
+        let diamonds = || {
+            let blocks = world.blocks.borrow();
+            let mut left: Vec<i32> = blocks.iter().filter(|(_, b)| *b == "minecraft:diamond_block").map(|(pos, _)| pos.x - feet.x).collect();
+            left.sort_unstable();
+            left
+        };
+        assert_eq!(diamonds(), [-6], "the nearest four are gone");
+        assert_eq!(world.mobs.borrow().iter().map(|mob| mob.alive).collect::<Vec<_>>(), [true, false, true, false]);
+        assert!(world.blocks.borrow().values().any(|b| b == "minecraft:gold_block"));
+        // With too few left, nothing is removed.
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "only"]);
+        assert!(heard.contains("You still need 1 x Diamond Block"), "{heard}");
+        assert_eq!(diamonds(), [-6]);
+        assert!(world.mobs.borrow()[0].alive);
+
+        // Neither a neighbour's blocks nor the magic block count.
+        let edge = island.center.x + island.range;
+        *alice.at.borrow_mut() = Some((island.world.clone(), [f64::from(edge) - 1.5, 90.0, f64::from(island.center.z)]));
+        for dx in [0, 1] {
+            world.blocks.borrow_mut().insert(BlockPos::new(edge + dx, 90, island.center.z), "minecraft:diamond_block".into());
+        }
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "only"]);
+        assert!(heard.contains("You still need 2 x Diamond Block"), "{heard}");
+        assert!(bentobox.is_fixed_block(&island.world, island.center));
+        *alice.at.borrow_mut() = Some((island.world.clone(), [f64::from(island.center.x), f64::from(island.center.y) + 1.0, f64::from(island.center.z)]));
+        only(&bentobox, "ISLAND", serde_json::json!({"requiredBlocks": {"EMERALD_BLOCK": 1}, "removeBlocks": true, "searchRadius": 2}));
+        world.blocks.borrow_mut().insert(island.center, "minecraft:emerald_block".into());
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "only"]);
+        assert!(heard.contains("You still need 1 x Emerald Block"), "{heard}");
+    }
+
+    #[test]
+    fn items_are_all_taken_or_none() {
+        let (bentobox, platform, alice, _island) = loaded("taken");
+        let item = |kind: &str, amount: u32| format!("is:\n  ==: org.bukkit.inventory.ItemStack\n  type: {kind}\n  amount: {amount}\n");
+        only(&bentobox, "INVENTORY", serde_json::json!({"requiredItems": [item("DIRT", 64), item("DIRT", 36), item("STONE", 5)], "takeItems": true}));
+        give(&alice, "minecraft:dirt", 150);
+        give(&alice, "minecraft:stone", 7);
+        // The server counts the stone but does not hand it over.
+        *alice.stuck_item.borrow_mut() = Some("minecraft:stone".into());
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "only"]);
+        assert!(!heard.contains("You completed"), "{heard}");
+        assert_eq!((has(&alice, "minecraft:dirt"), has(&alice, "minecraft:stone")), (150, 7), "everything is given back");
+        // Nor is anything taken that could not be given back.
+        *alice.stuck_item.borrow_mut() = None;
+        alice.unsaveable.set(true);
+        run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "only"]);
+        assert_eq!(has(&alice, "minecraft:dirt"), 150);
+        alice.unsaveable.set(false);
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "only"]);
+        assert!(heard.contains("You completed"), "{heard}");
+        assert_eq!((has(&alice, "minecraft:dirt"), has(&alice, "minecraft:stone")), (50, 2));
     }
 
     #[test]
@@ -1405,5 +1543,64 @@ mod tests {
         run(&bentobox, &platform, &alice, Root::Player, &["reset"]);
         run(&bentobox, &platform, &alice, Root::Player, &["reset"]);
         assert_eq!(challenges.progress_of(&bentobox, &alice.id()).times("cobblegenerator"), 0);
+    }
+
+    #[test]
+    fn remove_when_completed_hides_one_time_challenges_from_panel() {
+        let (bentobox, platform, alice, _island) = loaded("remove_when_completed");
+        let challenges = bentobox.addon::<Challenges>().unwrap();
+
+        // Create a small set with removeWhenCompleted flags
+        let item = |kind: &str, amount: u32| format!("is:\n  ==: org.bukkit.inventory.ItemStack\n  type: {kind}\n  amount: {amount}\n");
+        let challenge = |id: &str, level: &str, order: u32, remove_when_completed: bool| {
+            serde_json::json!({
+                "uniqueId": id, "friendlyName": format!("&a{id}"), "deployed": true, "description": ["do it"], "icon": item("STONE", 1),
+                "order": order, "challengeType": "INVENTORY", "environment": [], "level": level,
+                "requirements": {"class": "InventoryRequirements", "parameters": {"requiredItems": [item("DIRT", 2)], "takeItems": true, "requiredPermissions": []}},
+                "rewardText": "", "rewardItems": [item("APPLE", 1)], "rewardExperience": 10, "rewardCommands": [],
+                "repeatable": false, "repeatRewardText": "", "maxTimes": 0, "repeatExperienceReward": 0, "repeatItemReward": [], "repeatRewardCommands": [],
+                "removeWhenCompleted": remove_when_completed
+            })
+        };
+        let level = |id: &str, order: u32, challenges: &[&str]| {
+            serde_json::json!({
+                "uniqueId": id, "friendlyName": format!("&b{id}"), "icon": item("BOOK", 1), "order": order, "waiverAmount": 0, "unlockMessage": "",
+                "rewardText": "", "rewardItems": [], "rewardExperience": 0, "rewardCommands": [], "challenges": challenges
+            })
+        };
+        let json = serde_json::json!({
+            "challengeList": [
+                challenge("c1", "lvl", 1, true),    // per-challenge flag set
+                challenge("c2", "lvl", 2, false),   // per-challenge flag not set
+                challenge("c3", "", 1, true),       // free challenge with flag set
+            ],
+            "challengeLevelList": [level("lvl", 1, &["c1", "c2"])]
+        });
+        *challenges.definitions.write().unwrap() = Arc::new(Definitions::parse(&json.to_string()).unwrap());
+
+        // All challenges shown before completion
+        give(&alice, "minecraft:dirt", 100);
+        let panel = challenges.panel(&*bentobox, "en-US", &alice.id(), "lvl|0|0", 0);
+        let ids: Vec<&str> = panel.items.iter().filter_map(|i| i.id.strip_prefix("challenge:")).collect();
+        assert_eq!(ids, ["c1", "c2"], "both challenges shown before completion");
+
+        // Complete c1 (has removeWhenCompleted=true)
+        block_on(bentobox.command(&platform, &alice, Root::Player, &["challenges", "complete", "c1"]));
+        platform.run_ticks();
+
+        // c1 should now be hidden (removeWhenCompleted=true), c2 should still show (removeWhenCompleted=false)
+        let panel = challenges.panel(&*bentobox, "en-US", &alice.id(), "lvl|0|0", 0);
+        let ids: Vec<&str> = panel.items.iter().filter_map(|i| i.id.strip_prefix("challenge:")).collect();
+        assert_eq!(ids, ["c2"], "c1 hidden when removeWhenCompleted=true, c2 still shown");
+
+        // Complete c2 (has removeWhenCompleted=false)
+        block_on(bentobox.command(&platform, &alice, Root::Player, &["challenges", "complete", "c2"]));
+        platform.run_ticks();
+
+        // c2 should still be shown (removeWhenCompleted=false with no global override)
+        let panel = challenges.panel(&*bentobox, "en-US", &alice.id(), "lvl|0|0", 0);
+        // c2 is completed, so it won't have a "challenge:" id, but it should still be shown by name
+        let found_c2 = panel.items.iter().any(|i| to_plain(&i.name) == "c2");
+        assert!(found_c2, "c2 still shown when removeWhenCompleted=false");
     }
 }

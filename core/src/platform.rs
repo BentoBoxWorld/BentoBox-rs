@@ -79,6 +79,16 @@ pub struct EntityAt {
     pub detail: EntityDetail,
 }
 
+/// An entity found by [`WorldAccess::find_entities_in`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoundEntity {
+    /// For [`WorldAccess::remove_mob`] and the like.
+    pub id: MobId,
+    /// E.g. `minecraft:cow`.
+    pub kind: String,
+    pub at: [f64; 3],
+}
+
 /// Access to one world.
 #[allow(async_fn_in_trait)]
 pub trait WorldAccess {
@@ -162,6 +172,17 @@ pub trait WorldAccess {
     /// block name. For small boxes: every block in it is read.
     fn count_blocks_in(&self, _min: BlockPos, _max: BlockPos) -> std::collections::HashMap<String, u64> {
         std::collections::HashMap::new()
+    }
+
+    /// Where the blocks of these names are in the box from `min` to `max`, each with its
+    /// name. For small boxes: every block in it is read.
+    fn find_blocks_in(&self, _min: BlockPos, _max: BlockPos, _names: &[&str]) -> Vec<(BlockPos, String)> {
+        Vec::new()
+    }
+
+    /// The entities of these kinds in the box from `min` to `max`. Never players.
+    fn find_entities_in(&self, _min: [f64; 3], _max: [f64; 3], _kinds: &[&str]) -> Vec<FoundEntity> {
+        Vec::new()
     }
 
     /// How many of each kind of entity there are in the box from `min` to `max`, by id,

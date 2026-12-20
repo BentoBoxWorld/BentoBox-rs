@@ -1036,31 +1036,36 @@ impl Addon for Level {
             }
         };
         match (name, call.args) {
-            // Counts the player's own island.
-            ("level", []) => {
-                if !call.user.is_player() {
-                    return Err(Fail::key("general.errors.use-in-game", &[]));
+            // Counts the player's own island. Naming another player shows what their island was
+            // last worked out to be, except to ops and those who may use the admin level
+            // command: for them it is counted. They do not wait between counts either.
+            ("level", [] | [_]) => {
+                let admin = call.skips_cooldowns || call.user.has_permission(&bentobox.permission_node("admin.level")).await;
+                let asker = call.user.is_player().then(|| call.user.id());
+                let island = match (call.args, &asker) {
+                    ([player, ..], _) => bentobox.island_of_named(player)?,
+                    ([], Some(id)) => bentobox.own_island(id)?,
+                    ([], None) => return Err(Fail::key("general.errors.use-in-game", &[])),
+                };
+                let own = asker.as_ref().is_some_and(|id| call.args.is_empty() || island.owner.as_ref() == Some(id));
+                if !admin && !own {
+                    level_is(&island);
+                    return Ok(());
                 }
-                let id = call.user.id();
-                let island = bentobox.own_island(&id)?;
                 let now = call.platform.now_ms();
-                // As in Java Level, ops and those who may use the admin level command do not wait.
-                let waits = !(call.skips_cooldowns || call.user.has_permission(&bentobox.permission_node("admin.level")).await);
-                if waits && let Some(left) = bentobox.cooldown_left(now, COOLDOWN, &id.0, None) {
+                let waits = asker.as_ref().filter(|_| !admin);
+                if let Some(left) = waits.and_then(|id| bentobox.cooldown_left(now, COOLDOWN, &id.0, None)) {
                     return Err(Fail::key("island.level.cooldown", &[("time", &left.to_string())]));
                 }
-                match self.calculate(bentobox, call.platform, &island, Some(id.clone()), false) {
+                match self.calculate(bentobox, call.platform, &island, asker.clone(), false) {
                     Some(place) => {
-                        bentobox.set_cooldown(now, COOLDOWN, &id.0, None, self.config.level_wait);
+                        if let Some(id) = &asker {
+                            bentobox.set_cooldown(now, COOLDOWN, &id.0, None, self.config.level_wait);
+                        }
                         queued(place);
                     }
                     None => tell("island.level.in-progress", &[]),
                 }
-                Ok(())
-            }
-            // Shows what another player's island was last worked out to be.
-            ("level", [player]) => {
-                level_is(&bentobox.island_of_named(player)?);
                 Ok(())
             }
             ("top", []) => {
@@ -1386,6 +1391,33 @@ mod tests {
         let counts: BTreeMap<String, u64> =
             [("minecraft:gold_block".to_string(), 2), ("minecraft:netherrack".to_string(), 500), ("minecraft:mystery".to_string(), 9)].into();
         assert_eq!(values.points(&counts), 310);
+    }
+
+    #[test]
+    fn naming_a_player_counts_their_island_for_an_op_and_shows_the_last_count_to_others() {
+        let (bentobox, platform, alice, island) = loaded("named");
+        bentobox.player_joined(&platform, &alice);
+        platform.run_ticks();
+        build(&platform, &island, "minecraft:diamond_block", 7);
+        run(&bentobox, &platform, &alice, Root::Player, &["level"]);
+        platform.advance(3_600_000);
+        build(&platform, &island, "minecraft:diamond_block", 14);
+        let bob = platform.join("bob");
+        let heard = run(&bentobox, &platform, &bob, Root::Player, &["level", "alice"]);
+        assert!(!heard.contains("Calculating") && heard.contains("21"), "{heard}");
+        // The op who asked is told.
+        let admin = platform.join_admin("admin");
+        let heard = run(&bentobox, &platform, &admin, Root::Player, &["level", "alice"]);
+        assert!(heard.contains("Calculating") && heard.contains("Island level is 42"), "{heard}");
+        // Now the others see that count.
+        let heard = run(&bentobox, &platform, &bob, Root::Player, &["level", "alice"]);
+        assert!(heard.contains("42"), "{heard}");
+        // Alice naming herself counts her island, and then has to wait.
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["level", "alice"]);
+        assert!(heard.contains("Calculating"), "{heard}");
+        alice.messages.borrow_mut().clear();
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["level", "alice"]);
+        assert!(!heard.contains("Calculating"), "{heard}");
     }
 
     #[test]

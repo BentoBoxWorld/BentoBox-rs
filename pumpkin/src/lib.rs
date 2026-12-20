@@ -12,8 +12,8 @@ use std::rc::Rc;
 use bentobox_core::effects::AMBIENT_TICKS;
 use bentobox_core::locale::DEFAULT_LANGUAGE;
 use bentobox_core::{
-    BOSS_TICKS, BentoBox, BlockPos, BreakOutcome, ChestItem, Click, CommandSpec, Completes, Env, Flag, GameMode, Hurt, JsonFileStorage, MobId, MobSpec,
-    MobState, Panel, PanelItem, Platform, PlatformError, PlayerHandle, PlayerId, PlayerState, Replacement, Root, StateParts, Task, WorldAccess,
+    BOSS_TICKS, BentoBox, BlockPos, BreakOutcome, ChestItem, Click, CommandSpec, Completes, Env, Flag, FoundEntity, GameMode, Hurt, JsonFileStorage, MobId,
+    MobSpec, MobState, Panel, PanelItem, Platform, PlatformError, PlayerHandle, PlayerId, PlayerState, Replacement, Root, StateParts, Task, WorldAccess,
 };
 use pumpkin_plugin_api::command::{
     Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, CommandSuggestion, CommandSuggestions, ConsumedArgs, StringType, SuggestionRequest,
@@ -966,6 +966,41 @@ impl WorldAccess for PumpkinWorld {
             }
         }
         counts
+    }
+
+    fn find_blocks_in(&self, min: BlockPos, max: BlockPos, names: &[&str]) -> Vec<(BlockPos, String)> {
+        // Most blocks are of few kinds, so each kind's name is asked for once.
+        let mut wanted: HashMap<u16, Option<String>> = HashMap::new();
+        let mut found = Vec::new();
+        for x in min.x..=max.x {
+            for z in min.z..=max.z {
+                for y in min.y..=max.y {
+                    let pos = HostPos { x, y, z };
+                    let name = wanted.entry(self.world.get_block_id(pos)).or_insert_with(|| {
+                        let name = self.world.get_block(pos).name;
+                        let name = if name.contains(':') { name } else { format!("minecraft:{name}") };
+                        names.contains(&name.as_str()).then_some(name)
+                    });
+                    if let Some(name) = name {
+                        found.push((BlockPos::new(x, y, z), name.clone()));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    fn find_entities_in(&self, min: [f64; 3], max: [f64; 3], kinds: &[&str]) -> Vec<FoundEntity> {
+        let mut found = Vec::new();
+        for entity in self.world.get_entities_in_box((min[0], min[1], min[2]), (max[0], max[1], max[2])) {
+            let kind = format!("minecraft:{}", snake_case(&format!("{:?}", entity.get_type())));
+            let Ok(id) = MobId::try_from(entity.get_id()) else { continue };
+            if kind != "minecraft:player" && kinds.contains(&kind.as_str()) {
+                let (x, y, z) = entity.get_position();
+                found.push(FoundEntity { id, kind, at: [x, y, z] });
+            }
+        }
+        found
     }
 
     fn count_entities(&self, min: [f64; 3], max: [f64; 3]) -> HashMap<String, u32> {

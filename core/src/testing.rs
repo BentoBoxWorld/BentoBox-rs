@@ -187,6 +187,19 @@ impl WorldAccess for FakeWorld {
         }
         counts
     }
+    fn find_blocks_in(&self, min: BlockPos, max: BlockPos, names: &[&str]) -> Vec<(BlockPos, String)> {
+        let blocks = self.blocks.borrow();
+        let inside = |pos: &BlockPos| (min.x..=max.x).contains(&pos.x) && (min.y..=max.y).contains(&pos.y) && (min.z..=max.z).contains(&pos.z);
+        blocks.iter().filter(|(pos, block)| inside(pos) && names.contains(&block.as_str())).map(|(pos, block)| (*pos, block.clone())).collect()
+    }
+    fn find_entities_in(&self, min: [f64; 3], max: [f64; 3], kinds: &[&str]) -> Vec<crate::platform::FoundEntity> {
+        let mobs = self.mobs.borrow();
+        let found = mobs.iter().enumerate().filter(|(_, mob)| mob.alive && kinds.contains(&mob.spec.kind.as_str()));
+        found
+            .filter(|(_, mob)| (0..3).all(|i| mob.pos[i] >= min[i] && mob.pos[i] <= max[i]))
+            .map(|(id, mob)| crate::platform::FoundEntity { id: id as MobId, kind: mob.spec.kind.clone(), at: mob.pos })
+            .collect()
+    }
     fn count_entities(&self, min: [f64; 3], max: [f64; 3]) -> HashMap<String, u32> {
         let mut counts = HashMap::new();
         for mob in self.mobs.borrow().iter().filter(|mob| mob.alive) {
@@ -306,6 +319,10 @@ pub struct FakePlayer {
     pub state: Rc<RefCell<crate::PlayerState>>,
     /// The notes kept on the player.
     pub notes: Rc<RefCell<HashMap<String, String>>>,
+    /// What `items` were when the inventory was last saved: restoring it brings them back.
+    pub items_when_saved: Rc<RefCell<HashMap<String, u32>>>,
+    /// An item the player has that cannot be taken from them.
+    pub stuck_item: Rc<RefCell<Option<String>>>,
     /// Makes saving the player's state fail.
     pub unsaveable: Rc<std::cell::Cell<bool>>,
 }
@@ -391,6 +408,9 @@ impl PlayerHandle for FakePlayer {
         true
     }
     async fn take_item(&self, item: &str, count: u32) -> u32 {
+        if self.stuck_item.borrow().as_deref() == Some(item) {
+            return 0;
+        }
         let mut items = self.items.borrow_mut();
         let have = items.entry(item.to_string()).or_default();
         let taken = count.min(*have);
@@ -455,6 +475,9 @@ impl PlayerHandle for FakePlayer {
             return Err("an item that cannot be saved".into());
         }
         let state = self.state.borrow().clone();
+        if parts.inventory {
+            *self.items_when_saved.borrow_mut() = self.items.borrow().clone();
+        }
         Ok(crate::PlayerState {
             inventory: parts.inventory.then(|| state.inventory.unwrap_or_default()),
             ender_chest: parts.ender_chest.then(|| state.ender_chest.unwrap_or_default()),
@@ -474,6 +497,7 @@ impl PlayerHandle for FakePlayer {
         let mut now = self.state.borrow_mut();
         if parts.inventory {
             now.inventory = state.inventory.clone();
+            *self.items.borrow_mut() = self.items_when_saved.borrow().clone();
         }
         if parts.ender_chest {
             now.ender_chest = state.ender_chest.clone();

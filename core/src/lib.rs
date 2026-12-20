@@ -70,7 +70,9 @@ pub use locale::{Locale, Locales};
 pub use nbt::Nbt;
 pub use panels::{Click, Panel, PanelItem};
 pub use placeholders::Viewer;
-pub use platform::{ARMOR_SLOTS, BlockContents, Creature, EntityAt, EntityDetail, Platform, PlatformError, PlayerHandle, SignText, Task, WorldAccess};
+pub use platform::{
+    ARMOR_SLOTS, BlockContents, Creature, EntityAt, EntityDetail, FoundEntity, Platform, PlatformError, PlayerHandle, SignText, Task, WorldAccess,
+};
 pub use player_state::{PlayerState, StateParts};
 pub use prompts::PromptAction;
 pub use ranks::RanksManager;

@@ -141,7 +141,7 @@ roadmap for what is still to come.
   challenges` opens the panel laid out by Java's `main_panel.yml`: click a challenge to
   complete it, right-click to choose how many times (`multiple_panel.yml`), shift-click
   for as many as possible. `/ob challenges complete <id> [count]` does the same.
-  Inventory, island (blocks and mobs near you), other (experience, island level) and
+  Inventory, island (blocks and mobs near you, which a challenge can remove), other (experience, island level) and
   statistic challenges; first-time and repeat rewards of items, experience and
   commands; level rewards; waivers; cool downs; broadcasts and titles. Progress is kept
   for the island, or for each player with `store-island-data: false`. Admin
@@ -279,7 +279,7 @@ The [roadmap](ROADMAP.md) has the order things will be done in. In short:
 - **Warps**: the `PLACE_WARP` flag (team members may place signs), warps in other worlds,
   turning an old sign red when a new one replaces it.
 - **Challenges**: the admin panels (challenges are edited in `default.json`), team
-  challenges, money, removing blocks and mobs, biome and advancement requirements,
+  challenges, money, biome and advancement requirements, items matched by more than kind,
   statistics about one item or mob, the history log.
 - **InvSwitcher**: an inventory for each island; statistics about single blocks, items and
   mobs, which stay the same in every world.

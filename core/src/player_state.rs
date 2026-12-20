@@ -16,7 +16,7 @@ pub const FIRST_ARMOR_SLOT: u8 = 36;
 pub const OFF_HAND_SLOT: u8 = 40;
 
 /// Which parts of a player's state are meant.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct StateParts {
     pub inventory: bool,
     pub ender_chest: bool,

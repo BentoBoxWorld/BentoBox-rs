@@ -14,11 +14,21 @@ pub enum Requirements {
     /// Items the player carries.
     Inventory { items: Vec<ChestItem>, take: bool },
     /// Blocks and mobs near the player, as `(id, how many)`.
-    Island { blocks: Vec<(String, u32)>, entities: Vec<(String, u32)>, radius: i32 },
+    Island(Surroundings),
     /// Experience points and island level.
     Other { experience: i32, take_experience: bool, level: i64 },
     /// Statistics by Bukkit name, as `(name, at least)`.
     Statistic { list: Vec<(String, i64)> },
+}
+
+/// What must be near the player, and whether completing the challenge removes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Surroundings {
+    pub blocks: Vec<(String, u32)>,
+    pub entities: Vec<(String, u32)>,
+    pub radius: i32,
+    pub remove_blocks: bool,
+    pub remove_entities: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +62,8 @@ pub struct Challenge {
     pub repeat_reward_commands: Vec<String>,
     /// Milliseconds between completions; 0 for none.
     pub timeout: u64,
+    /// If true, a one-time challenge disappears from the panel once done.
+    pub remove_when_completed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -165,16 +177,13 @@ impl Definitions {
             let p = &parameters;
             let requirements = match text(c, "challengeType").as_str() {
                 "INVENTORY" => Requirements::Inventory { items: items(p, "requiredItems"), take: flag(p, "takeItems") },
-                "ISLAND" => {
-                    if flag(p, "removeBlocks") || flag(p, "removeEntities") {
-                        out.warnings.push(format!("challenge {id}: removing blocks and entities is not supported yet; they are left"));
-                    }
-                    Requirements::Island {
-                        blocks: counts(p, "requiredBlocks", material_id),
-                        entities: counts(p, "requiredEntities", entity_id),
-                        radius: i32::try_from(number(p, "searchRadius")).unwrap_or(10).max(1),
-                    }
-                }
+                "ISLAND" => Requirements::Island(Surroundings {
+                    blocks: counts(p, "requiredBlocks", material_id),
+                    entities: counts(p, "requiredEntities", entity_id),
+                    radius: i32::try_from(number(p, "searchRadius")).unwrap_or(10).max(1),
+                    remove_blocks: flag(p, "removeBlocks"),
+                    remove_entities: flag(p, "removeEntities"),
+                }),
                 "OTHER" => Requirements::Other {
                     experience: i32::try_from(number(p, "requiredExperience")).unwrap_or(0),
                     take_experience: flag(p, "takeExperience"),
@@ -212,6 +221,7 @@ impl Definitions {
                 repeat_reward_commands: texts(c, "repeatRewardCommands"),
                 timeout: u64::try_from(number(c, "timeout")).unwrap_or(0),
                 id,
+                remove_when_completed: flag(c, "removeWhenCompleted"),
             });
         }
         for l in root.get("challengeLevelList").and_then(Value::as_array).into_iter().flatten() {
