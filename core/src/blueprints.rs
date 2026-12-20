@@ -392,7 +392,12 @@ impl Blueprint {
         let nobody = PasteFor { owner: "[name]".into(), welcome: Default::default() };
         let (who, as_copied) = (who.unwrap_or(&nobody), who.is_none());
         let mut pasted = Pasted::default();
-        for (at, block) in self.blocks.iter().chain(&self.attached) {
+        // Portal blocks go last: a portal block vanishes when a block is put beside it
+        // while its frame and the rest of the portal are not all there.
+        let is_portal = |block: &BlueprintBlock| block.block_data.starts_with("minecraft:nether_portal");
+        let all = || self.blocks.iter().chain(&self.attached);
+        let in_order = all().filter(|(_, block)| !is_portal(block)).chain(all().filter(|(_, block)| is_portal(block)));
+        for (at, block) in in_order {
             let pos = block_at(origin, *at);
             let first = block.sign_lines.first().map_or("", String::as_str);
             if first.eq_ignore_ascii_case(SPAWN_HERE) && !as_copied {
@@ -616,6 +621,24 @@ fn unzip_first(file: &[u8]) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portal_blocks_are_pasted_after_their_frame() {
+        let world = crate::testing::FakeWorld::default();
+        world.loaded.borrow_mut().push((0, 0));
+        // The portal block comes first in the file, as it can in one made by Java.
+        let blueprint = Blueprint {
+            blocks: vec![
+                ([1.0, 1.0, 1.0], BlueprintBlock::plain("minecraft:nether_portal[axis=x]")),
+                ([1.0, 0.0, 1.0], BlueprintBlock::plain("minecraft:obsidian")),
+                ([2.0, 1.0, 1.0], BlueprintBlock::plain("minecraft:obsidian")),
+            ],
+            ..Default::default()
+        };
+        let pasted = crate::testing::block_on(blueprint.paste_as_copied(&world, BlockPos::new(0, 64, 0)));
+        assert_eq!(pasted.blocks, 3);
+        assert_eq!(world.blocks.borrow().get(&BlockPos::new(1, 65, 1)).map(String::as_str), Some("minecraft:nether_portal[axis=x]"));
+    }
 
     #[test]
     fn a_blueprint_in_plain_json_with_a_fill_block_is_read_and_written_back() {

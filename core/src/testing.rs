@@ -125,7 +125,19 @@ impl WorldAccess for FakeWorld {
         if !self.loaded.borrow().contains(&(pos.x >> 4, pos.z >> 4)) {
             return Err(PlatformError("write to unloaded chunk".into()));
         }
-        self.blocks.borrow_mut().insert(pos, block.to_string());
+        let mut blocks = self.blocks.borrow_mut();
+        blocks.insert(pos, block.to_string());
+        // As on a server, a portal block does not outlast another kind of block being
+        // put beside it (there, while its frame is unfinished).
+        let portal = |name: &String| name.starts_with("minecraft:nether_portal");
+        if !portal(&block.to_string()) && block != "minecraft:air" {
+            for (x, y, z) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+                let beside = BlockPos::new(pos.x + x, pos.y + y, pos.z + z);
+                if blocks.get(&beside).is_some_and(portal) {
+                    blocks.insert(beside, "minecraft:air".to_string());
+                }
+            }
+        }
         Ok(())
     }
     async fn show_text(&self, at: [f64; 3], text: &str) -> Result<(), PlatformError> {
