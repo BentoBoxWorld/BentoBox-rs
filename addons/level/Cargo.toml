@@ -16,3 +16,4 @@ include_dir.workspace = true
 [dev-dependencies]
 bentobox-core = { workspace = true, features = ["testing"] }
 bentobox-oneblock.workspace = true
+bentobox-bskyblock.workspace = true

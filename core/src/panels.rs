@@ -201,7 +201,9 @@ impl<G: GameMode> BentoBox<G> {
         let tabs: &[&str] = if island.is_some() { &ISLAND_TABS } else { &WORLD_TABS };
         let tab = if tabs.contains(&tab) { tab } else { tabs[0] };
         let mode = self.settings_modes.lock().unwrap().get(viewer).copied().unwrap_or(Mode::Basic);
-        let shown = |flag: Flag| (admin || !self.is_hidden(flag)) && (flag.mode() == Mode::TopRow || flag.mode() <= mode);
+        // A flag about the nether or the end is for game modes with islands there.
+        let has_world = |flag: Flag| flag.environment().is_none_or(|environment| self.game_mode.settings().world_for(environment).is_some());
+        let shown = |flag: Flag| has_world(flag) && (admin || !self.is_hidden(flag)) && (flag.mode() == Mode::TopRow || flag.mode() <= mode);
         // In the order of their names, as Java BentoBox shows them.
         let name_of = |flag: Flag| tr(&format!("protection.flags.{}.name", flag.id()), &[]);
         let mut flags: Vec<(String, Flag)> = Flag::ALL.iter().filter(|f| on_tab(tab, **f) && shown(**f)).map(|f| (name_of(*f), *f)).collect();
@@ -425,7 +427,7 @@ impl<G: GameMode> BentoBox<G> {
             return Outcome::failed(&error);
         }
         let mut outcome = Outcome::redraw(Some(if up { "minecraft:block.stone_button.click_off" } else { "minecraft:block.stone_button.click_on" }));
-        if flag == Flag::PvpOverworld && view.island.is_some() {
+        if flag.is_pvp() && view.island.is_some() {
             outcome.announce = Some(format!("protection.flags.{}.{}", flag.id(), if new >= crate::flags::ON { "enabled" } else { "disabled" }));
         }
         outcome

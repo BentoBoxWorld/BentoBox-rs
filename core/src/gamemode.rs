@@ -37,6 +37,12 @@ pub struct WorldSettings {
     pub max_trusted_size: usize,
     /// The most homes an island can have, the default one included. At least 1.
     pub max_homes: usize,
+    /// Whether a home may be set in an island's part of the nether, and whether the
+    /// player is asked to confirm it first; and the same for the end.
+    pub allow_set_home_in_nether: bool,
+    pub require_confirmation_to_set_home_in_nether: bool,
+    pub allow_set_home_in_the_end: bool,
+    pub require_confirmation_to_set_home_in_the_end: bool,
     /// Whether the game mode has a nether of its own, named after the world with
     /// `_nether` on the end, and whether islands have a part in it.
     pub nether_generate: bool,
@@ -112,6 +118,10 @@ impl Default for WorldSettings {
             max_coop_size: 4,
             max_trusted_size: 4,
             max_homes: 1,
+            allow_set_home_in_nether: true,
+            require_confirmation_to_set_home_in_nether: true,
+            allow_set_home_in_the_end: true,
+            require_confirmation_to_set_home_in_the_end: true,
             nether_generate: false,
             nether_islands: false,
             end_generate: false,

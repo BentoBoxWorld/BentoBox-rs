@@ -103,6 +103,7 @@ impl IslandsManager {
             name: None,
             created_date: now_ms,
             homes: Default::default(),
+            home_worlds: Default::default(),
             flags: Default::default(),
             max_homes: None,
             max_team_size: None,

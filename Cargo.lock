@@ -62,6 +62,7 @@ dependencies = [
 name = "bentobox-level"
 version = "0.1.0"
 dependencies = [
+ "bentobox-bskyblock",
  "bentobox-core",
  "bentobox-oneblock",
  "include_dir",

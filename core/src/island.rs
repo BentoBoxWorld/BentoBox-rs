@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::ranks::RanksManager;
-use crate::types::{BlockPos, PlayerId};
+use crate::types::{BlockPos, Environment, PlayerId};
 
 /// One island. Field names follow Java BentoBox's JSON where they have an equivalent.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -30,6 +30,10 @@ pub struct Island {
     /// Named homes as `[x, y, z]`. The default home has the empty name.
     #[serde(default)]
     pub homes: BTreeMap<String, [f64; 3]>,
+    /// The world of each home that is not in the island's overworld part, by the home's
+    /// name: `NETHER` or `THE_END`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub home_worlds: BTreeMap<String, String>,
     /// Lowest rank allowed per flag id, where the island differs from the default.
     #[serde(default)]
     pub flags: BTreeMap<String, i32>,
@@ -83,6 +87,30 @@ impl Island {
     /// players have a rank here but are not in the team.
     pub fn team(&self) -> impl Iterator<Item = &PlayerId> {
         self.members.iter().filter(|(_, rank)| **rank >= RanksManager::MEMBER_RANK).map(|(player, _)| player)
+    }
+
+    /// Which of the island's worlds a home is in. A home that is not known is taken to
+    /// be in the overworld.
+    pub fn home_environment(&self, home: &str) -> Environment {
+        let world = self.home_worlds.get(home).map(String::as_str);
+        Environment::ALL.into_iter().find(|environment| Some(environment.id()) == world).unwrap_or(Environment::Normal)
+    }
+
+    /// Sets a home, new or not, in one of the island's worlds.
+    pub fn set_home(&mut self, home: &str, at: [f64; 3], environment: Environment) {
+        self.homes.insert(home.to_string(), at);
+        if environment == Environment::Normal {
+            self.home_worlds.remove(home);
+        } else {
+            self.home_worlds.insert(home.to_string(), environment.id().to_string());
+        }
+    }
+
+    /// Takes a home away, and gives where it was.
+    pub fn remove_home(&mut self, home: &str) -> Option<([f64; 3], Environment)> {
+        let environment = self.home_environment(home);
+        self.home_worlds.remove(home);
+        self.homes.remove(home).map(|at| (at, environment))
     }
 
     /// True for the owner and team members (member rank and above).

@@ -19,20 +19,18 @@ missing the item is done as far as it can be and the gap goes in the Pumpkin bug
    the saved file), so they are checked on a real server on every change.
 2. AcidIsland, which also turns on Level's underwater multiplier (it needs a sea height),
    then CaveBlock.
-3. Nether and End leftovers: homes and PVP settings of their own, and the level of an
-   island's nether and end parts.
-4. More flags, in the groups listed under item 5.
-5. The `language` command and the team, invite and homes panels.
+3. More flags, in the groups listed under item 5.
+4. The `language` command and the team, invite and homes panels.
 
 ## Tier 1: the first addons and full settings
 
 | # | Item | Notes |
 |---|------|-------|
 | 1 | **Addon API** | Done. Hooks for player events are added as addons need them. |
-| 2 | **Level and Top Ten** | Done: level from `blockconfig.yml`, `level`, `top`, `value`, the admin commands, OneBlock's level requirement, the console report, the `level-calc` formula, the death penalty (`deathpenalty`) with deaths kept for each island, the underwater multiplier (`underwater`; waits for a game mode with a sea height), the estimated wait, `admin stats`. Left for Tier 2: top ten by day, week and month; detail, value and donation panels; donated blocks; chest contents; nether and end; `admin level setvalue`. |
+| 2 | **Level and Top Ten** | Done: level from `blockconfig.yml`, `level`, `top`, `value`, the admin commands, OneBlock's level requirement, the console report, the `level-calc` formula, the death penalty (`deathpenalty`) with deaths kept for each island, the underwater multiplier (`underwater`; waits for a game mode with a sea height), the estimated wait, `admin stats`, the island's nether and end parts (`nether`, `end`). Left for Tier 2: top ten by day, week and month; detail, value and donation panels; donated blocks; chest contents; block values of their own for a world (`worlds:` in `blockconfig.yml`); `admin level setvalue`. |
 | 3 | **Welcome Warp Signs** | Done: warp signs, `warp`, `warps` and its panel, `togglewarp`, level restriction, sign protection. Arriving in front of the sign and facing it, as in Java. Left: the `PLACE_WARP` flag (comes with full settings), reddening a replaced sign, warps in other worlds, player heads with skins. |
 | 4 | **Challenges** | Done: Java's `default.json`, the challenges and how-many-times panels, all four challenge types, rewards, repeats, levels and waivers, cool downs, admin complete, reset, show and reload. Left for Tier 2: the admin panels for editing challenges, team challenges, money, removing blocks and mobs, biome and advancement requirements, statistics about one item or mob, the web library, history. |
-| 5 | **Full settings** | Done: the three kinds of flag (protection, island settings, world settings) on their own tabs; `LOCK` and `CHANGE_SETTINGS`; hiding flags by shift-click; the basic, advanced and expert modes; default flags, world flags and hidden flags in the config; the admin world settings panel (`settings` with no player) with world settings, world protections and island defaults. 42 of Java's 150 flags so far. Left: the flags below, `COMMAND_RANKS` and its panel, sub-flags (`CONTAINER` covers all containers at once), typing "confirm" before a reset. |
+| 5 | **Full settings** | Done: the three kinds of flag (protection, island settings, world settings) on their own tabs; `LOCK` and `CHANGE_SETTINGS`; hiding flags by shift-click; the basic, advanced and expert modes; default flags, world flags and hidden flags in the config; the admin world settings panel (`settings` with no player) with world settings, world protections and island defaults. 44 of Java's 150 flags so far. Left: the flags below, `COMMAND_RANKS` and its panel, sub-flags (`CONTAINER` covers all containers at once), typing "confirm" before a reset. |
 
 The world's settings changed in the panel are saved in the database (`WorldFlags`), not
 written back to the config, and win over it. Islands keep only the flags they changed, so
@@ -69,7 +67,7 @@ Flags still to add, as the server's events allow:
 | # | Item | Notes |
 |---|------|-------|
 | 12 | **Blueprints and bundles** | Done: reading Java BentoBox's `.blueprint`, `.blu` and bundle files, pasting islands from them (blocks, containers, signs, spawners, mobs), `create [bundle]`, `reset [bundle]`, the island creation panel, bundle permissions, the admin blueprint commands (`pos1`, `pos2`, `origin`, `copy`, `paste`, `save`, `load`, `list`, `rename`, `delete`) writing `.blueprint` files Java reads. Left: the bundle editor panel (bundles are edited as `.json` files), showing the marked box, `sink`, copying biomes, costs and use limits, banners' patterns, display entities, pasting over several ticks. What the server gives no way to copy: what item frames hold, paintings' pictures, horses' looks, villager types. |
-| 13 | **Nether and End islands** | Done: the three linked void worlds, portals between them, islands built there from the bundle on first visit, one protection for all three, deletion in all three, respawn and rejoin in the world left. Left: homes and `PVP_NETHER`/`PVP_END` of their own, a vanilla nether or end for game modes without islands there, the nether roof and spawn radius, making and linking portals, level of the nether and end parts. |
+| 13 | **Nether and End islands** | Done: the three linked void worlds, portals between them, islands built there from the bundle on first visit, one protection for all three, deletion in all three, respawn and rejoin in the world left. Homes in the nether and the end (`allow-set-home-in-nether` and the rest), `PVP_NETHER` and `PVP_END`, and the level of the nether and end parts. Left: a vanilla nether or end for game modes without islands there (the server only links portals to its own nether and end), with the nether roof and spawn radius; making and linking portals where a player arrives. |
 | 14 | **Island spawn and world spawn** | Done: a spawn island (`setspawn`), `spawn`. Left: protection settings of its own for the spawn, removing the spawn again. |
 | 15 | **More game modes** | Done: BSkyBlock, and several game modes in one plugin. Next: AcidIsland, CaveBlock, SkyGrid, Boxed. |
 | 16 | **More addons** | Border, Limits, Biomes, Magic Cobblestone Generator, Bank, Likes, Visit, Island Fly, Upgrades, Control Panel, Inventory Switcher, Greenhouses, Check Me Out. In the order server owners ask for them. |

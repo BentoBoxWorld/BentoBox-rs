@@ -125,6 +125,10 @@ pub trait Addon: Send + Sync + Sized + 'static {
     /// A new island has just been built.
     fn on_island_created<G: GameMode, P: Platform>(&self, _bentobox: &Arc<BentoBox<G>>, _platform: &P, _island: &Island) {}
 
+    /// An island's part in the nether or the end has just been built, which happens the
+    /// first time a player goes there.
+    fn on_island_part_built<G: GameMode, P: Platform>(&self, _bentobox: &Arc<BentoBox<G>>, _platform: &P, _island: &Island, _environment: crate::Environment) {}
+
     /// An island was deleted or reset: forget what was kept about it.
     fn on_island_removed<G: GameMode>(&self, _bentobox: &BentoBox<G>, _island: &Island) {}
 
@@ -218,6 +222,7 @@ pub trait AddonSet: Send + Sync + Sized + 'static {
     async fn may_break<G: GameMode, U: PlayerHandle>(&self, bentobox: &Arc<BentoBox<G>>, pos: BlockPos, player: Option<&U>) -> Result<(), String>;
     fn on_block_broken<G: GameMode>(&self, bentobox: &BentoBox<G>, pos: BlockPos);
     fn on_island_created<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island);
+    fn on_island_part_built<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island, environment: crate::Environment);
     fn on_island_removed<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island);
     fn on_player_death<G: GameMode>(&self, bentobox: &BentoBox<G>, world: &str, pos: BlockPos, player: &PlayerId);
     fn on_team_left<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island, player: &PlayerId);
@@ -351,6 +356,10 @@ macro_rules! addon_set {
 
             fn on_island_created<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island) {
                 $(self.$index.on_island_created(bentobox, platform, island);)*
+            }
+
+            fn on_island_part_built<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island, environment: $crate::Environment) {
+                $(self.$index.on_island_part_built(bentobox, platform, island, environment);)*
             }
 
             fn on_island_removed<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island) {

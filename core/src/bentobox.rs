@@ -271,7 +271,7 @@ impl<G: GameMode> BentoBox<G> {
         if kind.strip_prefix("minecraft:").unwrap_or(kind) != "player" {
             return Flag::for_hurting(kind).map_or(Ok(()), |flag| self.check(world, pos, player, language, bypass, flag));
         }
-        let flag = Flag::PvpOverworld;
+        let flag = Flag::pvp_in(self.game_mode.settings().environment_of(world).unwrap_or(crate::Environment::Normal));
         let on = match self.island_at(world, pos) {
             Some(island) if island.on_island(pos.x, pos.z) => self.setting_on(&island, flag),
             _ => self.island_default(flag) >= crate::flags::ON,
@@ -337,10 +337,7 @@ impl<G: GameMode> BentoBox<G> {
         // Players respawn in the world they died in: in the nether or the end, where they
         // arrive there.
         let environment = self.game_mode.settings().environment_of(died_in)?;
-        let home = match environment {
-            crate::Environment::Normal => island.homes.get("").copied(),
-            _ => None,
-        };
+        let home = island.homes.get("").copied().filter(|_| island.home_environment("") == environment);
         Some((died_in.to_string(), home.unwrap_or_else(|| self.arrival_point(island, environment))))
     }
 }

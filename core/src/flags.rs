@@ -95,11 +95,13 @@ pub enum Flag {
     Lock,
     ChangeSettings,
     PvpOverworld,
+    PvpNether,
+    PvpEnd,
     IslandRespawn,
 }
 
 impl Flag {
-    pub const ALL: [Flag; 42] = [
+    pub const ALL: [Flag; 44] = [
         Flag::BreakBlocks,
         Flag::PlaceBlocks,
         Flag::Bucket,
@@ -141,6 +143,8 @@ impl Flag {
         Flag::Lock,
         Flag::ChangeSettings,
         Flag::PvpOverworld,
+        Flag::PvpNether,
+        Flag::PvpEnd,
         Flag::IslandRespawn,
     ];
 
@@ -188,13 +192,15 @@ impl Flag {
             Flag::Lock => "LOCK",
             Flag::ChangeSettings => "CHANGE_SETTINGS",
             Flag::PvpOverworld => "PVP_OVERWORLD",
+            Flag::PvpNether => "PVP_NETHER",
+            Flag::PvpEnd => "PVP_END",
             Flag::IslandRespawn => "ISLAND_RESPAWN",
         }
     }
 
     pub fn kind(self) -> FlagKind {
         match self {
-            Flag::PvpOverworld => FlagKind::Setting,
+            Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd => FlagKind::Setting,
             Flag::IslandRespawn => FlagKind::WorldSetting,
             _ => FlagKind::Protection,
         }
@@ -216,7 +222,9 @@ impl Flag {
             | Flag::SignEditing
             | Flag::HurtMonsters
             | Flag::ItemDrop
-            | Flag::PvpOverworld => Mode::Basic,
+            | Flag::PvpOverworld
+            | Flag::PvpNether
+            | Flag::PvpEnd => Mode::Basic,
             Flag::Brewing
             | Flag::Button
             | Flag::Lever
@@ -276,6 +284,8 @@ impl Flag {
             Flag::Lock => "minecraft:tripwire_hook",
             Flag::ChangeSettings => "minecraft:crafting_table",
             Flag::PvpOverworld => "minecraft:arrow",
+            Flag::PvpNether => "minecraft:iron_axe",
+            Flag::PvpEnd => "minecraft:end_crystal",
             Flag::IslandRespawn => "minecraft:torch",
         }
     }
@@ -289,7 +299,7 @@ impl Flag {
                 RanksManager::VISITOR_RANK
             }
             Flag::ChangeSettings => RanksManager::OWNER_RANK,
-            Flag::PvpOverworld => OFF,
+            Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd => OFF,
             Flag::IslandRespawn => ON,
             _ => RanksManager::MEMBER_RANK,
         }
@@ -306,7 +316,31 @@ impl Flag {
 
     /// Seconds an island must wait before changing the setting again.
     pub fn cooldown(self) -> u64 {
-        if self == Flag::PvpOverworld { 60 } else { 0 }
+        if self.is_pvp() { 60 } else { 0 }
+    }
+
+    /// True for the settings that let players hurt each other on an island.
+    pub fn is_pvp(self) -> bool {
+        matches!(self, Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd)
+    }
+
+    /// The setting for players hurting each other in a world of this kind.
+    pub fn pvp_in(environment: crate::Environment) -> Flag {
+        match environment {
+            crate::Environment::Normal => Flag::PvpOverworld,
+            crate::Environment::Nether => Flag::PvpNether,
+            crate::Environment::TheEnd => Flag::PvpEnd,
+        }
+    }
+
+    /// The kind of world a flag is about, for the flags that are about one: they mean
+    /// nothing in a game mode whose islands have no part in such a world.
+    pub fn environment(self) -> Option<crate::Environment> {
+        match self {
+            Flag::PvpNether => Some(crate::Environment::Nether),
+            Flag::PvpEnd => Some(crate::Environment::TheEnd),
+            _ => None,
+        }
     }
 
     pub fn by_id(id: &str) -> Option<Flag> {

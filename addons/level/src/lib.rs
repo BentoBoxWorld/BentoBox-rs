@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use bentobox_core::Environment;
 use bentobox_core::items::pretty;
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
@@ -60,6 +61,9 @@ pub struct Config {
     /// Whether a level asked for from the console is followed by a report of what was
     /// counted.
     pub log_report_to_console: bool,
+    /// Whether an island's parts in the nether and in the end count towards its level.
+    pub nether: bool,
+    pub end: bool,
     /// What a block at or below sea level is worth, times its usual value.
     pub underwater: f64,
     /// The sum that turns points into a level. See [`formula`].
@@ -81,6 +85,8 @@ impl Default for Config {
             zero_new_island_levels: true,
             shorthand: false,
             log_report_to_console: true,
+            nether: false,
+            end: false,
             underwater: 1.0,
             level_calc: formula::DEFAULT.to_string(),
             death_penalty: 100,
@@ -110,6 +116,12 @@ impl Config {
         }
         if let Some(report) = root.get("log-report-to-console").and_then(Value::as_bool) {
             config.log_report_to_console = report;
+        }
+        if let Some(nether) = root.get("nether").and_then(Value::as_bool) {
+            config.nether = nether;
+        }
+        if let Some(end) = root.get("end").and_then(Value::as_bool) {
+            config.end = end;
         }
         if let Some(underwater) = root.get("underwater").and_then(Value::as_f64).filter(|times| times.is_finite() && *times >= 0.0) {
             config.underwater = underwater;
@@ -257,6 +269,13 @@ struct Job {
     asker: Option<PlayerId>,
     /// True for the count made when an island is new.
     initial: bool,
+    /// The world being counted, and the island's other worlds still to count: its parts
+    /// in the nether and the end, where the config counts them and they have been built.
+    world: String,
+    more_worlds: VecDeque<String>,
+    /// True for the count of a part of the island that has just been built in the
+    /// nether or the end: what it is made of is added to what does not count.
+    new_part: bool,
     /// The chunk rectangles still to count.
     strips: VecDeque<((i32, i32), (i32, i32))>,
     /// Ticks spent waiting for the first of them to load.
@@ -523,23 +542,24 @@ impl Level {
             if queue.iter().any(|job| job.island.unique_id == island.unique_id) {
                 return None;
             }
-            // The protected area, in strips of chunks along x.
-            let range = island.protection_range;
-            let (min, max) = ((island.center.x - range) >> 4, (island.center.x + range) >> 4);
-            let mut strips = VecDeque::new();
-            for z in ((island.center.z - range) >> 4)..=((island.center.z + range) >> 4) {
-                let mut x = min;
-                while x <= max {
-                    let end = (x + STRIP - 1).min(max);
-                    strips.push_back(((x, z), (end, z)));
-                    x = end + 1;
-                }
-            }
+            // As in Java Level, the island's parts in the nether and the end count where
+            // the config says so. Here a part is built when a player first goes there.
+            let settings = bentobox.game_mode.settings();
+            let counted = [(Environment::Nether, self.config.nether), (Environment::TheEnd, self.config.end)];
+            let built = |environment: Environment| island.built_in.iter().any(|built| built == environment.id());
+            let more_worlds = counted
+                .into_iter()
+                .filter(|(environment, on)| *on && built(*environment))
+                .filter_map(|(environment, _)| settings.world_for(environment))
+                .collect();
             queue.push_back(Job {
                 island: island.clone(),
                 asker,
                 initial,
-                strips,
+                world: island.world.clone(),
+                more_worlds,
+                new_part: false,
+                strips: Self::strips_of(island),
                 waited: 0,
                 counts: BTreeMap::new(),
                 underwater: BTreeMap::new(),
@@ -553,6 +573,45 @@ impl Level {
             Self::step_later(bentobox, platform);
         }
         Some(place)
+    }
+
+    /// An island's protected area, in strips of chunks along x.
+    fn strips_of(island: &Island) -> VecDeque<((i32, i32), (i32, i32))> {
+        let range = island.protection_range;
+        let (min, max) = ((island.center.x - range) >> 4, (island.center.x + range) >> 4);
+        let mut strips = VecDeque::new();
+        for z in ((island.center.z - range) >> 4)..=((island.center.z + range) >> 4) {
+            let mut x = min;
+            while x <= max {
+                let end = (x + STRIP - 1).min(max);
+                strips.push_back(((x, z), (end, z)));
+                x = end + 1;
+            }
+        }
+        strips
+    }
+
+    /// Counts the part of an island that has just been built in the nether or the end,
+    /// so that what it is made of does not count towards the level.
+    fn zero_new_part<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island, world: String) {
+        self.queue.lock().unwrap().push_back(Job {
+            island: island.clone(),
+            asker: None,
+            initial: false,
+            world,
+            more_worlds: VecDeque::new(),
+            new_part: true,
+            strips: Self::strips_of(island),
+            waited: 0,
+            counts: BTreeMap::new(),
+            underwater: BTreeMap::new(),
+            started: None,
+        });
+        let mut running = self.running.lock().unwrap();
+        if !*running {
+            *running = true;
+            Self::step_later(bentobox, platform);
+        }
     }
 
     fn step_later<G: GameMode, P: Platform>(bentobox: &Arc<BentoBox<G>>, platform: &P) {
@@ -576,7 +635,7 @@ impl Level {
         if let Some(mut job) = job {
             job.started.get_or_insert_with(|| platform.now_ms());
             let mut failed = None;
-            match (platform.world(&job.island.world), job.strips.front().copied()) {
+            match (platform.world(&job.world), job.strips.front().copied()) {
                 (None, _) => failed = Some("island.level.time-out"),
                 (Some(_), None) => {}
                 (Some(world), Some((min, max))) => {
@@ -623,7 +682,15 @@ impl Level {
                     bentobox.tell(&asker, key, &[]);
                 }
             } else if job.strips.is_empty() {
-                self.finish(bentobox, platform, job);
+                match job.more_worlds.pop_front() {
+                    // On to the island's part in the next world.
+                    Some(world) => {
+                        job.world = world;
+                        job.strips = Self::strips_of(&job.island);
+                        self.queue.lock().unwrap().push_front(job);
+                    }
+                    None => self.finish(bentobox, platform, job),
+                }
             } else {
                 self.queue.lock().unwrap().push_front(job);
             }
@@ -646,6 +713,17 @@ impl Level {
         let under = self.values.points_of(&job.underwater, |block, count| self.values.counted(block, count, 0).0);
         let regular = self.values.points_of(&job.counts, |block, count| self.values.counted(block, job.underwater.get(block).copied().unwrap_or(0), count).1);
         let points = regular.saturating_add((under as f64 * self.config.underwater) as i64);
+        if job.new_part {
+            // Only what the new part is made of was counted: it is added to what the
+            // island started with, and the level is left for the next calculation.
+            let mut levels = self.levels.lock().unwrap();
+            let record = levels.entry(job.island.unique_id.clone()).or_insert_with(|| IslandLevels::new(&job.island.unique_id));
+            record.initial_count = Some(record.initial_count.unwrap_or(0).saturating_add(points));
+            let record = record.clone();
+            drop(levels);
+            self.save(&record);
+            return;
+        }
         let (cost, members) = (self.config.level_cost, job.island.team().count());
         let handicap = i64::try_from(self.death_handicap(&**bentobox, &job.island)).unwrap_or(i64::MAX);
         let (member_deaths, anonymous) =
@@ -1132,6 +1210,22 @@ impl Addon for Level {
         }
     }
 
+    fn on_island_part_built<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island, environment: Environment) {
+        let counted = match environment {
+            Environment::Normal => false,
+            Environment::Nether => self.config.nether,
+            Environment::TheEnd => self.config.end,
+        };
+        // Nor does what its part in the nether or the end is made of, where that counts.
+        if self.enabled
+            && self.config.zero_new_island_levels
+            && counted
+            && let Some(world) = bentobox.game_mode.settings().world_for(environment)
+        {
+            self.zero_new_part(bentobox, platform, island, world);
+        }
+    }
+
     /// A death counts against an island only if it happens in that island's space and
     /// the player is in its team; deaths anywhere else are left out.
     fn on_player_death<G: GameMode>(&self, bentobox: &BentoBox<G>, world: &str, pos: BlockPos, player: &PlayerId) {
@@ -1223,6 +1317,50 @@ mod tests {
         for i in 0..count {
             world.blocks.borrow_mut().insert(BlockPos::new(island.center.x + i % 20, island.center.y + 5 + i / 20, island.center.z + 3), block.into());
         }
+    }
+
+    #[test]
+    fn an_islands_nether_part_counts_where_the_config_says_so() {
+        use bentobox_bskyblock::BSkyBlockWith;
+        type Sky = BSkyBlockWith<(Level,)>;
+        const NETHER: &str = "bskyblock_world_nether";
+        let data_dir = std::env::temp_dir().join(format!("bentobox-level-test-{}-nether", std::process::id()));
+        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let bentobox = Arc::new(BentoBox::<Sky>::load(&env).unwrap());
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let nether = FakeWorld::default();
+        let platform = FakePlatform::with_world(FakeWorld::default());
+        platform.worlds.borrow_mut().insert(NETHER.into(), nether.clone());
+        let level = bentobox.addon::<Level>().unwrap();
+        level.config.set(Config { nether: true, death_penalty: 0, level_wait: 0, ..Config::default() });
+        let alice = platform.join("alice");
+        let say = |words: &[&str]| {
+            alice.messages.borrow_mut().clear();
+            block_on(bentobox.command(&platform, &alice, Root::Player, words));
+            platform.run_ticks();
+            to_plain(&alice.heard())
+        };
+        say(&["create", "default"]);
+        let island = bentobox.own_island(&alice.id()).ok().unwrap();
+        let start = level.record(&island.unique_id).unwrap().initial_count.unwrap();
+
+        // What the nether part is made of is added to what does not count, when it is built.
+        assert!(bentobox.use_portal(&platform, &alice, "minecraft:nether_portal"));
+        platform.run_ticks();
+        let island = bentobox.own_island(&alice.id()).ok().unwrap();
+        let with_nether = level.record(&island.unique_id).unwrap().initial_count.unwrap();
+        assert!(with_nether > start, "{with_nether} > {start}");
+        assert!(say(&["level"]).contains("Island level is 0"));
+
+        // 7 diamond blocks in the nether are 21 levels; none with the nether left out.
+        for i in 0..7 {
+            nether.blocks.borrow_mut().insert(BlockPos::new(island.center.x + i, island.center.y + 20, island.center.z + 3), "minecraft:diamond_block".into());
+        }
+        let heard = say(&["level"]);
+        assert!(heard.contains("Island level is 21"), "{heard}");
+        level.config.set(Config { nether: false, death_penalty: 0, level_wait: 0, ..Config::default() });
+        let heard = say(&["level"]);
+        assert!(!heard.contains("Island level is 21"), "{heard}");
     }
 
     #[test]
