@@ -63,6 +63,9 @@ struct Pick {
     page: usize,
     search: String,
     chosen: Vec<String>,
+    /// The level whose challenges are shown: `None` for all, an empty id for the free ones.
+    #[serde(default)]
+    level: Option<String>,
 }
 
 fn context(of: &impl Serialize) -> String {
@@ -222,14 +225,24 @@ impl Challenges {
         let complete = pick.players.task == Task::Complete;
         let wanted = pick.search.to_lowercase();
         let found = |c: &&Challenge| c.id.to_lowercase().contains(&wanted) || bentobox_core::text::to_plain(&c.friendly_name).to_lowercase().contains(&wanted);
-        let challenges: Vec<&Challenge> = definitions.challenges.iter().filter(|c| progress.is_done(&c.id) != complete).filter(found).collect();
+        let shown = |c: &&Challenge| pick.level.as_ref().is_none_or(|level| *level == c.level);
+        let mut challenges: Vec<&Challenge> =
+            definitions.challenges.iter().filter(|c| progress.is_done(&c.id) != complete).filter(found).filter(shown).collect();
+        // By level, as players see them: the free challenges, then each level in order.
+        let rank = |c: &&Challenge| definitions.levels.iter().position(|level| level.id == c.level).map_or(0, |at| at + 1);
+        challenges.sort_by_key(rank);
+        let level_name = |id: &str| {
+            let name = definitions.level(id).map_or_else(|| tr("buttons.free-challenges.name", &[]), |level| level.friendly_name.clone());
+            bentobox_core::text::to_plain(&name).trim().to_string()
+        };
 
         let border = if complete { "minecraft:lime_stained_glass_pane" } else { "minecraft:orange_stained_glass_pane" };
         let mut panel = Panel::bordered(&Self::panel_name(PICK), &context(pick), &tr("titles.challenge-selector", &[]), 5, border);
         let now = platform.now_ms();
         Self::fill_page(bentobox, &language, &mut panel, (pick.page, &pick.search), &challenges, |slot, challenge| {
             let (lore, _) = self.challenge_lore(bentobox, &language, challenge, &progress, now);
-            let item = PanelItem::new(slot, &challenge.icon, &challenge.friendly_name).lore(&lore).id(&format!("challenge:{}", challenge.id));
+            let level = tr("descriptions.challenge.level", &[("level", &level_name(&challenge.level))]);
+            let item = PanelItem::new(slot, &challenge.icon, &challenge.friendly_name).lore(&level).lore(&lore).id(&format!("challenge:{}", challenge.id));
             if pick.chosen.contains(&challenge.id) {
                 tips(item, &[tr("buttons.entity.selected", &[]), tr("tips.click-to-deselect", &[])]).glowing(true)
             } else {
@@ -249,6 +262,12 @@ impl Challenges {
         }
         panel.put(tips(accept, &[tr("tips.click-to-save", &[])]).id("accept"));
         panel.put(tips(button(5, "minecraft:iron_door", "cancel"), &[tr("tips.click-to-cancel", &[])]).id("cancel"));
+        if !definitions.levels.is_empty() {
+            let showing = pick.level.as_deref().map_or_else(|| tr("buttons.level_filter.all", &[]), level_name);
+            let icon = pick.level.as_deref().and_then(|id| definitions.level(id)).map_or("minecraft:hopper", |level| level.icon.as_str());
+            let filter = button(38, icon, "level_filter").lore(&tr("buttons.level_filter.value", &[("level", &showing)])).id("level");
+            panel.put(tips(filter, &[tr("tips.left-click-to-cycle", &[]), tr("tips.right-click-to-cycle", &[])]));
+        }
         bentobox.open_panel(platform, admin, panel).await;
     }
 
@@ -322,7 +341,7 @@ impl Challenges {
             ("player", player) => {
                 let player = PlayerId(player.to_string());
                 if list.task != Task::ResetAll {
-                    let pick = Pick { players: list, player, page: 0, search: String::new(), chosen: Vec::new() };
+                    let pick = Pick { players: list, player, page: 0, search: String::new(), chosen: Vec::new(), level: None };
                     return self.open_pick(bentobox, platform, admin, &pick).await;
                 }
                 // The first click picks a player, the second is to be sure.
@@ -366,6 +385,18 @@ impl Challenges {
                 return self.open_players(bentobox, platform, admin, &pick.players).await;
             }
             ("page", page) => pick.page = page.parse().unwrap_or(0),
+            ("level", _) => {
+                // All, the free challenges, then each level, and round again.
+                let definitions = self.definitions();
+                let mut choices: Vec<Option<String>> = vec![None];
+                if definitions.challenges.iter().any(|c| c.level.is_empty()) {
+                    choices.push(Some(String::new()));
+                }
+                choices.extend(definitions.levels.iter().map(|level| Some(level.id.clone())));
+                let at = choices.iter().position(|choice| *choice == pick.level).unwrap_or(0);
+                let next = if right { at + choices.len() - 1 } else { at + 1 };
+                (pick.level, pick.page) = (choices[next % choices.len()].clone(), 0);
+            }
             ("search", _) if right => (pick.search, pick.page) = (String::new(), 0),
             ("search", _) => return Self::ask_search(bentobox, platform, admin, panel).await,
             ("answer", text) => (pick.search, pick.page) = (text.to_string(), 0),

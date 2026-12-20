@@ -374,6 +374,77 @@ impl Parser {
     }
 }
 
+/// The name a tag is tracked under while it is open: `aqua` and `color:aqua` are both
+/// "color".
+fn tracked_name(tag: &str) -> String {
+    let name = split_args(tag).into_iter().next().unwrap_or_default().to_ascii_lowercase();
+    if color(&name).is_some() { "color".to_string() } else { canonical(&name) }
+}
+
+/// The message as the lines of a description, which are shown one at a time: each line
+/// opens again the tags and legacy codes still in force where the line before it ended,
+/// as Java BentoBox's do. `<aqua>one\ntwo</aqua>` is `<aqua>one` and `<aqua>two</aqua>`.
+pub fn lines(message: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    // Open tags as written, with the name they close by, innermost last.
+    let mut open: Vec<(String, String)> = Vec::new();
+    let mut legacy = String::new();
+    for line in message.lines() {
+        let carried: String = open.iter().map(|(_, tag)| format!("<{tag}>")).collect();
+        out.push(format!("{legacy}{carried}{line}"));
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            match chars[i] {
+                '\\' if chars.get(i + 1) == Some(&'<') => i += 1,
+                '<' => {
+                    if let Some(len) = tag_length(&chars[i + 1..]) {
+                        let tag: String = chars[i + 1..i + 1 + len].iter().collect();
+                        let tag = tag.trim();
+                        if let Some(name) = tag.strip_prefix('/') {
+                            let name = tracked_name(name.trim());
+                            if let Some(at) = open.iter().rposition(|(open, _)| *open == name) {
+                                open.truncate(at);
+                            }
+                        } else if tag.eq_ignore_ascii_case("reset") {
+                            open.clear();
+                            legacy.clear();
+                        } else if !matches!(tracked_name(tag).as_str(), "newline" | "br") && Parser::default().open_tag(tag) {
+                            open.push((tracked_name(tag), tag.to_string()));
+                        }
+                        i += len + 1;
+                    }
+                }
+                sign @ ('&' | '§') => {
+                    let rest: String = chars[i + 1..].iter().take(13).collect();
+                    if bukkit_hex(&chars[i + 1..]).is_some() {
+                        legacy = format!("{sign}{rest}");
+                        i += 13;
+                    } else if hex_color(&rest.chars().take(7).collect::<String>()).is_some() {
+                        legacy = format!("{sign}{}", rest.chars().take(7).collect::<String>());
+                        i += 7;
+                    } else if let Some(code) = chars.get(i + 1).map(char::to_ascii_lowercase) {
+                        if COLORS.iter().any(|c| c.1 == code) {
+                            legacy = format!("{sign}{code}");
+                            i += 1;
+                        } else if "lonmk".contains(code) {
+                            legacy.push(sign);
+                            legacy.push(code);
+                            i += 1;
+                        } else if code == 'r' {
+                            legacy.clear();
+                            i += 1;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
 /// The message with all styling removed.
 pub fn to_plain(message: &str) -> String {
     parse(message).into_iter().map(|s| s.text).collect()
@@ -622,6 +693,16 @@ pub fn best_match<'a>(typed: &str, names: impl Iterator<Item = (&'a str, &'a str
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lines_carry_open_tags_and_codes() {
+        assert_eq!(lines("<aqua>Rank that\nbreaks blocks.</aqua>"), ["<aqua>Rank that", "<aqua>breaks blocks.</aqua>"]);
+        assert_eq!(lines("<b><red>a</red>\nb</b>\nc"), ["<b><red>a</red>", "<b>b</b>", "c"]);
+        assert_eq!(lines("&ared &lbold\nstill\n&rplain"), ["&ared &lbold", "&a&lstill", "&a&l&rplain"]);
+        assert_eq!(lines("<click:run_command:'/is go'>go\nhome</click>"), ["<click:run_command:'/is go'>go", "<click:run_command:'/is go'>home</click>"]);
+        assert_eq!(to_plain(&lines("<aqua>a\nb</aqua>")[1]), "b");
+        assert_eq!(lines("<player> said\nhi"), ["<player> said", "hi"]);
+    }
+
     use super::*;
 
     fn styled(text: &str, color: &str) -> Span {

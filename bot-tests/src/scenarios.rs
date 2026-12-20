@@ -159,10 +159,19 @@ async fn admins_complete_and_reset_challenges_from_the_menu() {
     admin.command("oba challenges");
     admin.panel("Challenges Admin Menu").await.click("Complete User Challenge(-s)");
     admin.panel("Choose Player").await.click("Mia");
-    // It is on the second page.
-    admin.panel("Challenge Selector").await.click("Next Page");
-    admin.pause(1000).await;
-    admin.panel("Challenge Selector").await.click("Apple Picker");
+    // Shown by level, and one level at a time if asked.
+    for _ in 0..3 {
+        let pick = admin.panel("Challenge Selector").await;
+        if pick.item("Level").lore.iter().any(|line| line.contains("Showing: Novice")) {
+            break;
+        }
+        pick.click("Level");
+        admin.pause(1000).await;
+    }
+    let pick = admin.panel("Challenge Selector").await;
+    assert!(pick.item("Apple Picker").lore.first().is_some_and(|line| line.contains("Level: Novice")), "the level comes first: {:?}", pick.item("Apple Picker").lore);
+    assert!(!pick.has("Animal farm"), "a Competent challenge is not shown");
+    pick.click("Apple Picker");
     admin.pause(1000).await;
     admin.panel("Challenge Selector").await.click("Accept Selected");
     admin.expect_chat("You completed the challenge").await;
@@ -1387,6 +1396,10 @@ async fn visitors_come_and_go_unharmed() {
     visitor.pause(2000).await;
     assert_eq!(visitor.deaths(), 0, "nor does the void");
     assert!(visitor.position().y > 100.0, "they are brought back: {:?}", visitor.position());
+    // And the owner sees them there: a teleport could leave others seeing them in the void.
+    // The owner's own bot is among those it sees.
+    let seen: Vec<_> = owner.mobs("Player").iter().map(|player| player.position).collect();
+    assert!(seen.len() == 2 && seen.iter().all(|at| at.y > 100.0), "the owner sees the visitor back: {seen:?}");
 
     assert!(!visitor.heard("to your island"), "it is not theirs");
 

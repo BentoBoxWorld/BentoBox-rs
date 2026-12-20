@@ -107,13 +107,13 @@ impl Button {
 
     /// Adds description lines; a line with line breaks becomes several.
     pub fn describe(mut self, text: &str) -> Self {
-        self.description.extend(text.trim_end().lines().map(str::to_string));
+        self.description.extend(crate::text::lines(text.trim_end()));
         self
     }
 
     /// Adds lines that stay even when the template has a description of its own.
     pub fn detail(mut self, text: &str) -> Self {
-        self.details.extend(text.trim_end().lines().map(str::to_string));
+        self.details.extend(crate::text::lines(text.trim_end()));
         self
     }
 
@@ -403,7 +403,7 @@ impl<G: GameMode> BentoBox<G> {
             let tips: Vec<String> = actions.iter().filter_map(|a| a.tooltip.as_ref()).map(|tip| self.template_text(language, tip, &button.vars)).collect();
             if !tips.is_empty() {
                 item.lore.push(" ".to_string());
-                item.lore.extend(tips.iter().flat_map(|tip| tip.trim_end().lines()).map(str::to_string));
+                item.lore.extend(tips.iter().flat_map(|tip| crate::text::lines(tip.trim_end())));
             }
             item.clicks = ButtonTemplate::clicks(&actions);
         }

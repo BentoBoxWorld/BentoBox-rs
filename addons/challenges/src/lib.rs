@@ -626,21 +626,17 @@ impl Challenges {
         if lines.is_empty() { String::new() } else { format!("{}\n{}", tr(title, &[]), lines.join("\n")) }
     }
 
-    /// A reward's lines: text, items, experience and commands.
+    /// A reward's lines: text, items and experience. Unlike Java Challenges, the commands
+    /// it runs are not listed: they are how a reward is given, not what it is, and the
+    /// reward's text says what they do. The editor still shows them.
     fn reward_lines<G: GameMode>(&self, bentobox: &BentoBox<G>, language: &str, section: &str, reward: &Reward<'_>) -> String {
         let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(language, &format!("challenges.gui.descriptions.{section}.{key}"), vars);
-        let commands = if reward.commands.is_empty() {
-            String::new()
-        } else {
-            let lines: Vec<String> = reward.commands.iter().map(|c| tr("command", &[("command", c)])).collect();
-            format!("{}\n{}", tr("commands-title", &[]), lines.join("\n"))
-        };
         let vars = [
             ("text", reward.text.to_string()),
             ("items", self.item_lines(bentobox, language, section, "item-title", reward.items)),
             ("experience", if reward.experience > 0 { tr("experience", &[("number", &reward.experience.to_string())]) } else { String::new() }),
             ("money", String::new()),
-            ("commands", commands),
+            ("commands", String::new()),
         ];
         let body = compose(&tr("lore", &[]), &vars);
         // The heading alone says nothing.

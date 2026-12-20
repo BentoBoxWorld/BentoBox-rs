@@ -61,7 +61,7 @@ impl PanelItem {
 
     /// Adds description lines; a line with line breaks becomes several.
     pub fn lore(mut self, text: &str) -> Self {
-        self.lore.extend(text.trim_end().lines().map(str::to_string));
+        self.lore.extend(crate::text::lines(text.trim_end()));
         self
     }
 

@@ -542,7 +542,14 @@ impl PumpkinPlatform {
         player.player.set_velocity((0.0, 0.0, 0.0));
         soften_landing(&player.player);
         let (yaw, pitch) = (facing.map(|f| f.0), facing.map(|f| f.1));
-        player.player.teleport_world(world, (pos[0], pos[1], pos[2]), yaw, pitch).await;
+        // Within a world, a plain teleport. Pumpkin's teleport to another world also works
+        // within one, but sends the player there as if from another dimension, and other
+        // players can be left seeing them where they were, or only their name.
+        if player.player.get_world().get_name() == world.get_name() {
+            player.player.teleport((pos[0], pos[1], pos[2]), yaw, pitch, world).await;
+        } else {
+            player.player.teleport_world(world, (pos[0], pos[1], pos[2]), yaw, pitch).await;
+        }
         Ok(())
     }
 }
