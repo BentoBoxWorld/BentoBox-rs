@@ -11,6 +11,7 @@ publish = false
 [workspace]
 
 [dependencies]
+serde_json = "1"
 # Azalea speaks one Minecraft version at a time. This commit is Minecraft 26.4
 # (protocol 778), which is what Pumpkin 0.3.0 takes. Move it when Pumpkin moves.
 azalea = { git = "https://github.com/azalea-rs/azalea", rev = "43d78881f5" }

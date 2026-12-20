@@ -630,6 +630,7 @@ name = "bentobox-bot-tests"
 version = "0.1.0"
 dependencies = [
  "azalea",
+ "serde_json",
  "tokio",
 ]
 

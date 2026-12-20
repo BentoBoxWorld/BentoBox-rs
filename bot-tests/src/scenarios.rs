@@ -42,6 +42,7 @@ scenarios!(
     blueprint_is_copied_and_pasted_with_what_is_in_it,
     blueprint_is_saved_loaded_made_into_an_island_and_deleted,
     each_game_has_its_own_inventory,
+    a_challenge_takes_blocks_and_mobs,
 );
 
 /// A new island for the bot, standing on it.
@@ -480,8 +481,73 @@ async fn warp_sign_is_written_warped_to_and_broken() {
     owner.break_block(sign).await;
     owner.expect_chat("Warp sign removed").await;
     owner.command_says("ob warps", "no warps available yet").await;
+
+    // A sign that goes without being broken takes its warp with it, and one that another
+    // sign replaces turns red.
+    owner.give("oak_sign", 2).await;
+    owner.hold(1).await;
+    owner.place_sign(stand, ["[Welcome]", "one", "", ""]).await;
+    owner.expect_chat("Success!").await;
+    console(&format!("execute at Wendy run setblock {} {} {} minecraft:air", sign.x, sign.y, sign.z));
+    owner.pause(3000).await;
+    owner.command_says("ob warps", "no warps available yet").await;
+    owner.forget();
+    owner.place_sign(stand, ["[Welcome]", "two", "", ""]).await;
+    owner.expect_chat("Success!").await;
+    let second = BlockPos::new(stand.x, stand.y, stand.z + 1);
+    console(&format!("execute at Wendy run setblock {} {} {} minecraft:stone", second.x, second.y, second.z));
+    owner.give("oak_sign", 1).await;
+    owner.forget();
+    owner.place_sign(second, ["[Welcome]", "three", "", ""]).await;
+    owner.expect_chat("Old warp sign deactivated").await;
+    owner.pause(3000).await;
+    let text = owner.block_entity(sign);
+    assert!(text.contains("red") && text.contains("two"), "the first sign is red and keeps its text: {text}");
     owner.leave();
     visitor.leave();
+}
+
+/// The plugin's data folder on the bots' server.
+fn data_folder() -> std::path::PathBuf {
+    let log = std::path::PathBuf::from(std::env::var("BOT_LOG").expect("BOT_LOG is not set: use run.sh"));
+    log.parent().unwrap().join("plugins/data/bentobox")
+}
+
+async fn a_challenge_takes_blocks_and_mobs() {
+    let bot = island("Tess").await;
+    // A challenge like those of the file, added to it.
+    let file = data_folder().join("challenges/default.json");
+    let mut all: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).expect("the challenges")).unwrap();
+    let challenge = serde_json::json!({
+        "uniqueId": "offering", "friendlyName": "Offering", "deployed": true, "description": [], "icon": "", "order": 99, "challengeType": "ISLAND",
+        "environment": [], "level": "", "repeatable": true,
+        "requirements": {"parameters": {
+            "requiredBlocks": {"GOLD_BLOCK": 2}, "removeBlocks": true, "requiredEntities": {"COW": 1}, "removeEntities": true, "searchRadius": 8
+        }}
+    });
+    all["challengeList"].as_array_mut().unwrap().push(challenge);
+    std::fs::write(&file, all.to_string()).unwrap();
+    console("oba challenges reload");
+    bot.pause(1000).await;
+    let below = bot.block_below();
+    let at = |dx: i32| BlockPos::new(below.x + dx, below.y + 3, below.z);
+    for dx in [2, 3, 5] {
+        let pos = at(dx);
+        console(&format!("execute at Tess run setblock {} {} {} minecraft:gold_block", pos.x, pos.y, pos.z));
+    }
+    console("execute at Tess run setblock ~2 ~-1 ~2 minecraft:stone");
+    console("execute at Tess run summon minecraft:cow ~2 ~ ~2");
+    bot.pause(1500).await;
+    assert_eq!(bot.mobs("Cow").len(), 1, "the cow is there");
+    bot.command("ob challenges complete offering");
+    bot.expect_chat("You completed the").await;
+    bot.pause(1500).await;
+    let left: Vec<String> = [2, 3, 5].map(|dx| bot.block_at(at(dx))).into();
+    assert_eq!(left, ["Air", "Air", "GoldBlock"], "the nearest two are taken");
+    assert!(bot.mobs("Cow").is_empty(), "and the cow");
+    bot.command_says("ob challenges complete offering", "You still need").await;
+    assert_eq!(bot.block_at(at(5)), "GoldBlock", "nothing is taken for nothing");
+    bot.leave();
 }
 
 async fn admin_hides_a_flag_and_opens_the_world_settings() {
@@ -882,8 +948,7 @@ async fn each_game_has_its_own_inventory() {
 
 /// The one record InvSwitcher has that mentions the sword.
 fn saved_states() -> std::path::PathBuf {
-    let log = std::path::PathBuf::from(std::env::var("BOT_LOG").expect("BOT_LOG is not set: use run.sh"));
-    let folder = log.parent().unwrap().join("plugins/data/bentobox/database/InvSwitcher/InventoryStorage");
+    let folder = data_folder().join("database/InvSwitcher/InventoryStorage");
     let files = std::fs::read_dir(&folder).expect("InvSwitcher's records").flatten().map(|file| file.path());
     files.into_iter().find(|file| std::fs::read_to_string(file).is_ok_and(|text| text.contains("Excalibur"))).expect("a record with the sword")
 }

@@ -504,7 +504,8 @@ cd bot-tests
   with items; warp signs (written, refused, warped to and broken); homes; reset; admin
   commands; player counts and the spawn island; a BSkyBlock island and its End; a reset
   refused by its cool down and a teleport that waits for the player to stand still; an
-  AcidIsland island, its sea and the burn of its water; an inventory for each game; the
+  AcidIsland island, its sea and the burn of its water; an inventory for each game; a challenge
+  that takes blocks and a mob; the
   admin blueprint commands: a box with a chest, a coloured sign, a torch, a nether portal
   and a named baby sheep copied and pasted, saved to a file, listed, loaded, made into an
   island through a bundle, and deleted.
