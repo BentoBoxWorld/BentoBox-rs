@@ -182,46 +182,50 @@ pub async fn restore(player: &Player, state: &PlayerState, parts: &StateParts) {
     player.send_health();
 }
 
-/// How many players in a world are being given advancements back, with its game rule from
-/// before. The server announces each in chat as if it had just been made.
-static QUIET_WORLDS: Shared<Vec<(String, u32, bool)>> = Shared::new();
+/// The game rules being held: the world, the rule, by how many, and what it was before.
+static HELD_RULES: Shared<Vec<(String, String, u32, bool)>> = Shared::new();
 
-/// Keeps a world from announcing advancements while it is held.
-struct Quiet {
+/// Keeps one of a world's game rules, of those that are on or off, at a value until it is
+/// dropped. Several can hold the same rule at once, at the same value.
+pub struct HeldRule {
     world: World,
+    rule: GameRule,
     ended: Cell<bool>,
 }
 
-impl Quiet {
-    fn begin(world: World) -> Self {
-        let name = world.get_name();
-        QUIET_WORLDS.with(|quiet| {
-            let mut quiet = quiet.borrow_mut();
-            if let Some(entry) = quiet.iter_mut().find(|entry| entry.0 == name) {
-                entry.1 += 1;
+impl HeldRule {
+    pub fn hold(world: World, rule: GameRule, value: bool) -> Self {
+        let (name, id) = (world.get_name(), format!("{rule:?}"));
+        HELD_RULES.with(|held| {
+            let mut held = held.borrow_mut();
+            if let Some(entry) = held.iter_mut().find(|entry| entry.0 == name && entry.1 == id) {
+                entry.2 += 1;
                 return;
             }
-            let before = !matches!(world.get_game_rule(GameRule::ShowAdvancementMessages), GameRuleValue::Bool(false));
-            world.set_game_rule(GameRule::ShowAdvancementMessages, GameRuleValue::Bool(false));
-            quiet.push((name, 1, before));
+            let before = match world.get_game_rule(rule) {
+                GameRuleValue::Bool(before) => before,
+                _ => !value,
+            };
+            world.set_game_rule(rule, GameRuleValue::Bool(value));
+            held.push((name, id, 1, before));
         });
-        Self { world, ended: Cell::new(false) }
+        Self { world, rule, ended: Cell::new(false) }
     }
 }
 
-impl Drop for Quiet {
+impl Drop for HeldRule {
     fn drop(&mut self) {
         if self.ended.replace(true) {
             return;
         }
-        let name = self.world.get_name();
-        QUIET_WORLDS.with(|quiet| {
-            let mut quiet = quiet.borrow_mut();
-            let Some(at) = quiet.iter().position(|entry| entry.0 == name) else { return };
-            quiet[at].1 -= 1;
-            if quiet[at].1 == 0 {
-                let (_, _, before) = quiet.remove(at);
-                self.world.set_game_rule(GameRule::ShowAdvancementMessages, GameRuleValue::Bool(before));
+        let (name, id) = (self.world.get_name(), format!("{:?}", self.rule));
+        HELD_RULES.with(|held| {
+            let mut held = held.borrow_mut();
+            let Some(at) = held.iter().position(|entry| entry.0 == name && entry.1 == id) else { return };
+            held[at].2 -= 1;
+            if held[at].2 == 0 {
+                let before = held.remove(at).3;
+                self.world.set_game_rule(self.rule, GameRuleValue::Bool(before));
             }
         });
     }
@@ -243,7 +247,8 @@ async fn restore_advancements(player: &Player, wanted: Option<&BTreeMap<String, 
     if to_award.is_empty() {
         return;
     }
-    let _quiet = Quiet::begin(player.get_world());
+    // The server announces each in chat as if it had just been made.
+    let _quiet = HeldRule::hold(player.get_world(), GameRule::ShowAdvancementMessages, false);
     for (id, criterion) in to_award {
         player.award_advancement_criterion(id.clone(), criterion.clone()).await;
     }

@@ -59,6 +59,12 @@ pub struct BentoBox<G: GameMode> {
     pub(crate) prompts: Mutex<HashMap<PlayerId, crate::prompts::Prompt>>,
     /// Players on a locked island who were told that they may be there.
     pub(crate) lock_bypassed: Mutex<HashSet<PlayerId>>,
+    /// Players turned back at an island's edge, who have been told why.
+    pub(crate) kept_out: Mutex<HashSet<PlayerId>>,
+    /// Players with something put away for them since they died as visitors.
+    pub(crate) kept: Mutex<HashSet<PlayerId>>,
+    /// The island each player is on.
+    pub(crate) visiting: Mutex<std::collections::HashMap<PlayerId, String>>,
     /// Players who have switched off their right to bypass protection.
     pub(crate) no_bypass: Mutex<HashSet<PlayerId>>,
     /// Players whose protection checks are reported to the console, and the reports
@@ -115,6 +121,9 @@ impl<G: GameMode> BentoBox<G> {
             world_flags: std::sync::RwLock::new(Self::load_world_flags(&*storage, game_mode.name())),
             settings_modes: Default::default(),
             lock_bypassed: Default::default(),
+            kept_out: Default::default(),
+            kept: Default::default(),
+            visiting: Default::default(),
             no_bypass: Default::default(),
             why: Default::default(),
             why_reports: Default::default(),

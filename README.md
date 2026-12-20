@@ -30,7 +30,19 @@ roadmap for what is still to come.
   protected area (breaking, placing, buckets, containers and work blocks, doors, redstone,
   hurting animals, monsters and villagers, dropping items), PVP as an island setting,
   and island locking; the magic block cannot fall, be pushed by pistons or be blown up.
-- Players who die in the game world respawn on their island.
+- Enter and exit messages (`ENTER_EXIT_MESSAGES`). Banned and locked-out players are
+  stopped at the island's edge, in the nether and the end too. Not done: turning back a
+  boat or minecart they ride in; they are sent away within two seconds of arriving.
+- Visitors are safe from the kinds of damage in `invincible-visitors`, which admins change
+  in the panel the `INVINCIBLE_VISITORS` flag opens; monsters leave them alone, and the
+  void brings them back to the island. `VISITOR_KEEP_INVENTORY` (off at first) lets them
+  keep items and experience when they die: both are put away in the database at death and
+  given back when they are in the game again.
+- Monsters near a player who teleports to or respawns on their own island are thrown back
+  (`REMOVE_MOBS`, `clear-radius`, `flingback`, `teleport-remove-mobs`,
+  `remove-mobs-whitelist`).
+- Players who die in the game world respawn on their island. Those without one go to the
+  server's spawn.
 - A player who arrives in a game world from a world with other weather is shown the
   right weather. The server does not tell them, so the world's weather is flipped for
   three ticks and put back; players already there see the rain thin for a moment.
@@ -267,7 +279,7 @@ roadmap for what is still to come.
 The [roadmap](ROADMAP.md) has the order things will be done in. In short:
 
 - **Framework**
-  - Most of Java's 150 flags (58 are in), command ranks, typing "confirm" before a reset.
+  - Most of Java's 150 flags (62 are in), command ranks, typing "confirm" before a reset.
   - The `language` command; the team, invite and homes panels.
   - Admin `purge`, `team fix`, `setprotectionlocation`, `range display` and bonus ranges.
   - Team invitations and pending confirmations do not outlast a restart.
@@ -520,7 +532,7 @@ cd bot-tests
   refused by its cool down and a teleport that waits for the player to stand still; an
   AcidIsland island, its sea and the burn of its water; an inventory for each game; a challenge
   that takes blocks and a mob; a visitor who may not light fires, take an armour stand or
-  an item, or arrive by ender pearl, and TNT and a creeper beside a magic block; magic blocks of every kind (plant, water, mob); the nether
+  an item, or arrive by ender pearl; a visitor who comes and goes, falls, dies and is locked out, and TNT and a creeper beside a magic block; magic blocks of every kind (plant, water, mob); the nether
   roof and an ordinary nether; the
   admin blueprint commands: a box with a chest, a coloured sign, a torch, a nether portal
   and a named baby sheep copied and pasted, saved to a file, listed, loaded, made into an

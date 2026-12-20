@@ -147,6 +147,20 @@ pub struct WorldSettings {
     /// Modal dialog options. Dialogs are the 'menu they can't click away' shown to
     /// players for high-friction flows.
     pub dialogs: crate::dialogs::DialogSettings,
+    /// Invincible visitors. List of damages that will not affect visitors.
+    /// Make list blank if visitors should receive all damages
+    pub invincible_visitors: Vec<String>,
+    /// Remove hostile mob on teleport box radius
+    /// If hostile mobs are cleared on player teleport, then this sized box will be cleared
+    /// around the player. e.g. 5 means a 10 x 10 x 10 box around the player
+    /// Be careful not to make this too big. Does not cover standard nether or end teleports.
+    pub clear_radius: f64,
+    /// Flingback power. How far hostile mobs will be flung back when a player teleports into them.
+    pub flingback: f64,
+    /// Remove mobs on teleport.
+    pub teleport_remove_mobs: bool,
+    /// Mob white list - these mobs will NOT be removed when logging in or doing /island
+    pub remove_mobs_whitelist: Vec<String>,
     /// World flags. These are boolean settings for various flags for this world
     pub flags: std::collections::BTreeMap<String, bool>,
     /// These are the default protection settings for new islands.
@@ -261,6 +275,11 @@ impl Default for WorldSettings {
             delay_time: 0,
             default_game_mode: "SURVIVAL".into(),
             dialogs: Default::default(),
+            invincible_visitors: crate::visitors::INVINCIBLE_VISITORS.map(String::from).to_vec(),
+            clear_radius: 5.0,
+            flingback: 5.0,
+            teleport_remove_mobs: false,
+            remove_mobs_whitelist: ["enderman", "wither", "zombie_villager"].map(String::from).to_vec(),
             flags: Default::default(),
             default_island_flags: Default::default(),
             default_island_settings: Default::default(),

@@ -27,6 +27,8 @@ pub struct WorldFlags {
     pub default_island_settings: BTreeMap<String, bool>,
     /// True for a flag hidden from players, false for one shown that the config hides.
     pub hidden: BTreeMap<String, bool>,
+    /// The kinds of damage visitors are safe from, once an admin has changed them.
+    pub invincible_visitors: Option<Vec<String>>,
     /// When an admin last reset everyone's resets, in milliseconds since the Unix epoch.
     /// Players last seen before then start again from none.
     pub reset_epoch: u64,
