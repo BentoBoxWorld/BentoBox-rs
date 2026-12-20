@@ -1346,6 +1346,21 @@ mod tests {
     }
 
     #[test]
+    fn a_disbanded_teams_deaths_stay_with_the_island() {
+        let (bentobox, platform, alice, island) = loaded("disband");
+        let level = bentobox.addon::<Level>().unwrap();
+        bentobox.player_joined(&platform, &alice);
+        let bob = platform.join("bob");
+        bentobox.player_joined(&platform, &bob);
+        add_member(&bentobox, &island, bob.id());
+        die_on(&bentobox, &island, &alice);
+        die_on(&bentobox, &island, &bob);
+        let admin = platform.join_admin("admin");
+        run(&bentobox, &platform, &admin, Root::Admin, &["team", "disband", "alice"]);
+        assert_eq!(deaths_of(level, &island), (vec![("alice".into(), 1)], 1));
+    }
+
+    #[test]
     fn a_leavers_deaths_stay_with_the_island() {
         let (bentobox, platform, alice, island) = loaded("leaver");
         let level = bentobox.addon::<Level>().unwrap();

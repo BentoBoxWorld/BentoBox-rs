@@ -1924,7 +1924,11 @@ impl<G: GameMode> BentoBox<G> {
         for member in &team {
             island.members.remove(member);
         }
-        self.save_island(island)?;
+        self.save_island(island.clone())?;
+        // As in Java BentoBox, each member of a disbanded team has been kicked.
+        for member in &team {
+            self.addons.on_team_left(self, &island, member);
+        }
         for member in team.iter().chain([&target]) {
             if let Some(online) = call.platform.player(member) {
                 self.tell(&online, &key("disbanded"), &[]);

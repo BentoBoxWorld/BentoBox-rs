@@ -184,20 +184,35 @@ islands and go to its nether and end. See the roadmap for what is still to come.
 
 ## Not done yet
 
-MythicMobs bosses in finales; a finale boss can still change blocks (creepers, withers); the bank and economy phase requirements;
-Challenges' admin panels (challenges are edited in `default.json`), team challenges,
-money, removing blocks and mobs, biome and advancement requirements, statistics about one
-item or mob, and the history log; Warps' `PLACE_WARP` flag (team members may place signs), warps in other worlds and on
-maps, and turning an old sign red when a new one replaces it; Level's top ten by day, week and month, its detail, donation and value panels, donated
-blocks, chest contents, and nether and end; the
-most of the 150 flags (see the roadmap), command ranks;
-the admin `purge` commands; the blueprint bundle editor panel (bundles are edited in
-their `.json` files), showing the marked box with particles, `blueprint sink`,
-copying biomes, the dye a sign was coloured with, item details other than those listed
-above; blueprint costs and use limits; banners, what item frames hold, paintings'
-pictures, display entities, horses' looks and saddles, villager types and trades; the level of an island's nether and end parts; homes and PVP settings
-of their own for the nether and end; a vanilla nether or end for a game mode without
-islands there.
+The [roadmap](ROADMAP.md) has the order things will be done in. In short:
+
+- **Framework**
+  - Most of Java's 150 flags (42 are in), command ranks, typing "confirm" before a reset.
+  - The `language` command; the team, invite and homes panels.
+  - Admin `purge`, `team fix`, `setprotectionlocation`, `range display` and bonus ranges.
+  - Team invitations and pending confirmations do not outlast a restart.
+- **Blueprints**
+  - The bundle editor panel (bundles are edited in their `.json` files), showing the
+    marked box with particles, `blueprint sink`, copying biomes, costs and use limits.
+  - Banners' patterns, display entities, the dye a sign was coloured with, and item
+    details other than those listed above.
+  - What the server gives a plugin no way to read or set: what item frames hold,
+    paintings' pictures, horses' looks and saddles, villager types and trades.
+- **Nether and End**
+  - Homes and PVP settings of their own; the level of an island's nether and end parts;
+    a vanilla nether or end for a game mode without islands there.
+- **Game modes**: AcidIsland, CaveBlock, SkyGrid and Boxed.
+- **OneBlock**: MythicMobs bosses in finales; a finale boss can still change blocks
+  (creepers, withers); the bank and economy phase requirements.
+- **Level**: the top ten by day, week and month; the detail, donation and value panels;
+  donated blocks; chest contents; `admin level setvalue`.
+- **Warps**: the `PLACE_WARP` flag (team members may place signs), warps in other worlds,
+  turning an old sign red when a new one replaces it.
+- **Challenges**: the admin panels (challenges are edited in `default.json`), team
+  challenges, money, removing blocks and mobs, biome and advancement requirements,
+  statistics about one item or mob, the history log.
+- **Placeholders**: other plugins cannot ask for them yet (there is no placeholder
+  plugin for Pumpkin); the visitor lists and counts.
 
 Known differences from Java BentoBox: an island's nether and end parts are built when a
 player first goes there, not when the island is made. No island is made within 208

@@ -13,7 +13,18 @@ Two rules hold throughout:
 Every item also depends on what the Pumpkin plugin API offers. Where an event or call is
 missing the item is done as far as it can be and the gap goes in the Pumpkin bug record.
 
-## Tier 1: next
+## Next up
+
+1. Bot scenarios for the admin blueprint commands (copy, save, paste, an island made from
+   the saved file), so they are checked on a real server on every change.
+2. AcidIsland, which also turns on Level's underwater multiplier (it needs a sea height),
+   then CaveBlock.
+3. Nether and End leftovers: homes and PVP settings of their own, and the level of an
+   island's nether and end parts.
+4. More flags, in the groups listed under item 5.
+5. The `language` command and the team, invite and homes panels.
+
+## Tier 1: the first addons and full settings
 
 | # | Item | Notes |
 |---|------|-------|
@@ -50,14 +61,14 @@ Flags still to add, as the server's events allow:
 | 7 | **Remaining admin commands** | Done: `register`, `unregister`, `switch`, `why`, `tpuser`, `setmaxhomes`, `resethome`, `deletehomes`, `range set`, `reset`, `add` and `remove`, `team maxsize`, `team disbandall`, `setspawn`, `setspawnpoint`, the `resets` and `deaths` groups (with the reset limit and the death count behind them), `reload`. Left: `setprotectionlocation`, `range display` and the bonus ranges, the `purge` group, `team fix`. |
 | 8 | **Limits kept per island and player** | Done: reset limits and death counts; team, coop and trusted sizes (`team.maxsize.N`, `coop.maxsize.N`, `trust.maxsize.N`), homes (`island.maxhomes.N`) and the protection range (`island.range.N`) from the owner's permissions, kept on the island. The server cannot list a player's permissions, so numbers are looked for up to a cap. Command cool downs (invite, coop, trust, ban, reset) and the stand-still teleport delay, with `mod.bypasscooldowns` and `mod.bypassdelays`. Left: bonus ranges (with the Upgrades addon), unlimited sizes by a negative number, the settings-click cool down kept across restarts. |
 | 9 | **Dialogs** | Done: a dialog service in core, used as Java BentoBox uses it for confirmations, team invitations and the go picker, each with its config switch and chat as the fallback. Left: typed input in a dialog (names, numbers), which the server's dialogs cannot return yet (see `PUMPKIN-BUGS`), and the choose-your-game dialog, which needs a second game mode. |
-| 10 | **Placeholders** | Done: Java BentoBox's game mode placeholders (`%<gamemode>_island_name%` and the rest), filled in in locale messages, panels, holograms, command text and welcome signs, with a hook for addons (Level's are in) and `placeholders [player]` for admins to see them. Left: the visitor lists and counts, the coop and trust maximums, the historical member count, Level's weighted, per-block and periodic placeholders, and those of Challenges and Warps. Other plugins cannot use them: Pumpkin has no PlaceholderAPI. |
+| 10 | **Placeholders** | Done: Java BentoBox's game mode placeholders (`%<gamemode>_island_name%` and the rest), filled in in locale messages, panels, holograms, command text and welcome signs, with a hook for addons (Level's are in) and `placeholders [player]` for admins to see them. Left: the visitor lists and counts, the historical member count, Level's weighted, per-block and periodic placeholders, and those of Challenges and Warps. Other plugins cannot use them yet: there is no placeholder plugin for Pumpkin, though plugins can message each other, so BentoBox-rs could answer requests for them. |
 | 11 | **Things lost at restart** | Team invitations, the look-ahead queue of blocks, pending confirmations. |
 
 ## Tier 3: worlds, islands made from files, more game modes and addons
 
 | # | Item | Notes |
 |---|------|-------|
-| 12 | **Blueprints and bundles** | Done: reading Java BentoBox's `.blueprint`, `.blu` and bundle files, pasting islands from them (blocks, containers, signs, spawners, mobs), `create [bundle]`, `reset [bundle]`, the island creation panel, bundle permissions, the admin blueprint commands (`pos1`, `pos2`, `origin`, `copy`, `paste`, `save`, `load`, `list`, `rename`, `delete`) writing `.blueprint` files Java reads. Left: the bundle editor panel (bundles are edited as `.json` files), showing the marked box, `sink`, copying biomes, costs and use limits, banners, item frames and other block and mob details, pasting over several ticks. |
+| 12 | **Blueprints and bundles** | Done: reading Java BentoBox's `.blueprint`, `.blu` and bundle files, pasting islands from them (blocks, containers, signs, spawners, mobs), `create [bundle]`, `reset [bundle]`, the island creation panel, bundle permissions, the admin blueprint commands (`pos1`, `pos2`, `origin`, `copy`, `paste`, `save`, `load`, `list`, `rename`, `delete`) writing `.blueprint` files Java reads. Left: the bundle editor panel (bundles are edited as `.json` files), showing the marked box, `sink`, copying biomes, costs and use limits, banners' patterns, display entities, pasting over several ticks. What the server gives no way to copy: what item frames hold, paintings' pictures, horses' looks, villager types. |
 | 13 | **Nether and End islands** | Done: the three linked void worlds, portals between them, islands built there from the bundle on first visit, one protection for all three, deletion in all three, respawn and rejoin in the world left. Left: homes and `PVP_NETHER`/`PVP_END` of their own, a vanilla nether or end for game modes without islands there, the nether roof and spawn radius, making and linking portals, level of the nether and end parts. |
 | 14 | **Island spawn and world spawn** | Done: a spawn island (`setspawn`), `spawn`. Left: protection settings of its own for the spawn, removing the spawn again. |
 | 15 | **More game modes** | Done: BSkyBlock, and several game modes in one plugin. Next: AcidIsland, CaveBlock, SkyGrid, Boxed. |
@@ -72,7 +83,7 @@ These either depend on things Pumpkin does not have, or cost more than they seem
 |------|----------------|
 | Database backends other than JSON files (MySQL, MariaDB, PostgreSQL, MongoDB, SQLite) | A WASM plugin has no network sockets or native drivers today. JSON files in Java BentoBox's table layout are kept, one set for each game mode (`database/<game mode>/`). |
 | Hooks into Bukkit plugins (Vault, PlaceholderAPI, Multiverse, dynmap, MythicMobs, ItemsAdder, Slimefun, FAWE) | None exist for Pumpkin. Each needs a Pumpkin counterpart first; an economy is the one that matters most, for Bank, Challenges rewards and blueprint costs. |
-| Loading addons as separate files | Java BentoBox loads addon jars at run time. Here game modes and addons are compiled into the one plugin, chosen by config. Separate WASM addons would need plugins to call each other, which Pumpkin does not offer. |
+| Loading addons as separate files | Java BentoBox loads addon jars at run time. Here game modes and addons are compiled into the one plugin, chosen by config. Pumpkin plugins can send each other messages, so separate WASM addons are possible in principle, but every hook an addon uses would have to cross that boundary as a message. |
 | The web catalog, update checker and metrics | Depend on outbound HTTP from the plugin. |
 | Converters from other skyblock plugins | No such plugins exist on Pumpkin. |
 | Bedrock forms | Pumpkin has Bedrock form packets; panels and dialogs could be shown as forms to Bedrock players. Worth doing only once there are Bedrock players. |

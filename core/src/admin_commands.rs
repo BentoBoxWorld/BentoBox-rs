@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use crate::BentoBox;
+use crate::addons::AddonSet;
 use crate::commands::{CommandCall, Fail, RangeChange};
 use crate::gamemode::GameMode;
 use crate::island::Island;
@@ -165,7 +166,10 @@ impl<G: GameMode> BentoBox<G> {
             for member in &leaving {
                 island.members.remove(member);
             }
-            self.save_island(island)?;
+            self.save_island(island.clone())?;
+            for member in &leaving {
+                self.addons.on_team_left(self, &island, member);
+            }
             removed += leaving.len();
             changed += 1;
         }
