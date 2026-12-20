@@ -1978,7 +1978,11 @@ fn a_lone_obsidian_block_is_scooped_back_into_lava_with_an_empty_bucket() {
     assert!(alice.messages.borrow().last().unwrap().contains("Be careful next time"));
     // Then the player waits a minute.
     obsidian();
+    platform.advance(3_000);
     assert!(!scoop(&alice) && alice.messages.borrow().last().unwrap().contains("must wait"));
+    // A second click right after is refused without saying so again.
+    let told = alice.messages.borrow().len();
+    assert!(!scoop(&alice) && alice.messages.borrow().len() == told);
     platform.advance(61_000);
     // The last bucket fills in the hand.
     assert!(scoop(&alice) && lava(&alice) == 2);

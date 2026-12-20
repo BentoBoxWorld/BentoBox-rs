@@ -11,8 +11,19 @@ const OBSIDIAN: &str = "minecraft:obsidian";
 const BUCKET: &str = "minecraft:bucket";
 const LAVA_BUCKET: &str = "minecraft:lava_bucket";
 const COOLDOWN: &str = "obsidian-scooping";
+const TOLD: &str = "obsidian-scooping-told";
 
 impl<G: GameMode> BentoBox<G> {
+    /// Says why not, once: one click reaches the server more than once, and a held
+    /// button many times.
+    fn refuse_scoop<U: PlayerHandle>(&self, player: &U, now: u64, key: &str, vars: &[(&str, &str)]) {
+        let id = player.id().to_string();
+        if self.cooldown_left(now, TOLD, &id, None).is_none() {
+            self.set_cooldown(now, TOLD, &id, None, 2);
+            self.tell(player, key, vars);
+        }
+    }
+
     /// Called when a player right-clicks the block at `pos` with their main hand;
     /// `beside` is the block on the side that was clicked. Turns a lone obsidian block
     /// back into a bucket of lava for a survival player on their own island who clicked
@@ -36,14 +47,14 @@ impl<G: GameMode> BentoBox<G> {
         // The wait stops lava being made from nothing over and over.
         let now = platform.now_ms();
         if self.cooldown_left(now, COOLDOWN, &id.to_string(), None).is_some() {
-            self.tell(player, "protection.flags.OBSIDIAN_SCOOPING.cooldown", &[]);
+            self.refuse_scoop(player, now, "protection.flags.OBSIDIAN_SCOOPING.cooldown", &[]);
             return false;
         }
         // A block of a portal, or of anything built, is not a mistake to undo.
         let radius = settings.obsidian_scooping_radius.clamp(0, 15);
         let around = (-radius..=radius).flat_map(|x| (-radius..=radius).flat_map(move |y| (-radius..=radius).map(move |z| (x, y, z))));
         if around.filter(|offset| *offset != (0, 0, 0)).any(|(x, y, z)| name(BlockPos::new(pos.x + x, pos.y + y, pos.z + z)) == OBSIDIAN) {
-            self.tell(player, "protection.flags.OBSIDIAN_SCOOPING.obsidian-nearby", &[("radius", &radius.to_string())]);
+            self.refuse_scoop(player, now, "protection.flags.OBSIDIAN_SCOOPING.obsidian-nearby", &[("radius", &radius.to_string())]);
             return false;
         }
         // A single bucket fills in the hand. One of a stack is taken, and the full
