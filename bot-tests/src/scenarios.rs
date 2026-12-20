@@ -660,21 +660,9 @@ async fn copied_box(name: &str) -> (Bot, TestBox) {
     bot.forget();
     bot.command("bsb blueprint origin");
     bot.pause(1500).await;
-    // KNOWN BUG, to be fixed in the plugin or the server and not here: `origin` never
-    // finds the block looked at. The server knows which way the bot looks (`data get
-    // entity @s Rotation` agrees), yet the ray the plugin asks it for hits nothing, in
-    // this world and in the server's main world, even straight down at the block stood
-    // on. Until that is fixed the copy is made without an origin, which takes the place
-    // the admin stands in as the origin: the block above the bedrock.
+    assert!(bot.heard("Success"), "the bedrock looked at becomes the origin");
     let mut b = b;
-    if bot.heard("Success") {
-        b.origin = TestBox::BEDROCK;
-    } else {
-        assert!(bot.heard("Look at block within 20 blocks"), "origin either works or says it sees no block");
-        println!("  KNOWN BUG: origin does not find the bedrock block the admin looks at");
-        b.origin = (TestBox::BEDROCK.0, TestBox::BEDROCK.1 + 1, TestBox::BEDROCK.2);
-        stand_in(&bot, b.at(b.origin)).await;
-    }
+    b.origin = TestBox::BEDROCK;
     bot.command_says("bsb blueprint copy", "blocks to clipboard").await;
     (bot, b)
 }
