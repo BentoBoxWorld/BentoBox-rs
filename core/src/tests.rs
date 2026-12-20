@@ -69,9 +69,9 @@ fn addons_bring_flags_that_work_like_the_others() {
     assert!(bb.setting_on(&island(), Flag::Own(&THING_SOUNDS)) && !bb.world_flag(Flag::Own(&THINGS_ANYWHERE)));
     // It guards things, and refuses with the addon's own hint.
     let c = island().center;
-    let refused = bb.check("test_world", c, &PlayerId("bob".into()), "en-US", false, place).unwrap_err();
+    let refused = block_on(bb.check("test_world", c, &PlayerId("bob".into()), "en-US", &async |_| false, place)).unwrap_err();
     assert!(text::to_plain(&refused).contains("No placing things"), "{refused}");
-    assert!(bb.check("test_world", c, &alice.id(), "en-US", false, place).is_ok());
+    assert!(block_on(bb.check("test_world", c, &alice.id(), "en-US", &async |_| false, place)).is_ok());
 
     // In the settings panel a click changes it, within the ranks it allows.
     run(&bb, &platform, &alice, &["settings"]);
@@ -296,20 +296,20 @@ fn protection_follows_rank_flag_and_area() {
     let on = BlockPos::new(5, 120, -5);
     let w = "test_world";
 
-    assert_eq!(bb.check(w, on, &alice, "en_us", false, Flag::BreakBlocks), Ok(()));
-    let refused = bb.check(w, on, &bob, "en_us", false, Flag::BreakBlocks).unwrap_err();
+    assert_eq!(block_on(bb.check(w, on, &alice, "en_us", &async |_| false, Flag::BreakBlocks)), Ok(()));
+    let refused = block_on(bb.check(w, on, &bob, "en_us", &async |_| false, Flag::BreakBlocks)).unwrap_err();
     assert_eq!(refused, "<red>Island protected: Block breaking disabled.</red>");
     // Visitors may use crafting tables by default; operators may do anything.
-    assert_eq!(bb.check(w, on, &bob, "en_us", false, Flag::CraftingTable), Ok(()));
-    assert_eq!(bb.check(w, on, &bob, "en_us", true, Flag::BreakBlocks), Ok(()));
+    assert_eq!(block_on(bb.check(w, on, &bob, "en_us", &async |_| false, Flag::CraftingTable)), Ok(()));
+    assert_eq!(block_on(bb.check(w, on, &bob, "en_us", &async |_| true, Flag::BreakBlocks)), Ok(()));
     // Other worlds are not our business.
-    assert_eq!(bb.check("world", on, &bob, "en_us", false, Flag::BreakBlocks), Ok(()));
+    assert_eq!(block_on(bb.check("world", on, &bob, "en_us", &async |_| false, Flag::BreakBlocks)), Ok(()));
 
     // Outside the protected area nobody builds, not even the owner; nor where no island is.
     let range = bb.game_mode.settings().protection_range;
-    assert_eq!(bb.check(w, BlockPos::new(range, 120, 0), &alice, "en_us", false, Flag::PlaceBlocks), Ok(()));
-    assert!(bb.check(w, BlockPos::new(range + 1, 120, 0), &alice, "en_us", false, Flag::PlaceBlocks).is_err());
-    assert!(bb.check(w, BlockPos::new(5000, 120, 0), &alice, "en_us", false, Flag::PlaceBlocks).is_err());
+    assert_eq!(block_on(bb.check(w, BlockPos::new(range, 120, 0), &alice, "en_us", &async |_| false, Flag::PlaceBlocks)), Ok(()));
+    assert!(block_on(bb.check(w, BlockPos::new(range + 1, 120, 0), &alice, "en_us", &async |_| false, Flag::PlaceBlocks)).is_err());
+    assert!(block_on(bb.check(w, BlockPos::new(5000, 120, 0), &alice, "en_us", &async |_| false, Flag::PlaceBlocks)).is_err());
 
     // A trusted player and an island-specific flag setting.
     {
@@ -319,8 +319,8 @@ fn protection_follows_rank_flag_and_area() {
         island.flags.insert(Flag::Door.id().into(), RanksManager::TRUSTED_RANK);
         islands.save(island).unwrap();
     }
-    assert_eq!(bb.check(w, on, &bob, "en_us", false, Flag::Door), Ok(()));
-    assert!(bb.check(w, on, &bob, "en_us", false, Flag::BreakBlocks).is_err());
+    assert_eq!(block_on(bb.check(w, on, &bob, "en_us", &async |_| false, Flag::Door)), Ok(()));
+    assert!(block_on(bb.check(w, on, &bob, "en_us", &async |_| false, Flag::BreakBlocks)).is_err());
 }
 
 #[test]
@@ -563,7 +563,7 @@ fn a_team_forms_by_invitation_and_members_can_leave_or_be_kicked() {
     assert_eq!(bb.islands.lock().unwrap().len(), 1);
     assert_eq!(bob.at.borrow().as_ref().unwrap().1, [0.5, 121.0, 0.5], "bob is taken to the team island");
     assert!(alice.last_message().contains("bob joined your island"));
-    assert_eq!(bb.check("test_world", BlockPos::new(1, 120, 1), &bob_id, "en_us", false, Flag::BreakBlocks), Ok(()));
+    assert_eq!(block_on(bb.check("test_world", BlockPos::new(1, 120, 1), &bob_id, "en_us", &async |_| false, Flag::BreakBlocks)), Ok(()));
 
     // Team rules.
     run(&bb, &platform, &alice, &["team"]);
@@ -577,7 +577,7 @@ fn a_team_forms_by_invitation_and_members_can_leave_or_be_kicked() {
     platform.online.borrow_mut().retain(|p| p.id != "bob");
     run(&bb, &platform, &alice, &["team", "kick", "BOB"]);
     assert!(run(&bb, &platform, &alice, &["team", "kick", "BOB"]).contains("bob has been kicked"));
-    assert!(bb.check("test_world", BlockPos::new(1, 120, 1), &bob_id, "en_us", false, Flag::BreakBlocks).is_err());
+    assert!(block_on(bb.check("test_world", BlockPos::new(1, 120, 1), &bob_id, "en_us", &async |_| false, Flag::BreakBlocks)).is_err());
     assert!(bb.islands.lock().unwrap().island_of("Test", &bob_id).is_none());
 }
 
@@ -616,7 +616,7 @@ fn admins_can_inspect_resize_and_delete_islands_from_the_console() {
     assert!(admin(&bb, &platform, &console, &["setrange", "bob", "ten"]).contains("not a valid positive number"));
     assert!(admin(&bb, &platform, &console, &["setrange", "bob", "10"]).contains("range updated to 10"));
     let bob_id = PlayerId("bob".into());
-    assert!(bb.check("test_world", BlockPos::new(11, 120, 800), &bob_id, "en_us", false, Flag::PlaceBlocks).is_err());
+    assert!(block_on(bb.check("test_world", BlockPos::new(11, 120, 800), &bob_id, "en_us", &async |_| false, Flag::PlaceBlocks)).is_err());
 
     assert!(admin(&bb, &platform, &console, &["delete", "bob"]).contains("Type command again"));
     assert!(admin(&bb, &platform, &console, &["delete", "bob"]).contains("Island at 0,120,800 has been successfully deleted"));
@@ -941,7 +941,7 @@ fn the_settings_panel_shows_each_flag_and_a_click_changes_its_rank() {
     assert_eq!(rank(), Some(RanksManager::TRUSTED_RANK));
     // The flag now lets a trusted player break blocks.
     run(&bb, &platform, &alice, &["team", "trust", "bob"]);
-    assert!(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", false, Flag::BreakBlocks).is_ok());
+    assert!(block_on(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", &async |_| false, Flag::BreakBlocks)).is_ok());
 
     // Only the owner changes settings: Bob looking at Alice's panel cannot.
     let panel = shown();
@@ -1012,7 +1012,10 @@ fn banned_and_expelled_players_are_sent_off_the_island() {
     platform.run_ticks();
     assert!(bob.heard().contains("You are banned from this island!"));
     assert!(at_home(&bob));
-    assert!(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", false, Flag::CraftingTable).is_err(), "not even what visitors may do");
+    assert!(
+        block_on(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", &async |_| false, Flag::CraftingTable)).is_err(),
+        "not even what visitors may do"
+    );
     // The team list does not show the banned.
     run(&bb, &platform, &alice, &["team"]);
     assert!(!alice.heard().contains("Banned"), "{}", alice.heard());
@@ -1272,24 +1275,27 @@ fn the_settings_panel_has_modes_tabs_and_settings() {
     assert!(lore().ends_with("Click to toggle.||Current setting: Disabled"), "{}", lore());
     // Fighting is off until the island turns it on, and everyone there is told.
     let on = BlockPos::new(1, 121, 0);
-    assert_eq!(bb.check_hurt("test_world", on, &bob.id(), "en_us", true, "minecraft:player").unwrap_err(), "<red>PVP disabled in the Overworld</red>");
+    assert_eq!(
+        block_on(bb.check_hurt("test_world", on, &bob.id(), "en_us", &async |_| true, "minecraft:player")).unwrap_err(),
+        "<red>PVP disabled in the Overworld</red>"
+    );
     *bob.at.borrow_mut() = Some(("test_world".into(), [3.5, 121.0, 0.5]));
     click("PVP_OVERWORLD", Click::Left);
     assert!(lore().ends_with("Current setting: Active"), "{}", lore());
     assert!(bob.heard().contains("The PVP in the Overworld has been enabled."), "{}", bob.heard());
-    assert_eq!(bb.check_hurt("test_world", on, &bob.id(), "en_us", false, "player"), Ok(()));
-    assert_eq!(bb.check_hurt("world", on, &bob.id(), "en_us", false, "player"), Ok(()), "other worlds are not our business");
+    assert_eq!(block_on(bb.check_hurt("test_world", on, &bob.id(), "en_us", &async |_| false, "player")), Ok(()));
+    assert_eq!(block_on(bb.check_hurt("world", on, &bob.id(), "en_us", &async |_| false, "player")), Ok(()), "other worlds are not our business");
     // It cannot be turned straight off again.
     click("PVP_OVERWORLD", Click::Left);
     assert_eq!(alice.last_message(), "Setting is on cooldown");
-    assert!(bb.check_hurt("test_world", on, &bob.id(), "en_us", false, "player").is_ok());
+    assert!(block_on(bb.check_hurt("test_world", on, &bob.id(), "en_us", &async |_| false, "player")).is_ok());
 
     // Mobs: visitors may fight monsters, and animals and villagers are the team's.
-    assert_eq!(bb.check_hurt("test_world", on, &bob.id(), "en_us", false, "minecraft:zombie"), Ok(()));
-    assert!(bb.check_hurt("test_world", on, &bob.id(), "en_us", false, "minecraft:cow").unwrap_err().contains("Island protected"));
-    assert_eq!(bb.check_hurt("test_world", on, &alice.id(), "en_us", false, "minecraft:cow"), Ok(()));
-    assert_eq!(bb.check_hurt("test_world", on, &bob.id(), "en_us", true, "minecraft:villager"), Ok(()), "operators may");
-    assert_eq!(bb.check("test_world", on, &bob.id(), "en_us", false, Flag::ItemDrop), Ok(()));
+    assert_eq!(block_on(bb.check_hurt("test_world", on, &bob.id(), "en_us", &async |_| false, "minecraft:zombie")), Ok(()));
+    assert!(block_on(bb.check_hurt("test_world", on, &bob.id(), "en_us", &async |_| false, "minecraft:cow")).unwrap_err().contains("Island protected"));
+    assert_eq!(block_on(bb.check_hurt("test_world", on, &alice.id(), "en_us", &async |_| false, "minecraft:cow")), Ok(()));
+    assert_eq!(block_on(bb.check_hurt("test_world", on, &bob.id(), "en_us", &async |_| true, "minecraft:villager")), Ok(()), "operators may");
+    assert_eq!(block_on(bb.check("test_world", on, &bob.id(), "en_us", &async |_| false, Flag::ItemDrop)), Ok(()));
 
     // The reset button puts everything back.
     click("reset", Click::Left);
@@ -1300,7 +1306,7 @@ fn the_settings_panel_has_modes_tabs_and_settings() {
 fn things_on_an_island_are_for_its_team() {
     let (bb, _, alice, bob, _) = two_islands();
     let at = BlockPos::new(3, 120, 0);
-    let all = |player: &FakePlayer, flags: &[Flag]| bb.check_all("test_world", at, &player.id(), "en_us", false, flags.iter().copied());
+    let all = |player: &FakePlayer, flags: &[Flag]| block_on(bb.check_all("test_world", at, &player.id(), "en_us", &async |_| false, flags.iter().copied()));
     for used in ["item_frame", "minecraft:armor_stand", "chest_minecart", "furnace_minecart"] {
         assert!(all(&bob, Flag::for_use_of_entity(used, false)).is_err(), "{used}");
         assert_eq!(all(&alice, Flag::for_use_of_entity(used, false)), Ok(()), "{used}");
@@ -1309,7 +1315,7 @@ fn things_on_an_island_are_for_its_team() {
     assert_eq!(all(&bob, Flag::for_use_of_entity("oak_chest_boat", false)), Ok(()), "a ride");
     assert!(all(&bob, Flag::for_use_of_entity("oak_chest_boat", true)).is_err(), "its chest");
     for broken in ["glow_item_frame", "painting", "end_crystal", "tnt_minecart", "cherry_boat"] {
-        assert!(bb.check_hurt("test_world", at, &bob.id(), "en_us", false, broken).is_err(), "{broken}");
+        assert!(block_on(bb.check_hurt("test_world", at, &bob.id(), "en_us", &async |_| false, broken)).is_err(), "{broken}");
     }
     for (item, block) in
         [("flint_and_steel", "stone"), ("fire_charge", "tnt"), ("end_crystal", "obsidian"), ("minecart", "powered_rail"), ("bone_meal", "dirt")]
@@ -1323,8 +1329,8 @@ fn things_on_an_island_are_for_its_team() {
     assert_eq!((Flag::for_arrow_in("minecraft:oak_button"), Flag::for_arrow_in("stone_button")), (Some(Flag::Button), None));
     // Off the islands, items may be picked up and nothing may be lit.
     let sea = BlockPos::new(5000, 120, 0);
-    assert_eq!(bb.check("test_world", sea, &bob.id(), "en_us", false, Flag::ItemPickup), Ok(()));
-    assert!(bb.check("test_world", sea, &bob.id(), "en_us", false, Flag::FlintAndSteel).is_err());
+    assert_eq!(block_on(bb.check("test_world", sea, &bob.id(), "en_us", &async |_| false, Flag::ItemPickup)), Ok(()));
+    assert!(block_on(bb.check("test_world", sea, &bob.id(), "en_us", &async |_| false, Flag::FlintAndSteel)).is_err());
 }
 
 #[test]
@@ -1568,7 +1574,7 @@ fn admins_hide_flags_and_set_the_worlds_settings() {
     run(&bb, &platform, &alice, &["settings"]);
     assert!(!has(&alice, "ANVIL") && has(&alice, "BREAK_BLOCKS"));
     // The flag still works, and what was hidden stays hidden after a restart.
-    assert!(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", false, Flag::Anvil).is_err());
+    assert!(block_on(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", &async |_| false, Flag::Anvil)).is_err());
     assert!(bentobox(storage.clone()).is_hidden(Flag::Anvil));
     click(&boss, "ANVIL", Click::ShiftLeft);
     assert!(!bb.is_hidden(Flag::Anvil));
@@ -1589,11 +1595,14 @@ fn admins_hide_flags_and_set_the_worlds_settings() {
 
     // Outside islands nothing is allowed until an admin says so.
     let outside = BlockPos::new(5000, 120, 0);
-    assert!(bb.check("test_world", outside, &bob.id(), "en_us", false, Flag::PlaceBlocks).is_err());
+    assert!(block_on(bb.check("test_world", outside, &bob.id(), "en_us", &async |_| false, Flag::PlaceBlocks)).is_err());
     click(&boss, "tab:WORLD_DEFAULTS", Click::Left);
     click(&boss, "PLACE_BLOCKS", Click::Left);
-    assert_eq!(bb.check("test_world", outside, &bob.id(), "en_us", false, Flag::PlaceBlocks), Ok(()));
-    assert!(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", false, Flag::PlaceBlocks).is_err(), "islands keep their own");
+    assert_eq!(block_on(bb.check("test_world", outside, &bob.id(), "en_us", &async |_| false, Flag::PlaceBlocks)), Ok(()));
+    assert!(
+        block_on(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", &async |_| false, Flag::PlaceBlocks)).is_err(),
+        "islands keep their own"
+    );
 
     // The defaults are for islands that have not chosen: Alice has, Bob has not.
     run(&bb, &platform, &alice, &["settings"]);
@@ -1609,7 +1618,7 @@ fn admins_hide_flags_and_set_the_worlds_settings() {
     click(&boss, "DOOR", Click::Left);
     click(&boss, "PVP_OVERWORLD", Click::Left);
     assert_eq!((door(&alice), door(&bob)), (RanksManager::TRUSTED_RANK, RanksManager::SUB_OWNER_RANK));
-    assert!(bb.check_hurt("test_world", BlockPos::new(1, 121, 0), &bob.id(), "en_us", false, "player").is_ok());
+    assert!(block_on(bb.check_hurt("test_world", BlockPos::new(1, 121, 0), &bob.id(), "en_us", &async |_| false, "player")).is_ok());
     // Players cannot get at the world's settings.
     let panel = shown(&boss);
     block_on(bb.open_panel(&platform, &bob, panel));
@@ -1864,25 +1873,56 @@ fn admins_register_islands_switch_their_bypass_and_ask_why() {
 
     // An admin bypasses protection until they switch that off.
     let pos = island_of(&bob).unwrap().center;
-    let check = |player: &FakePlayer, bypass: bool| bb.check("test_world", pos, &player.id(), "en_us", bypass, Flag::BreakBlocks);
-    assert_eq!(check(&admin_player, true), Ok(()));
+    let check_at = |player: &FakePlayer, pos: BlockPos, flag: Flag| {
+        block_on(bb.check("test_world", pos, &player.id(), "en_us", &async |node: &str| player.has_permission(node).await, flag))
+    };
+    let check = |player: &FakePlayer| check_at(player, pos, Flag::BreakBlocks);
+    assert_eq!(check(&admin_player), Ok(()));
     adm(&["switch"]);
     assert!(admin_player.heard().contains("Removing protection bypass"));
-    assert!(check(&admin_player, true).is_err());
+    assert!(check(&admin_player).is_err());
     adm(&["switch"]);
     assert!(admin_player.heard().contains("Adding protection bypass"));
-    assert_eq!(check(&admin_player, true), Ok(()));
+    assert_eq!(check(&admin_player), Ok(()));
 
     // Why: a player's checks are reported to the console.
     assert_eq!(adm(&["why", "carol"]), "Turning on console debug for carol.");
-    let _ = check(&carol, false);
-    let _ = check(&bob, false);
+    let _ = check(&carol);
+    let _ = check(&bob);
     block_on(bb.ambient(&platform));
     let logs = platform.commands.borrow().clone();
     assert_eq!(
         logs.iter().filter(|line| line.starts_with("LOG Why: ")).collect::<Vec<_>>(),
-        [&format!("LOG Why: carol BREAK_BLOCKS - NOT_ALLOWED in test_world at {},{},{}", pos.x, pos.y, pos.z)]
+        [&format!("LOG Why: carol BREAK_BLOCKS - NOT_ALLOWED_ON_ISLAND in test_world at {},{},{}", pos.x, pos.y, pos.z)]
     );
+    // Permissions let a moderator do all that is forbidden, or what one flag forbids,
+    // everywhere or on islands only. Where they may do it anyway, that is the reason.
+    let between = BlockPos::new(pos.x + 200, pos.y, pos.z);
+    assert!(bb.island_at("test_world", between).is_none_or(|island| !island.on_island(between.x, between.z)));
+    platform.commands.borrow_mut().clear();
+    let why = |flag: Flag, at: BlockPos| {
+        let result = check_at(&carol, at, flag);
+        block_on(bb.ambient(&platform));
+        let line = platform.commands.borrow_mut().drain(..).next_back().unwrap();
+        let reason = line.split(" - ").nth(1).unwrap().split(' ').next().unwrap().to_string();
+        assert_eq!(result.is_ok(), !reason.starts_with("NOT_"), "{line}");
+        reason
+    };
+    assert_eq!(why(Flag::BreakBlocks, between), "NOT_ALLOWED_IN_WORLD");
+    carol.grant("test.mod.bypass.BREAK_BLOCKS.island");
+    assert_eq!(why(Flag::BreakBlocks, pos), "BYPASS_ISLAND");
+    assert_eq!(why(Flag::BreakBlocks, between), "NOT_ALLOWED_IN_WORLD");
+    assert_eq!(why(Flag::PlaceBlocks, pos), "NOT_ALLOWED_ON_ISLAND");
+    carol.grant("test.mod.bypass.PLACE_BLOCKS.everywhere");
+    assert_eq!([why(Flag::PlaceBlocks, pos), why(Flag::PlaceBlocks, between)], ["BYPASS_EVERYWHERE"; 2]);
+    assert_eq!(why(Flag::Container, pos), "NOT_ALLOWED_ON_ISLAND");
+    carol.grant("test.mod.bypassprotect");
+    assert_eq!([why(Flag::Container, pos), why(Flag::BreakBlocks, between)], ["BYPASS_EVERYWHERE"; 2]);
+    assert_eq!(why(Flag::BreakBlocks, island_of(&carol).unwrap().center), "RANK_ALLOWED");
+    let registered: Vec<String> = bb.extra_permissions().into_iter().filter(|(.., everyone)| !everyone).map(|(node, ..)| node).collect();
+    for node in ["mod.bypassprotect", "mod.bypass.BREAK_BLOCKS.island", "mod.bypass.BREAK_BLOCKS.everywhere"] {
+        assert!(registered.iter().any(|other| other == node), "{node}");
+    }
     assert_eq!(adm(&["why", "carol"]), "Turning off console debug for carol.");
 }
 
@@ -2395,12 +2435,14 @@ fn some_commands_are_not_for_visitors_or_the_falling() {
     for player in [&alice, &bob] {
         *player.at.borrow_mut() = Some(("test_world".into(), [0.5, 121.0, 0.5]));
     }
-    let refused = |player: &FakePlayer, command: &str| bb.command_refused(player, command, false).map(|why| text::to_plain(&why));
+    let refused = |player: &FakePlayer, command: &str| block_on(bb.command_refused(player, command)).map(|why| text::to_plain(&why));
     // Alice's island: she may, and Bob may not.
     assert_eq!(refused(&alice, "/spawner pig"), None);
     assert_eq!(refused(&bob, "/Spawner pig").as_deref(), Some("Island protected: Command is banned for visitors."));
     assert_eq!((refused(&bob, "/spawners"), refused(&bob, "/")), (None, None));
-    assert_eq!(bb.command_refused(&bob, "/spawner", true), None, "operators may");
+    bob.grant("test.mod.bypassprotect");
+    assert_eq!(refused(&bob, "/spawner"), None, "those who bypass protection may");
+    bob.revoke("test.mod.bypassprotect");
     // Falling counts once the world setting is on.
     bob.falling.set(true);
     assert_eq!(refused(&bob, "/warp alice"), None);

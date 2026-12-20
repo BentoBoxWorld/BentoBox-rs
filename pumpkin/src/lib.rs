@@ -2054,7 +2054,7 @@ impl<G: GameMode> EventHandler<BlockBreakEvent> for BreakHandler<G> {
         let world_name = data.target_world.get_name();
         let pos = BlockPos::new(data.block_pos.x, data.block_pos.y, data.block_pos.z);
         if let Some(player) = &data.player
-            && let Err(message) = check(&self.bentobox, player, &world_name, pos, Flag::BreakBlocks)
+            && let Err(message) = check(&self.bentobox, player, &world_name, pos, Flag::BreakBlocks).await
         {
             player.show_actionbar(text(&message));
             let _ = event.update(|e| e.cancelled = true);
@@ -2176,10 +2176,10 @@ fn pos_of(p: HostPos) -> BlockPos {
     BlockPos::new(p.x, p.y, p.z)
 }
 
-/// Asks the core whether `player` may do what `flag` guards at `pos`. Operators may.
-fn check<G: GameMode>(bentobox: &BentoBox<G>, player: &Player, world: &str, pos: BlockPos, flag: Flag) -> Result<(), String> {
-    let bypass = !matches!(player.get_permission_level(), PermissionLevel::Zero | PermissionLevel::One);
-    bentobox.check(world, pos, &PlayerId(player.get_id().to_string()), &player.get_locale(), bypass, flag)
+/// Asks the core whether `player` may do what `flag` guards at `pos`.
+async fn check<G: GameMode>(bentobox: &BentoBox<G>, player: &Player, world: &str, pos: BlockPos, flag: Flag) -> Result<(), String> {
+    let holds = async |node: &str| player.has_permission(host_node(node)).await;
+    bentobox.check(world, pos, &PlayerId(player.get_id().to_string()), &player.get_locale(), &holds, flag).await
 }
 
 /// One handler type for every protection event; each event gets its own impl.
@@ -2192,14 +2192,24 @@ struct Protection<G: GameMode> {
 
 impl<G: GameMode> Protection<G> {
     /// Returns true, after telling the player, if the action must be stopped.
-    fn refused(&self, player: &Player, world: &str, pos: HostPos, flag: Flag) -> bool {
-        match check(&self.bentobox, player, world, pos_of(pos), flag) {
+    async fn refused(&self, player: &Player, world: &str, pos: HostPos, flag: Flag) -> bool {
+        match check(&self.bentobox, player, world, pos_of(pos), flag).await {
             Ok(()) => false,
             Err(message) => {
                 player.show_actionbar(text(&message));
                 true
             }
         }
+    }
+
+    /// [`refused`](Self::refused) for several flags, all of which must allow it.
+    async fn any_refused(&self, player: &Player, world: &str, pos: HostPos, flags: &[Flag]) -> bool {
+        for flag in flags {
+            if self.refused(player, world, pos, *flag).await {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -2210,8 +2220,7 @@ impl<G: GameMode> EventHandler<PlayerCommandPreprocessEvent> for Protection<G> {
         if data.cancelled {
             return;
         }
-        let bypass = PlayerHandle::is_op(&player);
-        if let Some(why) = self.bentobox.command_refused(&player, &data.command, bypass) {
+        if let Some(why) = self.bentobox.command_refused(&player, &data.command).await {
             player.send_action_bar(&why);
             let _ = event.update(|e| e.cancelled = true);
         }
@@ -2223,7 +2232,7 @@ impl<G: GameMode> EventHandler<BlockPlaceEvent> for Protection<G> {
         let Ok(data) = event.get() else { return };
         // This event carries no world; the player is in the world they are building in.
         let world = data.player.get_world().get_name();
-        if !data.cancelled && self.refused(&data.player, &world, data.block_pos, Flag::PlaceBlocks) {
+        if !data.cancelled && self.refused(&data.player, &world, data.block_pos, Flag::PlaceBlocks).await {
             let _ = event.update(|e| e.cancelled = true);
         }
     }
@@ -2232,7 +2241,7 @@ impl<G: GameMode> EventHandler<BlockPlaceEvent> for Protection<G> {
 impl<G: GameMode> EventHandler<PlayerBucketEmptyEvent> for Protection<G> {
     async fn handle(&self, _server: Server, event: EventRef<'_, PlayerBucketEmptyEvent>) {
         let Ok(data) = event.get() else { return };
-        if !data.cancelled && self.refused(&data.player, &data.target_world.get_name(), data.block_pos, Flag::Bucket) {
+        if !data.cancelled && self.refused(&data.player, &data.target_world.get_name(), data.block_pos, Flag::Bucket).await {
             let _ = event.update(|e| e.cancelled = true);
         }
     }
@@ -2245,7 +2254,7 @@ impl<G: GameMode> EventHandler<PlayerBucketFillEvent> for Protection<G> {
             return;
         }
         let (world_name, pos) = (data.target_world.get_name(), pos_of(data.block_pos));
-        if self.refused(&data.player, &world_name, data.block_pos, Flag::Bucket) {
+        if self.refused(&data.player, &world_name, data.block_pos, Flag::Bucket).await {
             let _ = event.update(|e| e.cancelled = true);
             return;
         }
@@ -2298,7 +2307,7 @@ impl<G: GameMode> EventHandler<PlayerInteractEvent> for Protection<G> {
         // A dragon egg goes elsewhere when it is hit, without being broken.
         if matches!(data.action, InteractAction::LeftClickBlock) {
             let is_egg = data.block.ends_with("dragon_egg");
-            if is_egg && !data.cancelled && self.refused(&data.player, &world, pos, Flag::DragonEgg) {
+            if is_egg && !data.cancelled && self.refused(&data.player, &world, pos, Flag::DragonEgg).await {
                 let _ = event.update(|e| e.cancelled = true);
             }
             return;
@@ -2312,7 +2321,7 @@ impl<G: GameMode> EventHandler<PlayerInteractEvent> for Protection<G> {
                 Some(item) => item.get_registry_key().await,
                 None => String::new(),
             };
-            if Flag::for_item_used_on(&held, &data.block).iter().any(|flag| self.refused(&data.player, &world, pos, *flag)) {
+            if self.any_refused(&data.player, &world, pos, Flag::for_item_used_on(&held, &data.block)).await {
                 let _ = event.update(|e| e.cancelled = true);
                 return;
             }
@@ -2335,7 +2344,7 @@ impl<G: GameMode> EventHandler<PlayerInteractEvent> for Protection<G> {
             return;
         }
         let Some(flag) = Flag::for_use_of(&data.block) else { return };
-        if !data.cancelled && self.refused(&data.player, &world, pos, flag) {
+        if !data.cancelled && self.refused(&data.player, &world, pos, flag).await {
             let _ = event.update(|e| e.cancelled = true);
         }
     }
@@ -2345,7 +2354,7 @@ impl<G: GameMode> EventHandler<PlayerInteractEvent> for Protection<G> {
 impl<G: GameMode> EventHandler<BlockBrushEvent> for Protection<G> {
     async fn handle(&self, _server: Server, event: EventRef<'_, BlockBrushEvent>) {
         let Ok(data) = event.get() else { return };
-        if !data.cancelled && self.refused(&data.player, &data.target_world.get_name(), data.block_pos, Flag::BreakBlocks) {
+        if !data.cancelled && self.refused(&data.player, &data.target_world.get_name(), data.block_pos, Flag::BreakBlocks).await {
             let _ = event.update(|e| e.cancelled = true);
         }
     }
@@ -2384,7 +2393,7 @@ impl<G: GameMode> EventHandler<TntPrimeEvent> for Protection<G> {
             let Some(arrow) = world.get_entity_by_id(arrow).filter(|arrow| arrow.is_on_fire()) else { continue };
             let (x, y, z) = arrow.get_position();
             let off = [x - f64::from(pos.x), y - f64::from(pos.y), z - f64::from(pos.z)];
-            if off.iter().all(|d| d.abs() < 5.0) && self.refused(&player, &world.get_name(), data.block_pos, Flag::TntPriming) {
+            if off.iter().all(|d| d.abs() < 5.0) && self.refused(&player, &world.get_name(), data.block_pos, Flag::TntPriming).await {
                 let _ = event.update(|e| e.cancelled = true);
                 return;
             }
@@ -2412,7 +2421,7 @@ impl<G: GameMode> EventHandler<ProjectileHitEvent> for Protection<G> {
                 for z in near(z) {
                     let pos = HostPos { x, y, z };
                     let Some(flag) = Flag::for_arrow_in(&world.get_block(pos).name) else { continue };
-                    if self.refused(&player, &world.get_name(), pos, flag) {
+                    if self.refused(&player, &world.get_name(), pos, flag).await {
                         arrow.remove();
                         return;
                     }
@@ -2427,7 +2436,7 @@ impl<G: GameMode> EventHandler<PlayerDropItemEvent> for Protection<G> {
         let Ok(data) = event.get() else { return };
         let (x, y, z) = data.player.get_position();
         let at = HostPos { x: x.floor() as i32, y: y.floor() as i32, z: z.floor() as i32 };
-        if !data.cancelled && self.refused(&data.player, &data.player.get_world().get_name(), at, Flag::ItemDrop) {
+        if !data.cancelled && self.refused(&data.player, &data.player.get_world().get_name(), at, Flag::ItemDrop).await {
             let _ = event.update(|e| e.cancelled = true);
         }
     }
@@ -2448,7 +2457,7 @@ impl<G: GameMode> EventHandler<PlayerInteractEntityEvent> for Protection<G> {
             _ => Flag::for_use_of_entity(&kind, data.sneaking),
         };
         let at = host_pos(block_at(entity.get_position()));
-        if flags.iter().any(|flag| self.refused(&data.player, &world.get_name(), at, *flag)) {
+        if self.any_refused(&data.player, &world.get_name(), at, flags).await {
             let _ = event.update(|e| e.cancelled = true);
         }
     }
@@ -2460,7 +2469,7 @@ impl<G: GameMode> EventHandler<EntityPickupItemEvent> for Protection<G> {
         // Mobs may pick up what they like.
         let Some(player) = player_by_entity_id(&server, data.entity_id) else { return };
         let at = host_pos(block_at(player.get_position()));
-        if !data.cancelled && self.refused(&player, &player.get_world().get_name(), at, Flag::ItemPickup) {
+        if !data.cancelled && self.refused(&player, &player.get_world().get_name(), at, Flag::ItemPickup).await {
             let _ = event.update(|e| e.cancelled = true);
         }
     }
@@ -2480,7 +2489,7 @@ impl<G: GameMode> EventHandler<PlayerTeleportEvent> for Protection<G> {
         let to = data.to_position;
         let (min, max) = ((to.0 - PEARL_REACH, to.1 - PEARL_REACH, to.2 - PEARL_REACH), (to.0 + PEARL_REACH, to.1 + PEARL_REACH, to.2 + PEARL_REACH));
         let by_pearl = world.get_entities_in_box(min, max).iter().any(|entity| kind_of(entity) == "ender_pearl");
-        if by_pearl && self.refused(&data.player, &world.get_name(), host_pos(block_at(to)), Flag::EnderPearl) {
+        if by_pearl && self.refused(&data.player, &world.get_name(), host_pos(block_at(to)), Flag::EnderPearl).await {
             let _ = event.update(|e| e.cancelled = true);
             return;
         }
@@ -2654,9 +2663,9 @@ impl<G: GameMode> EventHandler<EntityDamageByEntityEvent> for Protection<G> {
         let kind = snake_case(&format!("{:?}", target.get_type()));
         let (x, y, z) = target.get_position();
         let at = BlockPos::new(x.floor() as i32, y.floor() as i32, z.floor() as i32);
-        let bypass = !matches!(player.get_permission_level(), PermissionLevel::Zero | PermissionLevel::One);
+        let holds = async |node: &str| player.has_permission(host_node(node)).await;
         let id = PlayerId(player.get_id().to_string());
-        if let Err(message) = self.bentobox.check_hurt(&data.target_world.get_name(), at, &id, &player.get_locale(), bypass, &kind) {
+        if let Err(message) = self.bentobox.check_hurt(&data.target_world.get_name(), at, &id, &player.get_locale(), &holds, &kind).await {
             player.show_actionbar(text(&message));
             let _ = event.update(|e| e.cancelled = true);
         }

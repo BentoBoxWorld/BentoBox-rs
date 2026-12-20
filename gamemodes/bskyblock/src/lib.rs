@@ -505,7 +505,7 @@ mod tests {
         run(&bentobox, &platform, &alice, &["create", "default"]);
         let mut island = bentobox.own_island(&PlayerHandle::id(&alice)).unwrap();
         let bob = PlayerHandle::id(&platform.join("bob"));
-        let hurt = |world: &str| bentobox.check_hurt(world, island.center, &bob, "en-US", false, "minecraft:player");
+        let hurt = |world: &str| block_on(bentobox.check_hurt(world, island.center, &bob, "en-US", &async |_| false, "minecraft:player"));
         assert!(bentobox_core::text::to_plain(&hurt(NETHER).unwrap_err()).contains("PVP disabled in the Nether"));
         assert!(bentobox_core::text::to_plain(&hurt("bskyblock_world_the_end").unwrap_err()).contains("PVP disabled in the End"));
 
@@ -548,7 +548,9 @@ mod tests {
 
         // The island is the same one there: its owner may build, a stranger may not.
         let bob = platform.join("bob");
-        let check = |player: &FakePlayer| bentobox.check(NETHER, island.center, &PlayerHandle::id(player), "en-US", false, bentobox_core::Flag::BreakBlocks);
+        let check = |player: &FakePlayer| {
+            block_on(bentobox.check(NETHER, island.center, &PlayerHandle::id(player), "en-US", &async |_| false, bentobox_core::Flag::BreakBlocks))
+        };
         assert_eq!(check(&alice), Ok(()));
         assert!(check(&bob).is_err());
 

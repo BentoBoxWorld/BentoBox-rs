@@ -405,9 +405,10 @@ const SETTABLE_RANKS: [i32; 4] = [RanksManager::COOP_RANK, RanksManager::TRUSTED
 /// Permissions that belong to no command, with what each allows. They are for operators
 /// by default. Like command permissions they go through
 /// [`BentoBox::permission_node`].
-pub const EXTRA_PERMISSIONS: [(&str, &str); 7] = [
+pub const EXTRA_PERMISSIONS: [(&str, &str); 8] = [
     ("mod.bypasscooldowns", "do not wait out command cooldowns"),
     ("mod.bypassdelays", "do not stand still before a teleport"),
+    ("mod.bypassprotect", "may do what the protection of islands and the world forbids"),
     ("admin.noban", "cannot be banned from islands"),
     ("admin.noexpel", "cannot be expelled from islands"),
     ("mod.bypassexpel", "cannot be expelled from islands"),
