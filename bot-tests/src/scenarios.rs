@@ -1385,7 +1385,7 @@ async fn visitors_come_and_go_unharmed() {
     put(magic.x, high + 20);
     visitor.pause(4000).await;
     assert_eq!((visitor.health(), visitor.deaths()), (20.0, 0), "a fall does not hurt a visitor");
-    console(&format!("execute at Odette run tp Vasco {} -70 {}", mid(magic.x + 5), mid(magic.z)));
+    console(&format!("execute at Odette run tp Vasco {} -60 {}", mid(magic.x + 5), mid(magic.z)));
     // A bot that cannot keep up falls slowly, and the void begins at -128.
     for _ in 0..60 {
         visitor.pause(500).await;

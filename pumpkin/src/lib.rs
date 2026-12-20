@@ -542,10 +542,14 @@ impl PumpkinPlatform {
         player.player.set_velocity((0.0, 0.0, 0.0));
         soften_landing(&player.player);
         let (yaw, pitch) = (facing.map(|f| f.0), facing.map(|f| f.1));
-        // Within a world, a plain teleport. Pumpkin's teleport to another world also works
-        // within one, but sends the player there as if from another dimension, and other
-        // players can be left seeing them where they were, or only their name.
-        if player.player.get_world().get_name() == world.get_name() {
+        // A short way within a world, a plain teleport. Pumpkin's teleport to another world
+        // also works within one, but sends the player there as if from another dimension, and
+        // other players can be left seeing them where they were, or only their name. A plain
+        // teleport sends no land with it, though, so further away the player would arrive
+        // before the ground under them and fall, or be hurt by blocks they cannot see.
+        let (x, _, z) = player.player.get_position();
+        let near = (pos[0] - x).hypot(pos[2] - z) <= NEAR_TELEPORT;
+        if near && player.player.get_world().get_name() == world.get_name() {
             player.player.teleport((pos[0], pos[1], pos[2]), yaw, pitch, world).await;
         } else {
             player.player.teleport_world(world, (pos[0], pos[1], pos[2]), yaw, pitch).await;
@@ -772,6 +776,9 @@ impl<T: Default> Shared<T> {
 
 /// How long after a teleport a player's fall does no harm.
 const SOFT_LANDING_MS: u64 = 5000;
+/// How far, in blocks across, a teleport within a world goes without sending the land
+/// again: well inside the smallest view a client keeps around itself.
+const NEAR_TELEPORT: f64 = 32.0;
 /// Players just teleported, by entity number, with when their fall starts to hurt again.
 static SOFT_LANDINGS: Shared<HashMap<i32, u64>> = Shared::new();
 
@@ -2777,8 +2784,27 @@ impl<G: GameMode> EventHandler<PlayerMoveEvent> for Protection<G> {
     async fn handle(&self, server: Server, event: EventRef<'_, PlayerMoveEvent>) {
         let Ok(data) = event.get() else { return };
         let (from, to) = (block_at(data.from_position), block_at(data.to_position));
+        if data.cancelled {
+            return;
+        }
+        // A visitor safe from the void is caught as they leave the bottom of the world, not
+        // when the void starts to hurt far below it. Brought back from there, other players
+        // could see only their name. Held at the bottom until the teleport comes.
+        let bottom = data.player.get_world().get_min_y();
+        if to.y < bottom && from.y >= bottom {
+            let world = data.player.get_world().get_name();
+            let id = PlayerId(data.player.get_id().to_string());
+            let at = data.to_position;
+            if self.bentobox.game_mode.settings().has_world(&world) && self.bentobox.visitor_is_spared(&world, [at.0, at.1, at.2], &id, "VOID") {
+                let platform = PumpkinPlatform { server };
+                if platform.player(&id).is_some_and(|player| self.bentobox.save_from_void(&platform, &player)) {
+                    let _ = event.update(|e| e.cancelled = true);
+                }
+                return;
+            }
+        }
         // Islands end at a column of blocks, and this is told of every step.
-        if data.cancelled || (from.x == to.x && from.z == to.z) {
+        if from.x == to.x && from.z == to.z {
             return;
         }
         let world = data.player.get_world().get_name();
