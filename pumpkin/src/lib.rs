@@ -139,6 +139,8 @@ fn database_of(data_dir: &std::path::Path, game_mode: &str, game_modes: &[&str])
 
 /// Every game mode's worlds, which are never the server's main world.
 static GAME_WORLDS: Shared<Vec<String>> = Shared::new();
+/// Mobs spawned as babies that clients have yet to be told are babies, by UUID.
+static NEW_BABIES: Shared<Vec<String>> = Shared::new();
 
 #[doc(hidden)]
 pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Result<(), String> {
@@ -239,7 +241,10 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
     let ambient = bentobox.clone();
     scheduler::schedule_repeating_task(AMBIENT_TICKS, AMBIENT_TICKS, move |server| {
         let bentobox = ambient.clone();
-        async move { bentobox.ambient(&PumpkinPlatform { server }).await }
+        async move {
+            show_babies(&server).await;
+            bentobox.ambient(&PumpkinPlatform { server }).await
+        }
     });
     context.register_event_handler::<InventoryClickEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<InventoryCloseEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Normal, true);
@@ -2383,9 +2388,7 @@ fn entity_detail(entity: &pumpkin_plugin_api::host::world::Entity, kind: &str) -
 /// Makes a new entity what a blueprint says it was: the opposite of [`entity_detail`].
 /// What the blueprint does not say is left as the game made it.
 fn apply_entity_detail(entity: &pumpkin_plugin_api::host::world::Entity, detail: &bentobox_core::EntityDetail) {
-    use pumpkin_plugin_api::{AgeableData, MobData};
-    /// The age the game gives a newborn.
-    const BABY_AGE: i32 = -24000;
+    use pumpkin_plugin_api::MobData;
     if let Some(glowing) = detail.glowing {
         entity.set_glowing(glowing);
     }
@@ -2447,9 +2450,26 @@ fn apply_entity_detail(entity: &pumpkin_plugin_api::host::world::Entity, detail:
     }
     // Being a baby is kept apart from the rest of what most mobs are.
     if baby {
-        mob.set_mob_data(MobData::Ageable(AgeableData { is_baby: true, age: BABY_AGE, in_love_ticks: 0 }));
+        // Setting the age through the plugin API stores it without telling clients, so
+        // the mob looks grown; and once it is stored the server sees no change to tell
+        // them of. The server's data command goes through the mob's own ageing instead.
+        let id = entity.get_uuid();
+        let (high, low) = (id.high, id.low);
+        let uuid = format!("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", high >> 32, (high >> 16) & 0xffff, high & 0xffff, low >> 48, low & 0xffff_ffff_ffff);
+        NEW_BABIES.with(|babies| babies.borrow_mut().push(uuid));
     }
 }
+
+/// Makes the mobs that were spawned as babies since the last call look like babies.
+async fn show_babies(server: &Server) {
+    let babies: Vec<String> = NEW_BABIES.with(|babies| std::mem::take(&mut *babies.borrow_mut()));
+    for uuid in babies {
+        server.execute_command(format!("data merge entity {uuid} {{Age:{BABY_AGE}}}"), ServerCommandSender::Console).await;
+    }
+}
+
+/// The age a mob is given to be a baby.
+const BABY_AGE: i32 = -24000;
 
 /// What the block at `pos` holds: a sign's text, a container's items or a spawner's mob.
 async fn block_contents(world: &World, pos: HostPos) -> bentobox_core::BlockContents {
