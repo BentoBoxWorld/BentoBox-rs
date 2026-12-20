@@ -895,7 +895,7 @@ impl<G: GameMode> BentoBox<G> {
     }
 
     /// The id of a player seen before, by name, ignoring case.
-    pub(crate) fn id_of(&self, name: &str) -> Result<PlayerId, Fail> {
+    pub fn id_of(&self, name: &str) -> Result<PlayerId, Fail> {
         let players = self.players.lock().unwrap();
         let found = players.values().find(|p| p.player_name.eq_ignore_ascii_case(name)).map(|p| p.unique_id.clone());
         found.ok_or_else(|| Fail::key("general.errors.unknown-player", &[("name", name)]))
@@ -908,6 +908,13 @@ impl<G: GameMode> BentoBox<G> {
     /// The island the player owns or is a member of, or the refusal to show them.
     pub fn own_island(&self, player: &PlayerId) -> Result<Island, Fail> {
         self.island_of(player).ok_or_else(|| Fail::key("general.errors.no-island", &[]))
+    }
+
+    /// Everyone who owns an island of this game mode or is a member of one.
+    pub fn players_with_island(&self) -> Vec<PlayerId> {
+        let islands = self.islands.lock().unwrap();
+        let ours = islands.all().filter(|island| island.game_mode == self.game_mode.name());
+        ours.flat_map(|island| island.team().cloned().collect::<Vec<_>>()).collect()
     }
 
     fn owned_island(&self, player: &PlayerId) -> Result<Island, Fail> {

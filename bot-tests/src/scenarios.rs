@@ -21,6 +21,8 @@ macro_rules! scenarios {
 
 scenarios!(
     island_and_magic_block, settings_panel, team_invite_and_kick_by_dialog, visitors_cannot_break_blocks,
+    a_coop_player_mines_the_magic_block_and_nothing_else,
+    admins_complete_and_reset_challenges_from_the_menu,
     level_and_top_ten,
     challenges_panel,
     a_game_has_its_own_challenges_also_in_its_nether,
@@ -121,11 +123,61 @@ async fn visitors_cannot_break_blocks() {
     let visitor = Bot::join("Vince").await;
     console("tp Vince Holly");
     visitor.pause(2000).await;
-    visitor.mine(visitor.block_below()).await;
-    visitor.expect_action_bar("Block breaking disabled").await;
+    let magic = visitor.block_below();
+    visitor.mine(magic).await;
+    visitor.expect_action_bar("Your rank cannot break the magic block").await;
     owner.command_says("ob count", "block 0").await;
     owner.leave();
     visitor.leave();
+}
+
+async fn a_coop_player_mines_the_magic_block_and_nothing_else() {
+    let owner = island("Cooper").await;
+    let friend = Bot::join("Cora").await;
+    console("op Cooper");
+    console("tp Cora Cooper");
+    friend.pause(2000).await;
+    let magic = friend.block_below();
+    let other = BlockPos::new(magic.x + 1, magic.y, magic.z);
+    console(&format!("execute at Cooper run setblock {} {} {} minecraft:dirt", other.x, other.y, other.z));
+    owner.command_says("ob team coop Cora", "cooped Cora").await;
+    friend.pause(1000).await;
+    friend.mine(other).await;
+    friend.expect_action_bar("Block breaking disabled").await;
+    assert_eq!(friend.block_at(other), "Dirt");
+    friend.mine(magic).await;
+    owner.command_says("ob count", "block 1").await;
+    owner.leave();
+    friend.leave();
+}
+
+async fn admins_complete_and_reset_challenges_from_the_menu() {
+    let player = island("Mia").await;
+    let admin = Bot::join("Adam").await;
+    console("op Adam");
+    admin.pause(1000).await;
+    admin.command("oba challenges");
+    admin.panel("Challenges Admin Menu").await.click("Complete User Challenge(-s)");
+    admin.panel("Choose Player").await.click("Mia");
+    // It is on the second page.
+    admin.panel("Challenge Selector").await.click("Next Page");
+    admin.pause(1000).await;
+    admin.panel("Challenge Selector").await.click("Apple Picker");
+    admin.pause(1000).await;
+    admin.panel("Challenge Selector").await.click("Accept Selected");
+    admin.expect_chat("You completed the challenge").await;
+    admin.panel("Choose Player").await.click("Return");
+    admin.panel("Challenges Admin Menu").await.click("Reset User Challenges");
+    admin.panel("Choose Player").await.click("Mia");
+    let pick = admin.panel("Challenge Selector").await;
+    assert!(!pick.has("Cactus farm"), "only what is done can be reset");
+    pick.click("Apple Picker");
+    admin.pause(1000).await;
+    admin.panel("Challenge Selector").await.click("Accept Selected");
+    admin.expect_chat("You have reset the challenge").await;
+    admin.panel("Choose Player").await.close();
+    admin.leave();
+    player.leave();
 }
 
 async fn level_and_top_ten() {
@@ -250,7 +302,7 @@ async fn admin_commands_and_the_bypass_switch() {
     boss.pause(2000).await;
     boss.command_says("oba switch", "Removing protection bypass").await;
     boss.mine(boss.block_below()).await;
-    boss.expect_action_bar("Block breaking disabled").await;
+    boss.expect_action_bar("Your rank cannot break the magic block").await;
     owner.command_says("ob count", "block 0").await;
     owner.leave();
     boss.leave();
@@ -279,7 +331,7 @@ async fn player_counts_and_the_spawn_island() {
     visitor.command_says("ob spawn", "Teleporting you to the spawn").await;
     visitor.pause(3000).await;
     visitor.mine(visitor.block_below()).await;
-    visitor.expect_action_bar("Block breaking disabled").await;
+    visitor.expect_action_bar("Your rank cannot break the magic block").await;
     assert_eq!(visitor.deaths(), 0, "arriving at spawn does not kill");
     owner.command("ob");
     owner.expect_chat("Your island is ready").await;

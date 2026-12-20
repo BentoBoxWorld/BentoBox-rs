@@ -2075,7 +2075,7 @@ impl<G: GameMode> EventHandler<BlockBreakEvent> for BreakHandler<G> {
         let world_name = data.target_world.get_name();
         let pos = BlockPos::new(data.block_pos.x, data.block_pos.y, data.block_pos.z);
         if let Some(player) = &data.player
-            && let Err(message) = check(&self.bentobox, player, &world_name, pos, Flag::BreakBlocks).await
+            && let Err(message) = check(&self.bentobox, player, &world_name, pos, self.bentobox.break_flag(&world_name, pos)).await
         {
             player.show_actionbar(text(&message));
             let _ = event.update(|e| e.cancelled = true);
@@ -2305,12 +2305,14 @@ impl<G: GameMode> EventHandler<PlayerBucketFillEvent> for Protection<G> {
             return;
         }
         let (world_name, pos) = (data.target_world.get_name(), pos_of(data.block_pos));
-        if self.refused(&data.player, &world_name, data.block_pos, Flag::Bucket).await {
+        // Taking up a magic block that is water or lava is breaking it.
+        let breaks = self.bentobox.is_fixed_block(&world_name, pos);
+        let flag = if breaks { self.bentobox.break_flag(&world_name, pos) } else { Flag::Bucket };
+        if self.refused(&data.player, &world_name, data.block_pos, flag).await {
             let _ = event.update(|e| e.cancelled = true);
             return;
         }
-        // Taking up a magic block that is water or lava is breaking it.
-        if !self.bentobox.is_fixed_block(&world_name, pos) {
+        if !breaks {
             return;
         }
         let Some(player) = server.get_player_by_uuid(data.player.get_id()).map(|player| PumpkinPlayer { player }) else { return };
@@ -2405,7 +2407,9 @@ impl<G: GameMode> EventHandler<PlayerInteractEvent> for Protection<G> {
 impl<G: GameMode> EventHandler<BlockBrushEvent> for Protection<G> {
     async fn handle(&self, _server: Server, event: EventRef<'_, BlockBrushEvent>) {
         let Ok(data) = event.get() else { return };
-        if !data.cancelled && self.refused(&data.player, &data.target_world.get_name(), data.block_pos, Flag::BreakBlocks).await {
+        let world = data.target_world.get_name();
+        let flag = self.bentobox.break_flag(&world, pos_of(data.block_pos));
+        if !data.cancelled && self.refused(&data.player, &world, data.block_pos, flag).await {
             let _ = event.update(|e| e.cancelled = true);
         }
     }

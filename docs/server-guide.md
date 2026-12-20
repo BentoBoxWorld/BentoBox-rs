@@ -236,8 +236,8 @@ Any of the settings above can differ between games.
 
 ### OneBlock
 
-- The `MAGIC_BLOCK` setting says who may break the magic block, of those who may break
-  blocks at all.
+- The `MAGIC_BLOCK` setting says who may break the magic block: coop players and up, to
+  begin with. It alone counts there, whoever may break the island's other blocks.
 - The nether and end are ordinary ones that all players share, unless the config says
   otherwise.
 - `/ob count` shows how many blocks you have broken. `/ob phases` is a menu of the phases.
@@ -327,7 +327,12 @@ belongs to the island, or to each player with `store-island-data: false`.
 Challenges are in `challenges/default.json`, which all games share. To give a game its own,
 copy that file to `oneblock.json`, `bskyblock.json` or `acidisland.json`, edit it, and use
 the admin command `challenges reload`. Files exported from BentoBox for Paper load too.
-Admins also have `challenges complete`, `reset` and `show`.
+
+Admins have a menu, `/oba challenges` (or the same under another game's admin command), to
+complete challenges for a player or reset them. Pick a player, pick challenges, then click
+Accept Selected. Right-click the reset button first to reset all of a player's challenges at
+once; the player then has to be clicked twice. Completing one this way gives no rewards. The
+commands `challenges complete`, `reset` and `show` do the same from the console.
 
 ### InvSwitcher
 
