@@ -8,6 +8,7 @@ use std::time::Duration;
 use azalea::container::ContainerHandleRef;
 use azalea::core::direction::Direction;
 use azalea::entity::EntityKindComponent;
+use azalea::entity::metadata::{AbstractAgeableBaby, CustomName as EntityName};
 use azalea::interact::BlockStatePredictionHandler;
 use azalea::protocol::common::optional_nbt_tag::OptionalNbtTag;
 use azalea::protocol::common::sign_text_slot::SignTextSlot;
@@ -17,7 +18,7 @@ use azalea::protocol::packets::game::{ClientboundGamePacket, ServerboundCustomCl
 use azalea::protocol::simdnbt::owned::{Nbt, NbtCompound};
 use azalea::registry::data::Dialog;
 use azalea::registry::Holder;
-use azalea::registry::item::components::{CustomName, Lore};
+use azalea::registry::item::components::{CustomName, Enchantments, Lore};
 use azalea::{Account, BlockPos, Client, Event, Vec3};
 
 /// How long a bot waits for something before the scenario fails.
@@ -35,6 +36,9 @@ struct Seen {
     sign_editor: Option<BlockPos>,
     /// The data of the block entities the server has sent, such as a sign's text, as text.
     block_entities: HashMap<BlockPos, String>,
+    /// What the server has said of each entity, by the entity's number: each field of
+    /// its data by the field's index, as text.
+    entity_data: HashMap<i32, HashMap<u8, String>>,
 }
 
 pub struct Bot {
@@ -52,6 +56,19 @@ pub struct Item {
     pub lore: Vec<String>,
     /// The name and description with their colours, to tell a change of colour by.
     pub styled: String,
+}
+
+/// A mob or other entity the bot can see.
+#[derive(Clone, Debug)]
+pub struct Mob {
+    pub position: Vec3,
+    /// True for a mob that is still growing.
+    pub baby: bool,
+    /// Its custom name, or nothing.
+    pub name: String,
+    /// The fields of its data the server has sent, by index, as text. A sheep's field 18
+    /// is `Byte(n)`: its colour is `n & 15` (white 0, orange 1, ... red 14, black 15).
+    pub data: HashMap<u8, String>,
 }
 
 /// The panel a bot has open.
@@ -123,6 +140,12 @@ impl Bot {
                         ClientboundGamePacket::OpenSignEditor(editor) => {
                             println!("  [{who}] sees a sign editor at {:?}", editor.pos);
                             seen.sign_editor = Some(editor.pos);
+                        }
+                        ClientboundGamePacket::SetEntityData(data) => {
+                            let fields = seen.entity_data.entry(data.id.0).or_default();
+                            for item in data.packed_items.iter() {
+                                fields.insert(item.index, format!("{:?}", item.value));
+                            }
                         }
                         ClientboundGamePacket::BlockEntityData(data) => {
                             seen.block_entities.insert(data.pos, format!("{:?}", data.tag));
@@ -201,6 +224,11 @@ impl Bot {
             seen.action_bar.drain(..=at).last()
         })
         .await
+    }
+
+    /// True if chat containing this has been seen and not forgotten.
+    pub fn heard(&self, part: &str) -> bool {
+        self.seen.lock().unwrap().chat.iter().any(|line| line.contains(part))
     }
 
     /// Forgets the chat, action bars and dialogs seen so far.
@@ -394,6 +422,65 @@ impl Bot {
             }
         }
         panic!("{} could not break the {} at {pos:?}", self.name, self.block_at(pos));
+    }
+
+    /// Turns the bot's head to look at a point.
+    pub async fn look_at(&self, point: Vec3) {
+        self.client.look_at(point);
+        pause(500).await;
+    }
+
+    /// Opens the container block there, as a right click does, and says what is in it.
+    pub async fn container_at(&self, pos: BlockPos) -> Vec<Item> {
+        // More than one try: a busy server can be slow to open it, or close it again
+        // before it has been read.
+        for attempt in 1..=4 {
+            let Some(handle) = self.client.open_container_at(pos).await.expect("the bot's world") else {
+                println!("  [{}] attempt {attempt}: the container at {pos:?} did not open", self.name);
+                pause(700).await;
+                continue;
+            };
+            pause(400).await;
+            let Ok(slots) = handle.contents() else {
+                println!("  [{}] attempt {attempt}: the container at {pos:?} closed again", self.name);
+                pause(700).await;
+                continue;
+            };
+            let mut items = Vec::new();
+            for slot in slots.iter() {
+                let Ok(stack) = slot.item() else { continue };
+                let Some(data) = stack.as_present() else { continue };
+                items.push(Item {
+                    slot: slot.index(),
+                    kind: format!("{:?}", data.kind),
+                    name: data.get_component::<CustomName>().map(|name| name.name.to_string()).unwrap_or_default(),
+                    lore: data.get_component::<Lore>().map(|lore| lore.lines.iter().map(ToString::to_string).collect()).unwrap_or_default(),
+                    styled: format!("{:?} {:?}", data.get_component::<CustomName>(), data.get_component::<Enchantments>()),
+                });
+            }
+            handle.close();
+            pause(300).await;
+            return items;
+        }
+        panic!("{} could not open the container at {pos:?}", self.name);
+    }
+
+    /// The entities of this kind, such as `Sheep`, that the bot can see, nearest first.
+    pub fn mobs(&self, kind: &str) -> Vec<Mob> {
+        let found = self.client.nearest_entities_by::<&EntityKindComponent, ()>(|found: &EntityKindComponent| format!("{:?}", found.0) == kind);
+        let seen = self.seen.lock().unwrap();
+        let mut mobs = Vec::new();
+        for entity in found.expect("the bot's world").iter() {
+            let Ok(position) = entity.position() else { continue };
+            let id = entity.minecraft_id().map(|id| id.0).unwrap_or_default();
+            mobs.push(Mob {
+                position,
+                baby: entity.get_component::<AbstractAgeableBaby>().is_some_and(|baby| baby.0),
+                name: entity.get_component::<EntityName>().and_then(|name| name.0.as_ref().map(|name| name.to_string())).unwrap_or_default(),
+                data: seen.entity_data.get(&id).cloned().unwrap_or_default(),
+            });
+        }
+        mobs
     }
 
     /// Waits a moment for the server to catch up.
