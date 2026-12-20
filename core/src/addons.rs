@@ -163,6 +163,26 @@ pub trait Addon: Send + Sync + Sized + 'static {
     fn placeholder<G: GameMode>(&self, _bentobox: &BentoBox<G>, _name: &str, _viewer: &crate::placeholders::Viewer) -> Option<String> {
         None
     }
+
+    /// A player has just gone from the world `from` to another, where they now are. Every
+    /// game mode's addons are told of every change, whichever worlds they are.
+    async fn on_world_changed<G: GameMode, P: Platform>(&self, _bentobox: &Arc<BentoBox<G>>, _platform: &P, _player: &P::Player, _from: &str) {}
+
+    /// A player has joined the server. `returning_to` is the game mode's world they are
+    /// about to be put back in, if they left from one.
+    async fn on_player_joined<G: GameMode, P: Platform>(&self, _bentobox: &Arc<BentoBox<G>>, _platform: &P, _player: &P::Player, _returning_to: Option<&str>) {}
+
+    /// A player is leaving the server.
+    async fn on_player_left<G: GameMode, P: Platform>(&self, _bentobox: &Arc<BentoBox<G>>, _platform: &P, _player: &P::Player) {}
+
+    /// Runs about once a second.
+    async fn every_second<G: GameMode, P: Platform>(&self, _bentobox: &Arc<BentoBox<G>>, _platform: &P) {}
+
+    /// A player's inventory, ender chest, experience, health or hunger is being reset.
+    /// Called before the live state changes if the player is online in a game mode world;
+    /// otherwise only the saved copy is affected.
+    /// `in_world` is true if the player is online in one of the game mode's worlds.
+    fn on_player_reset<G: GameMode>(&self, _bentobox: &BentoBox<G>, _player: &PlayerId, _in_world: bool, _what: &crate::resets::PlayerReset) {}
 }
 
 /// An addon that does nothing. It stands in a tuple of addons for one that a build
@@ -232,6 +252,16 @@ pub trait AddonSet: Send + Sync + Sized + 'static {
     fn placeholders(&self) -> Vec<(String, String)>;
     /// The first addon's answer: see [`Addon::placeholder`].
     fn placeholder<G: GameMode>(&self, bentobox: &BentoBox<G>, name: &str, viewer: &crate::placeholders::Viewer) -> Option<String>;
+    /// A player went to another world: see [`Addon::on_world_changed`].
+    async fn on_world_changed<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, player: &P::Player, from: &str);
+    /// A player joined: see [`Addon::on_player_joined`].
+    async fn on_player_joined<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, player: &P::Player, returning_to: Option<&str>);
+    /// A player is leaving: see [`Addon::on_player_left`].
+    async fn on_player_left<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, player: &P::Player);
+    /// See [`Addon::every_second`].
+    async fn every_second<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P);
+    /// A player is being reset: see [`Addon::on_player_reset`].
+    fn on_player_reset<G: GameMode>(&self, bentobox: &BentoBox<G>, player: &PlayerId, in_world: bool, what: &crate::resets::PlayerReset);
 }
 
 /// The part of `Addon:name` after the colon, if the name is that addon's.
@@ -397,6 +427,32 @@ macro_rules! addon_set {
                 })*
                 None
             }
+
+            async fn on_world_changed<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, player: &P::Player, from: &str) {
+                $(self.$index.on_world_changed(bentobox, platform, player, from).await;)*
+            }
+
+            async fn on_player_joined<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, player: &P::Player, returning_to: Option<&str>) {
+                $(self.$index.on_player_joined(bentobox, platform, player, returning_to).await;)*
+            }
+
+            async fn on_player_left<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, player: &P::Player) {
+                $(self.$index.on_player_left(bentobox, platform, player).await;)*
+            }
+
+            async fn every_second<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P) {
+                $(self.$index.every_second(bentobox, platform).await;)*
+            }
+
+            fn on_player_reset<G: GameMode>(
+                &self,
+                bentobox: &BentoBox<G>,
+                player: &PlayerId,
+                in_world: bool,
+                what: &crate::resets::PlayerReset,
+            ) {
+                $(self.$index.on_player_reset(bentobox, player, in_world, what);)*
+            }
         }
     };
 }
@@ -482,6 +538,21 @@ impl<G: GameMode> BentoBox<G> {
                 })
             }),
         );
+    }
+
+    /// Call when a player has gone from the world `from` to another, wherever that is.
+    pub async fn world_changed<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player, from: &str) {
+        self.addons.on_world_changed(self, platform, player, from).await;
+    }
+
+    /// Call when a player has joined, with what [`player_joined`](Self::player_joined) gave.
+    pub async fn tell_addons_joined<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player, returning_to: Option<&str>) {
+        self.addons.on_player_joined(self, platform, player, returning_to).await;
+    }
+
+    /// Call when a player is leaving, while what they carry can still be read.
+    pub async fn tell_addons_left<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player) {
+        self.addons.on_player_left(self, platform, player).await;
     }
 
     /// Asks the addons a question about an island: see [`Addon::request`].

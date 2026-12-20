@@ -8,7 +8,9 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::bosses::{MobId, MobSpec, MobState};
+use crate::nbt::Nbt;
 use crate::panels::Panel;
+use crate::player_state::{PlayerState, StateParts};
 use crate::types::{BlockPos, PlayerId};
 
 /// An error reported by the server side.
@@ -367,6 +369,28 @@ pub trait PlayerHandle {
     fn has_effect(&self, _effect: &str) -> bool {
         false
     }
+    /// Everything about the player that `parts` names, e.g. to give it back later with
+    /// [`restore_state`](Self::restore_state). An error, naming the reason, if anything
+    /// the player has cannot be saved exactly; nothing about the player changes.
+    async fn save_state(&self, _parts: &StateParts) -> Result<PlayerState, String> {
+        Err("this platform cannot save a player's state".into())
+    }
+    /// The items of a saved state that the server can no longer make.
+    async fn unreadable_items(&self, _state: &PlayerState) -> Vec<Nbt> {
+        Vec::new()
+    }
+    /// Makes the player what `state` says, in all that `parts` names. What the state does
+    /// not have is as for a new player: no items, full health and food, no experience.
+    async fn restore_state(&self, _state: &PlayerState, _parts: &StateParts) {}
+    /// A note kept on the player under a name. The server saves it together with what the
+    /// player carries, so the two always belong together, even after a crash.
+    async fn note(&self, _name: &str) -> Option<String> {
+        None
+    }
+    async fn set_note(&self, _name: &str, _value: &str) {}
+    /// Closes a container the player has open, which puts what they were moving with the
+    /// mouse back.
+    async fn close_container(&self) {}
     /// Where the player is standing.
     fn position(&self) -> [f64; 3];
     /// The name of the world the player is in.

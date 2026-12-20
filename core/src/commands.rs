@@ -829,13 +829,14 @@ impl<G: GameMode> BentoBox<G> {
     /// Call when a player joins the server. A player who left from the game world is put
     /// back where they were, as long as an island is still there. Servers do not always
     /// remember which world a player was in.
-    pub fn player_joined<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player) {
+    /// Returns the world they are put back in, if they are.
+    pub fn player_joined<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player) -> Option<String> {
         self.remember(player);
         let id = player.id();
         self.forget_resets_before_epoch(&id);
         self.refresh_limits_on_join(platform, &id);
         let left = self.players.lock().unwrap().get(&id).and_then(|r| Some((r.logout_location?, r.logout_world.clone())));
-        let Some((at, world)) = left else { return };
+        let (at, world) = left?;
         let game_world = self.game_mode.settings().world_name.clone();
         let world = world.unwrap_or_else(|| game_world.clone());
         let block = crate::types::BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
@@ -844,8 +845,9 @@ impl<G: GameMode> BentoBox<G> {
             islands.island_at(&game_world, block.x, block.z, self.game_mode.settings()).is_some()
         };
         if !on_an_island {
-            return;
+            return None;
         }
+        let returning_to = world.clone();
         // On a later tick: the join is not finished while this callback runs.
         platform.run_later(
             1,
@@ -857,6 +859,7 @@ impl<G: GameMode> BentoBox<G> {
                 })
             }),
         );
+        Some(returning_to)
     }
 
     /// The player's last known name, or their id if they have never been seen.

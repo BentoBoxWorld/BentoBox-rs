@@ -302,6 +302,12 @@ pub struct FakePlayer {
     pub hurt: Rc<std::cell::Cell<f32>>,
     /// The status effects the player has, by id.
     pub effects: Rc<RefCell<Vec<String>>>,
+    /// What [`PlayerHandle::save_state`] saves and `restore_state` sets.
+    pub state: Rc<RefCell<crate::PlayerState>>,
+    /// The notes kept on the player.
+    pub notes: Rc<RefCell<HashMap<String, String>>>,
+    /// Makes saving the player's state fail.
+    pub unsaveable: Rc<std::cell::Cell<bool>>,
 }
 
 impl FakePlayer {
@@ -443,6 +449,59 @@ impl PlayerHandle for FakePlayer {
     }
     fn has_effect(&self, effect: &str) -> bool {
         self.effects.borrow().iter().any(|held| held == effect)
+    }
+    async fn save_state(&self, parts: &crate::StateParts) -> Result<crate::PlayerState, String> {
+        if self.unsaveable.get() {
+            return Err("an item that cannot be saved".into());
+        }
+        let state = self.state.borrow().clone();
+        Ok(crate::PlayerState {
+            inventory: parts.inventory.then(|| state.inventory.unwrap_or_default()),
+            ender_chest: parts.ender_chest.then(|| state.ender_chest.unwrap_or_default()),
+            health: parts.health.then(|| state.health.unwrap_or(20.0)),
+            food: parts.food.then(|| state.food.unwrap_or(20)),
+            experience: parts.experience.then(|| state.experience.unwrap_or_default()),
+            game_mode: parts.game_mode.then(|| state.game_mode.unwrap_or_else(|| "SURVIVAL".into())),
+            advancements: parts.advancements.then(|| state.advancements.unwrap_or_default()),
+            statistics: parts.statistics.then(|| state.statistics.unwrap_or_default()),
+        })
+    }
+    /// Items called `gone:...` are ones the server does not know any more.
+    async fn unreadable_items(&self, state: &crate::PlayerState) -> Vec<crate::Nbt> {
+        state.items().filter(|item| item.text("id").is_some_and(|id| id.starts_with("gone:"))).cloned().collect()
+    }
+    async fn restore_state(&self, state: &crate::PlayerState, parts: &crate::StateParts) {
+        let mut now = self.state.borrow_mut();
+        if parts.inventory {
+            now.inventory = state.inventory.clone();
+        }
+        if parts.ender_chest {
+            now.ender_chest = state.ender_chest.clone();
+        }
+        if parts.health {
+            now.health = Some(state.health_for(20.0));
+        }
+        if parts.food {
+            now.food = state.food;
+        }
+        if parts.experience {
+            now.experience = state.experience;
+        }
+        if parts.game_mode {
+            now.game_mode = state.game_mode.clone();
+        }
+        if parts.advancements {
+            now.advancements = state.advancements.clone();
+        }
+        if parts.statistics {
+            now.statistics = state.statistics.clone();
+        }
+    }
+    async fn note(&self, name: &str) -> Option<String> {
+        self.notes.borrow().get(name).cloned()
+    }
+    async fn set_note(&self, name: &str, value: &str) {
+        self.notes.borrow_mut().insert(name.to_string(), value.to_string());
     }
     fn position(&self) -> [f64; 3] {
         self.at.borrow().as_ref().map_or([0.0; 3], |at| at.1)

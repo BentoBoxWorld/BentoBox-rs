@@ -41,6 +41,7 @@ scenarios!(
     obsidian_is_scooped_back_into_lava,
     blueprint_is_copied_and_pasted_with_what_is_in_it,
     blueprint_is_saved_loaded_made_into_an_island_and_deleted,
+    each_game_has_its_own_inventory,
 );
 
 /// A new island for the bot, standing on it.
@@ -832,4 +833,57 @@ async fn blueprint_is_saved_loaded_made_into_an_island_and_deleted() {
     assert!(!file.exists(), "the file is gone");
     bot.command_says("bsb blueprint delete bottest", "does not exist").await;
     bot.leave();
+}
+
+async fn each_game_has_its_own_inventory() {
+    let bot = Bot::join("Swan").await;
+    // In the main world: plain items, one with data of its own, and experience.
+    bot.give("apple", 5).await;
+    bot.give("diamond_sword[custom_name='Excalibur',enchantments={sharpness:3}]", 1).await;
+    console("experience add Swan 7 levels");
+    bot.pause(1000).await;
+    assert_eq!((bot.count_of("Apple"), bot.count_of("DiamondSword")), (5, 1), "the bot has its things");
+    // A game starts with nothing.
+    bot.command("ob");
+    bot.expect_chat("Your island is ready").await;
+    bot.pause(2500).await;
+    assert_eq!((bot.count_of("Apple"), bot.count_of("DiamondSword")), (0, 0), "they stay behind");
+    bot.give("bread", 3).await;
+    // Another game does not have the first one's things.
+    bot.command("island");
+    bot.panel("Pick").await.click("The Original SkyBlock");
+    bot.expect_chat("Your island is ready").await;
+    bot.pause(3000).await;
+    assert_eq!((bot.count_of("Apple"), bot.count_of("Bread")), (0, 0), "nor the first game's");
+    bot.give("carrot", 2).await;
+    bot.command("ob");
+    bot.pause(4000).await;
+    assert_eq!((bot.count_of("Bread"), bot.count_of("Carrot")), (3, 0), "back in the first game");
+    // Leaving the server from a game and coming back changes nothing.
+    bot.leave();
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    let bot = Bot::join("Swan").await;
+    bot.pause(5000).await;
+    assert_eq!((bot.count_of("Bread"), bot.count_of("Apple")), (3, 0), "after joining again");
+    // Back in the main world the bot has its first things again.
+    let other = Bot::join("Lake").await;
+    console("tp Swan Lake");
+    bot.pause(4000).await;
+    assert_eq!((bot.count_of("Apple"), bot.count_of("DiamondSword"), bot.count_of("Bread")), (5, 1, 0), "in the main world again");
+    let saved = std::fs::read_to_string(saved_states()).expect("the record of the bot");
+    assert!(saved.contains("Excalibur") && saved.contains("sharpness"), "the sword was saved with its name and enchantment");
+    // The server's own answer about the experience: it was 7 levels.
+    console("experience query Swan levels");
+    bot.pause(1000).await;
+    assert!(Bot::server_log().contains("Swan has 7 experience levels"), "the experience is back");
+    other.leave();
+    bot.leave();
+}
+
+/// The one record InvSwitcher has that mentions the sword.
+fn saved_states() -> std::path::PathBuf {
+    let log = std::path::PathBuf::from(std::env::var("BOT_LOG").expect("BOT_LOG is not set: use run.sh"));
+    let folder = log.parent().unwrap().join("plugins/data/bentobox/database/InvSwitcher/InventoryStorage");
+    let files = std::fs::read_dir(&folder).expect("InvSwitcher's records").flatten().map(|file| file.path());
+    files.into_iter().find(|file| std::fs::read_to_string(file).is_ok_and(|text| text.contains("Excalibur"))).expect("a record with the sword")
 }

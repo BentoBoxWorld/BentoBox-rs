@@ -76,6 +76,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bentobox-invswitcher"
+version = "0.1.0"
+dependencies = [
+ "bentobox-core",
+ "bentobox-oneblock",
+ "serde",
+ "serde_yaml_ng",
+]
+
+[[package]]
 name = "bentobox-level"
 version = "0.1.0"
 dependencies = [
@@ -108,6 +118,7 @@ dependencies = [
  "bentobox-bskyblock",
  "bentobox-challenges",
  "bentobox-core",
+ "bentobox-invswitcher",
  "bentobox-level",
  "bentobox-oneblock",
  "bentobox-pumpkin",

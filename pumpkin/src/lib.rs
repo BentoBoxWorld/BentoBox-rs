@@ -13,7 +13,7 @@ use bentobox_core::effects::AMBIENT_TICKS;
 use bentobox_core::locale::DEFAULT_LANGUAGE;
 use bentobox_core::{
     BOSS_TICKS, BentoBox, BlockPos, BreakOutcome, ChestItem, Click, CommandSpec, Completes, Env, Flag, GameMode, Hurt, JsonFileStorage, MobId, MobSpec,
-    MobState, Panel, PanelItem, Platform, PlatformError, PlayerHandle, PlayerId, Replacement, Root, Task, WorldAccess,
+    MobState, Panel, PanelItem, Platform, PlatformError, PlayerHandle, PlayerId, PlayerState, Replacement, Root, StateParts, Task, WorldAccess,
 };
 use pumpkin_plugin_api::command::{
     Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, CommandSuggestion, CommandSuggestions, ConsumedArgs, StringType, SuggestionRequest,
@@ -40,7 +40,7 @@ use pumpkin_plugin_api::host::status_effect::{StatusEffectInstance, StatusEffect
 use pumpkin_plugin_api::host::world::{BlockFlags, EquipmentSlot};
 use pumpkin_plugin_api::host::world::{WorldDifficulty, resolve_block_state};
 use pumpkin_plugin_api::worldgen::{ChunkGenerator, register_chunk_generator};
-use pumpkin_plugin_api::{Attribute, DamageType};
+use pumpkin_plugin_api::{Attribute, DamageType, PersistentDataHolder};
 use pumpkin_plugin_api::{BillboardMode, TextAlignment, TextDisplayEntity};
 use pumpkin_plugin_api::{Context, Dimension, Player, PluginMetadata, Server, World, scheduler, text::TextComponent};
 use tracing::{error, info, warn};
@@ -48,6 +48,7 @@ use tracing::{error, info, warn};
 mod biomes;
 mod entity_types;
 mod particles;
+mod player_state;
 
 /// Re-export for [`export_plugin!`]. Not for use elsewhere.
 #[doc(hidden)]
@@ -357,7 +358,11 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
     let seconds = bentobox.clone();
     scheduler::schedule_repeating_task(20, 20, move |server| {
         let bentobox = seconds.clone();
-        async move { bentobox.game_mode.every_second(&bentobox, &PumpkinPlatform { server }).await }
+        async move {
+            let platform = PumpkinPlatform { server };
+            bentobox.game_mode.every_second(&bentobox, &platform).await;
+            bentobox_core::AddonSet::every_second(&bentobox.addons, &bentobox, &platform).await;
+        }
     });
     let bosses = bentobox.clone();
     scheduler::schedule_repeating_task(BOSS_TICKS, BOSS_TICKS, move |server| {
@@ -373,6 +378,7 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
     context.register_event_handler(WeatherSync { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<PlayerJoinEvent, _>(Presence { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<PlayerLeaveEvent, _>(Presence { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler::<PlayerChangedWorldEvent, _>(Presence { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     // Protection runs first, so nothing else acts on an event that is going to be refused.
     macro_rules! protect {
         ($($event:ty),*) => {$(
@@ -1108,6 +1114,16 @@ fn game_mode(name: &str) -> GameModeKind {
     }
 }
 
+/// The opposite of [`game_mode`].
+fn game_mode_name(mode: GameModeKind) -> &'static str {
+    match mode {
+        GameModeKind::Creative => "CREATIVE",
+        GameModeKind::Adventure => "ADVENTURE",
+        GameModeKind::Spectator => "SPECTATOR",
+        _ => "SURVIVAL",
+    }
+}
+
 struct PumpkinPlayer {
     player: Player,
 }
@@ -1118,13 +1134,7 @@ impl PlayerHandle for PumpkinPlayer {
     }
 
     fn game_mode(&self) -> String {
-        match self.player.get_gamemode() {
-            GameModeKind::Creative => "CREATIVE",
-            GameModeKind::Adventure => "ADVENTURE",
-            GameModeKind::Spectator => "SPECTATOR",
-            _ => "SURVIVAL",
-        }
-        .into()
+        game_mode_name(self.player.get_gamemode()).into()
     }
 
     fn is_dead(&self) -> bool {
@@ -1280,7 +1290,34 @@ impl PlayerHandle for PumpkinPlayer {
     fn world(&self) -> String {
         self.player.get_world().get_name()
     }
+
+    async fn save_state(&self, parts: &StateParts) -> Result<PlayerState, String> {
+        player_state::save(&self.player, parts).await
+    }
+
+    async fn unreadable_items(&self, state: &PlayerState) -> Vec<bentobox_core::Nbt> {
+        state.items().filter(|item| player_state::item_stack(item).is_none()).cloned().collect()
+    }
+
+    async fn restore_state(&self, state: &PlayerState, parts: &StateParts) {
+        player_state::restore(&self.player, state, parts).await;
+    }
+
+    async fn note(&self, name: &str) -> Option<String> {
+        self.player.get_string(NOTES, name).await
+    }
+
+    async fn set_note(&self, name: &str, value: &str) {
+        self.player.set_string(NOTES, name, value).await;
+    }
+
+    async fn close_container(&self) {
+        self.player.close_inventory().await;
+    }
 }
+
+/// The namespace of the notes kept on players.
+const NOTES: &str = "bentobox";
 
 // ---------------------------------------------------------------------------------------
 // Commands and events
@@ -2127,7 +2164,9 @@ struct Presence<G: GameMode> {
 impl<G: GameMode> EventHandler<PlayerLeaveEvent> for Presence<G> {
     async fn handle(&self, server: Server, event: EventRef<'_, PlayerLeaveEvent>) {
         if let Ok(data) = event.get() {
-            self.bentobox.player_left(&PumpkinPlatform { server }, &PumpkinPlayer { player: data.player });
+            let (platform, player) = (PumpkinPlatform { server }, PumpkinPlayer { player: data.player });
+            self.bentobox.player_left(&platform, &player);
+            self.bentobox.tell_addons_left(&platform, &player).await;
         }
     }
 }
@@ -2135,7 +2174,19 @@ impl<G: GameMode> EventHandler<PlayerLeaveEvent> for Presence<G> {
 impl<G: GameMode> EventHandler<PlayerJoinEvent> for Presence<G> {
     async fn handle(&self, server: Server, event: EventRef<'_, PlayerJoinEvent>) {
         if let Ok(data) = event.get() {
-            self.bentobox.player_joined(&PumpkinPlatform { server }, &PumpkinPlayer { player: data.player });
+            let (platform, player) = (PumpkinPlatform { server }, PumpkinPlayer { player: data.player });
+            player_state::learn_advancements(&platform.server);
+            let returning_to = self.bentobox.player_joined(&platform, &player);
+            self.bentobox.tell_addons_joined(&platform, &player, returning_to.as_deref()).await;
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<PlayerChangedWorldEvent> for Presence<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerChangedWorldEvent>) {
+        if let Ok(data) = event.get() {
+            let from = data.from_world.get_name();
+            self.bentobox.world_changed(&PumpkinPlatform { server }, &PumpkinPlayer { player: data.player }, &from).await;
         }
     }
 }
@@ -2399,9 +2450,9 @@ impl<G: GameMode> EventHandler<EntityPortalEvent> for Portals<G> {
 
 /// Builds a small NBT tree: tags are added child first, and each call returns its index.
 #[derive(Default)]
-struct Nbt(Vec<NbtTag>);
+struct NbtBuilder(Vec<NbtTag>);
 
-impl Nbt {
+impl NbtBuilder {
     fn add(&mut self, tag: NbtTag) -> u32 {
         self.0.push(tag);
         self.0.len() as u32 - 1
@@ -2455,7 +2506,7 @@ impl Nbt {
 /// game saves, so every kind of data goes through one path.
 fn item_stack(item: &ChestItem) -> pumpkin_plugin_api::ItemStack {
     let plain = || pumpkin_plugin_api::ItemStack::new(&item.item, item.count);
-    let mut nbt = Nbt::default();
+    let mut nbt = NbtBuilder::default();
     let mut components = Vec::new();
     if !item.enchantments.is_empty() {
         components.push(("minecraft:enchantments", nbt.levels(&item.enchantments)));
@@ -2936,12 +2987,12 @@ async fn fill_container(world: &World, pos: HostPos, items: &[ChestItem]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Clock, Nbt, NbtTree, clock_to_follow, facing_of, legacy_line, nbt_bytes, nbt_value, spawner_nbt, tree_json, turn_of};
+    use super::{Clock, NbtBuilder, NbtTree, clock_to_follow, facing_of, legacy_line, nbt_bytes, nbt_value, spawner_nbt, tree_json, turn_of};
 
     #[test]
     fn a_styled_line_goes_into_saved_data_and_comes_back() {
         // A coloured name is saved as a text component, and read back with its codes.
-        let mut nbt = Nbt::default();
+        let mut nbt = NbtBuilder::default();
         let name = "§6§lOld §r§x§1§2§A§B§3§FFaithful";
         let root = nbt.line(name, false);
         let tree = NbtTree { root, tags: nbt.0 };
@@ -2949,7 +3000,7 @@ mod tests {
         assert_eq!(saved["extra"][0], serde_json::json!({ "text": "Old ", "color": "gold", "bold": 1 }));
         assert_eq!(legacy_line(&saved.to_string()), name);
         // A plain one is saved as it is, unless it is one line of several.
-        let mut nbt = Nbt::default();
+        let mut nbt = NbtBuilder::default();
         let (plain, listed) = (nbt.line("Hoe", false), nbt.line("Hoe", true));
         let tree = NbtTree { root: plain, tags: nbt.0 };
         assert_eq!(tree_json(&tree, plain), serde_json::json!("Hoe"));

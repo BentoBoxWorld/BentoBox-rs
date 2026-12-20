@@ -17,7 +17,12 @@ type Challenges = bentobox_challenges::Challenges;
 #[cfg(not(feature = "challenges"))]
 type Challenges = bentobox_core::NoAddon;
 
-type Addons = (Level, Warps, Challenges);
+#[cfg(feature = "invswitcher")]
+type InvSwitcher = bentobox_invswitcher::InvSwitcher;
+#[cfg(not(feature = "invswitcher"))]
+type InvSwitcher = bentobox_core::NoAddon;
+
+type Addons = (Level, Warps, Challenges, InvSwitcher);
 
 bentobox_pumpkin::export_plugin!(
     #[cfg(feature = "oneblock")]

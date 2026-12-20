@@ -1,0 +1,32 @@
+# InvSwitcher Config
+# Worlds to operate. Nether and End worlds are automatically included.
+# Any loaded world can be listed here, not just BentoBox game mode worlds. For example, add
+# a lobby or spawn world so players keep a separate inventory there. Use the exact world
+# folder name (case sensitive).
+worlds:
+- acidisland_world
+- oneblock_world
+- boxed_world
+- bskyblock_world
+- skyblock-world
+- caveblock-world
+- poseidon_world
+- stranger_world
+- skygrid-world
+- raft_world
+- brix_world
+- parkour_world
+- tradewinds_world
+options:
+  # 
+  # Per-world settings. Gamemode means Survivial, Creative, etc.
+  inventory: true
+  health: true
+  food: true
+  advancements: true
+  gamemode: true
+  experience: true
+  ender-chest: true
+  # The general statistics, such as deaths and jumps. Those of single blocks, items and
+  # mobs stay the same in every world.
+  statistics: true

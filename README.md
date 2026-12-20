@@ -2,7 +2,7 @@
 
 The [BentoBox](https://github.com/BentoBoxWorld/BentoBox) island framework in Rust, built as
 one [Pumpkin](https://github.com/Pumpkin-MC/Pumpkin) WASM plugin. The game modes are
-OneBlock, BSkyBlock and AcidIsland, with the Level, Welcome Warp Signs and Challenges addons.
+OneBlock, BSkyBlock and AcidIsland, with the Level, Welcome Warp Signs, Challenges and InvSwitcher addons.
 
 **Status: early development.** A player can run `/ob`, get an island with a magic block and
 play through Java OneBlock's phase files, or run `/island`, pick one of Java BSkyBlock's
@@ -146,6 +146,11 @@ roadmap for what is still to come.
   commands; level rewards; waivers; cool downs; broadcasts and titles. Progress is kept
   for the island, or for each player with `store-island-data: false`. Admin
   `challenges complete|reset|show|reload`.
+- **InvSwitcher** addon: each game has its own inventory, ender chest, experience, health,
+  food, game mode, advancements and general statistics; its nether and end share them.
+  Every world not listed in `invswitcher/config.yml` shares one more set. Each part can be
+  switched off there. What a player carries is saved to the database before anything is
+  taken from them, and if it cannot be saved exactly, nothing is switched.
 - Players who log out in the game world come back to it.
 - **Blueprints and bundles**: Java BentoBox's blueprint files (`.blueprint`, and the
   zipped `.blu` of before 3.14) and bundle `.json` files are read as they are. A game mode that ships any builds its islands from them:
@@ -276,6 +281,8 @@ The [roadmap](ROADMAP.md) has the order things will be done in. In short:
 - **Challenges**: the admin panels (challenges are edited in `default.json`), team
   challenges, money, removing blocks and mobs, biome and advancement requirements,
   statistics about one item or mob, the history log.
+- **InvSwitcher**: an inventory for each island; statistics about single blocks, items and
+  mobs, which stay the same in every world.
 - **Placeholders**: other plugins cannot ask for them yet (there is no placeholder
   plugin for Pumpkin); the visitor lists and counts.
 
@@ -318,7 +325,7 @@ The plugin binary names the addons that run with a game mode as a tuple, so neit
 depends on the other:
 
 ```rust
-type Addons = (Level, Warps, Challenges);
+type Addons = (Level, Warps, Challenges, InvSwitcher);
 bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlockWith<Addons>, bentobox_bskyblock::BSkyBlockWith<Addons>);
 ```
 
@@ -438,6 +445,7 @@ call `BentoBox::replace_placeholders(player, text)`.
 | `addons/level/` | The Level addon: island levels and the top ten. |
 | `addons/warps/` | The Welcome Warp Signs addon. |
 | `addons/challenges/` | The Challenges addon. |
+| `addons/invswitcher/` | The InvSwitcher addon. |
 | `config-derive/` | `#[derive(ConfigComments)]`, for the comments in config files. |
 | `pumpkin/` | The adapter: the only crate that uses Pumpkin's plugin API. |
 | `plugin/` | Builds `bentobox.wasm`. Cargo features choose the game modes and addons. |
@@ -495,8 +503,7 @@ cd bot-tests
   with items; warp signs (written, refused, warped to and broken); homes; reset; admin
   commands; player counts and the spawn island; a BSkyBlock island and its End; a reset
   refused by its cool down and a teleport that waits for the player to stand still; an
-  AcidIsland island, its sea and the burn of its water.
-  refused by its cool down and a teleport that waits for the player to stand still; the
+  AcidIsland island, its sea and the burn of its water; an inventory for each game; the
   admin blueprint commands: a box with a chest, a coloured sign, a torch, a nether portal
   and a named baby sheep copied and pasted, saved to a file, listed, loaded, made into an
   island through a bundle, and deleted.
