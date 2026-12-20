@@ -690,7 +690,7 @@ impl<G: GameMode> BentoBox<G> {
             Action::AdminCount(counter, change) => self.admin_count(call, counter, change),
             Action::AdminSetSpawn => self.admin_set_spawn(call),
             Action::AdminSetSpawnPoint => self.admin_set_spawn_point(call),
-            Action::Spawn => self.spawn(call),
+            Action::Spawn => self.may_teleport(call.user).and_then(|()| self.spawn(call)),
             Action::Create => self.create(call).await,
             Action::AdminSwitch => self.admin_switch(call),
             Action::AdminWhy => self.admin_why(call),
@@ -927,6 +927,7 @@ impl<G: GameMode> BentoBox<G> {
     // ----- player commands -------------------------------------------------------------
 
     fn go<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+        self.may_teleport(call.user)?;
         match call.args {
             // With several homes to choose from, ask which.
             [] if self.uses_dialog(call.user, |d| d.go_picker) && self.island_of(&call.user.id()).is_some_and(|i| i.homes.keys().any(|h| !h.is_empty())) => {

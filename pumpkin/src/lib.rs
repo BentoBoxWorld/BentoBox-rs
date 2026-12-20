@@ -517,6 +517,11 @@ impl Platform for PumpkinPlatform {
         Ok(())
     }
 
+    fn can_see(&self, who: &PlayerId, other: &PlayerId) -> bool {
+        let (Some(who), Some(other)) = (self.player(who), self.player(other)) else { return true };
+        who.player.can_see(other.player)
+    }
+
     fn log(&self, is_error: bool, message: &str) {
         if is_error {
             error!("{message}");
@@ -1268,6 +1273,10 @@ impl PlayerHandle for PumpkinPlayer {
         !matches!(self.player.get_permission_level(), PermissionLevel::Zero)
     }
 
+    fn is_falling(&self) -> bool {
+        self.player.as_entity().get_fall_distance() > 0.0
+    }
+
     fn vehicle(&self) -> Option<String> {
         let vehicle = self.player.as_entity().get_vehicle()?;
         Some(format!("minecraft:{}", snake_case(&format!("{:?}", vehicle.get_type()))))
@@ -1521,6 +1530,9 @@ impl PlayerHandle for PumpkinUser {
             Some(player) => player.swap_held_item(from, to).await,
             None => false,
         }
+    }
+    fn is_falling(&self) -> bool {
+        self.handle.as_ref().is_some_and(PlayerHandle::is_falling)
     }
     fn vehicle(&self) -> Option<String> {
         self.handle.as_ref().and_then(PlayerHandle::vehicle)

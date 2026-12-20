@@ -323,6 +323,7 @@ pub struct FakePlayer {
     pub items_when_saved: Rc<RefCell<HashMap<String, u32>>>,
     /// An item the player has that cannot be taken from them.
     pub stuck_item: Rc<RefCell<Option<String>>>,
+    pub falling: Rc<std::cell::Cell<bool>>,
     /// Makes saving the player's state fail.
     pub unsaveable: Rc<std::cell::Cell<bool>>,
 }
@@ -393,6 +394,9 @@ impl PlayerHandle for FakePlayer {
     }
     async fn held_item(&self) -> Option<String> {
         self.held.borrow().clone()
+    }
+    fn is_falling(&self) -> bool {
+        self.falling.get()
     }
     async fn count_item(&self, item: &str) -> u32 {
         self.items.borrow().get(item).copied().unwrap_or(0)
@@ -537,6 +541,8 @@ impl PlayerHandle for FakePlayer {
 
 #[derive(Clone, Default)]
 pub struct FakePlatform {
+    /// The players nobody can see.
+    pub hidden: Rc<RefCell<Vec<PlayerId>>>,
     pub world: Option<FakeWorld>,
     /// Worlds by name. A name that is not here gets `world`.
     pub worlds: Rc<RefCell<HashMap<String, FakeWorld>>>,
@@ -644,6 +650,9 @@ impl Platform for FakePlatform {
     async fn run_command(&self, by: Option<&FakePlayer>, command: &str) -> bool {
         self.commands.borrow_mut().push(format!("{}: {command}", by.map_or("console", |p| p.id)));
         !command.contains("nonsense")
+    }
+    fn can_see(&self, _who: &PlayerId, other: &PlayerId) -> bool {
+        !self.hidden.borrow().contains(other)
     }
     fn log(&self, error: bool, message: &str) {
         self.commands.borrow_mut().push(format!("{} {message}", if error { "ERROR" } else { "LOG" }));

@@ -133,7 +133,9 @@ roadmap for what is still to come.
   island, makes your warp (the line turns green; red if it was refused). `/ob warp
   <player>` goes to one, `/ob warps` opens the panel laid out by Java's
   `warps_panel.yml`, `/ob togglewarp` hides or shows yours. One warp each; a new sign
-  takes over from the old one. Only the owner, or a player with `mod.removesign`, can
+  takes over from the old one, which turns red. Signs in the game's nether and end count
+  too. The banned, the locked out and (if the world setting says so) the falling are not
+  warped. Only the owner, or a player with `mod.removesign`, can
   break a warp sign. With Level, `warplevelrestriction` in `warps/config.yml` sets the
   island level needed, and the top ten's heads warp to their owners' signs.
 - **Challenges** addon: reads Java Challenges' `default.json` (62 challenges in five
@@ -276,8 +278,7 @@ The [roadmap](ROADMAP.md) has the order things will be done in. In short:
   (creepers, withers); the bank and economy phase requirements.
 - **Level**: the top ten by day, week and month; the detail, donation and value panels;
   donated blocks; chest contents; `admin level setvalue`.
-- **Warps**: the `PLACE_WARP` flag (team members may place signs), warps in other worlds,
-  turning an old sign red when a new one replaces it.
+- **Warps**: the `PLACE_WARP` flag (team members may place signs).
 - **Challenges**: the admin panels (challenges are edited in `default.json`), team
   challenges, money, biome and advancement requirements, items matched by more than kind,
   statistics about one item or mob, the history log.

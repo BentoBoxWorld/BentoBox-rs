@@ -139,6 +139,7 @@ dependencies = [
 name = "bentobox-warps"
 version = "0.1.0"
 dependencies = [
+ "bentobox-bskyblock",
  "bentobox-core",
  "bentobox-level",
  "bentobox-oneblock",

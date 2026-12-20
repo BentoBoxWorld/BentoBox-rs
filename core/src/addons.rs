@@ -100,27 +100,35 @@ pub trait Addon: Send + Sync + Sized + 'static {
         Vec::new()
     }
 
-    /// A player wrote on a sign in the game mode's world. Returns the lines to put on
+    /// A player wrote on a sign in one of the game mode's worlds. Returns the lines to put on
     /// the sign in place of theirs, or `None` to leave them.
     async fn on_sign_change<G: GameMode, P: Platform>(
         &self,
         _bentobox: &Arc<BentoBox<G>>,
         _platform: &P,
         _player: &P::Player,
+        _world: &str,
         _pos: BlockPos,
         _lines: &[String],
     ) -> Option<Vec<String>> {
         None
     }
 
-    /// Whether a block in the game mode's world may be broken. `Err` holds what to tell
+    /// Whether a block in one of the game mode's worlds may be broken. `Err` holds what to tell
     /// the player. `player` is `None` when something else breaks it.
-    async fn may_break<G: GameMode, U: PlayerHandle>(&self, _bentobox: &Arc<BentoBox<G>>, _pos: BlockPos, _player: Option<&U>) -> Result<(), String> {
+    async fn may_break<G: GameMode, P: Platform, U: PlayerHandle>(
+        &self,
+        _bentobox: &Arc<BentoBox<G>>,
+        _platform: &P,
+        _world: &str,
+        _pos: BlockPos,
+        _player: Option<&U>,
+    ) -> Result<(), String> {
         Ok(())
     }
 
-    /// A block in the game mode's world was broken.
-    fn on_block_broken<G: GameMode>(&self, _bentobox: &BentoBox<G>, _pos: BlockPos) {}
+    /// A block in one of the game mode's worlds was broken.
+    fn on_block_broken<G: GameMode>(&self, _bentobox: &BentoBox<G>, _world: &str, _pos: BlockPos) {}
 
     /// A new island has just been built.
     fn on_island_created<G: GameMode, P: Platform>(&self, _bentobox: &Arc<BentoBox<G>>, _platform: &P, _island: &Island) {}
@@ -236,11 +244,19 @@ pub trait AddonSet: Send + Sync + Sized + 'static {
         bentobox: &Arc<BentoBox<G>>,
         platform: &P,
         player: &P::Player,
+        world: &str,
         pos: BlockPos,
         lines: &[String],
     ) -> Option<Vec<String>>;
-    async fn may_break<G: GameMode, U: PlayerHandle>(&self, bentobox: &Arc<BentoBox<G>>, pos: BlockPos, player: Option<&U>) -> Result<(), String>;
-    fn on_block_broken<G: GameMode>(&self, bentobox: &BentoBox<G>, pos: BlockPos);
+    async fn may_break<G: GameMode, P: Platform, U: PlayerHandle>(
+        &self,
+        bentobox: &Arc<BentoBox<G>>,
+        platform: &P,
+        world: &str,
+        pos: BlockPos,
+        player: Option<&U>,
+    ) -> Result<(), String>;
+    fn on_block_broken<G: GameMode>(&self, bentobox: &BentoBox<G>, world: &str, pos: BlockPos);
     fn on_island_created<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island);
     fn on_island_part_built<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island, environment: crate::Environment);
     fn on_island_removed<G: GameMode>(&self, bentobox: &BentoBox<G>, island: &Island);
@@ -364,24 +380,25 @@ macro_rules! addon_set {
                 bentobox: &Arc<BentoBox<G>>,
                 platform: &P,
                 player: &P::Player,
+                world: &str,
                 pos: BlockPos,
                 lines: &[String],
             ) -> Option<Vec<String>> {
                 // Each addon sees what the one before it made of the sign.
                 let mut changed: Option<Vec<String>> = None;
-                $(if let Some(new) = self.$index.on_sign_change(bentobox, platform, player, pos, changed.as_deref().unwrap_or(lines)).await {
+                $(if let Some(new) = self.$index.on_sign_change(bentobox, platform, player, world, pos, changed.as_deref().unwrap_or(lines)).await {
                     changed = Some(new);
                 })*
                 changed
             }
 
-            async fn may_break<G: GameMode, U: PlayerHandle>(&self, bentobox: &Arc<BentoBox<G>>, pos: BlockPos, player: Option<&U>) -> Result<(), String> {
-                $(self.$index.may_break(bentobox, pos, player).await?;)*
+            async fn may_break<G: GameMode, P: Platform, U: PlayerHandle>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, world: &str, pos: BlockPos, player: Option<&U>) -> Result<(), String> {
+                $(self.$index.may_break(bentobox, platform, world, pos, player).await?;)*
                 Ok(())
             }
 
-            fn on_block_broken<G: GameMode>(&self, bentobox: &BentoBox<G>, pos: BlockPos) {
-                $(self.$index.on_block_broken(bentobox, pos);)*
+            fn on_block_broken<G: GameMode>(&self, bentobox: &BentoBox<G>, world: &str, pos: BlockPos) {
+                $(self.$index.on_block_broken(bentobox, world, pos);)*
             }
 
             fn on_island_created<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P, island: &Island) {
@@ -493,10 +510,10 @@ impl<G: GameMode> BentoBox<G> {
         pos: BlockPos,
         lines: &[String],
     ) -> Option<Vec<String>> {
-        if world != self.game_mode.settings().world_name {
+        if !self.game_mode.settings().has_world(world) {
             return None;
         }
-        self.addons.on_sign_change(self, platform, player, pos, lines).await
+        self.addons.on_sign_change(self, platform, player, world, pos, lines).await
     }
 
     /// Runs `then` once the chunk at `pos` is loaded, with `true`, or with `false` if it

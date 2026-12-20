@@ -363,6 +363,10 @@ pub trait PlayerHandle {
     fn is_op(&self) -> bool {
         false
     }
+    /// Whether the player has fallen some way and not landed yet.
+    fn is_falling(&self) -> bool {
+        false
+    }
     /// The kind of thing the player rides, e.g. `minecraft:oak_boat`, if any.
     fn vehicle(&self) -> Option<String> {
         None
@@ -450,6 +454,11 @@ pub trait Platform: Sized + 'static {
     }
 
     fn log(&self, _error: bool, _message: &str) {}
+
+    /// Whether a player can see another, both online: not if that one is hidden from them.
+    fn can_see(&self, _who: &PlayerId, _other: &PlayerId) -> bool {
+        true
+    }
 
     /// Shows a player a dialog. A click on one of its buttons comes back through
     /// [`crate::BentoBox::dialog_click`].

@@ -11,7 +11,7 @@ use crate::flags::{Flag, FlagKind, OFF, ON};
 use crate::gamemode::GameMode;
 use crate::island::Island;
 use crate::types::PlayerId;
-use crate::{BentoBox, RanksManager};
+use crate::{BentoBox, Fail, PlayerHandle, RanksManager};
 
 const TABLE: &str = "WorldFlags";
 
@@ -50,6 +50,25 @@ impl<G: GameMode> BentoBox<G> {
             FlagKind::WorldSetting => flag.default_rank() == ON,
             _ => false,
         })
+    }
+
+    /// Whether a player may teleport by command: not while they fall in one of the game
+    /// mode's worlds, if its `PREVENT_TELEPORT_WHEN_FALLING` is on.
+    pub fn may_teleport<U: PlayerHandle>(&self, player: &U) -> Result<(), Fail> {
+        let falling = self.world_flag(Flag::PreventTeleportWhenFalling) && self.game_mode.settings().has_world(&player.world()) && player.is_falling();
+        if falling { Err(Fail::key("protection.flags.PREVENT_TELEPORT_WHEN_FALLING.hint", &[])) } else { Ok(()) }
+    }
+
+    /// Why a player may not go to an island by teleport, if they may not: they are banned
+    /// from it, or it is locked to them.
+    pub async fn refused_on<U: PlayerHandle>(&self, island: &Island, player: &U) -> Option<&'static str> {
+        if island.rank_of(&player.id()) == RanksManager::BANNED_RANK && !player.has_permission(&self.permission_node("mod.bypassban")).await {
+            return Some("commands.island.ban.you-are-banned");
+        }
+        if self.locked_out(island, &player.id()) && !player.has_permission(&self.permission_node("mod.bypasslock")).await {
+            return Some("protection.locked");
+        }
+        None
     }
 
     pub fn set_world_flag(&self, flag: Flag, on: bool) -> std::io::Result<()> {
