@@ -656,6 +656,28 @@ mod tests {
     }
 
     #[test]
+    fn a_click_in_the_panel_waits_out_the_teleport_delay() {
+        let (env, data_dir) = env("click-delay");
+        std::fs::create_dir_all(data_dir.join("oneblock")).unwrap();
+        std::fs::write(data_dir.join("oneblock/config.toml"), "[world]\ndelay-time = 2\n").unwrap();
+        let bentobox = Arc::new(BentoBox::<Mode>::load(&env).unwrap());
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let platform = FakePlatform::with_world(FakeWorld::default());
+        let (alice, bob) = (platform.join("alice"), platform.join("bob"));
+        bentobox.island_command(&platform, &alice);
+        platform.run_ticks();
+        let island = bentobox.own_island(&alice.id()).ok().unwrap();
+        write_sign(&bentobox, &platform, &alice, &island, 1, ["[Welcome]", "", "", ""]);
+
+        block_on(bentobox.command(&platform, &bob, Root::Player, &["warps"]));
+        let panel = platform.panels.borrow().get(&bob.id()).cloned().expect("warps panel opened");
+        let head = panel.items.iter().find(|i| i.icon == "minecraft:player_head").expect("a warp button");
+        assert!(bentobox.panel_click(&platform, &bob.id(), head.slot, Click::Left));
+        platform.run_ticks();
+        assert!(to_plain(&bob.heard()).contains("Do not move! Teleporting in 2 seconds"), "{}", bob.heard());
+    }
+
+    #[test]
     fn signs_are_refused_off_the_players_island() {
         let (bentobox, platform, alice, island) = loaded("refused");
         let warps = bentobox.addon::<Warps>().unwrap();
