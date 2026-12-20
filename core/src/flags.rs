@@ -525,9 +525,13 @@ impl Flag {
             | Flag::Trading
             | Flag::Lock => RanksManager::VISITOR_RANK,
             Flag::ChangeSettings => RanksManager::OWNER_RANK,
-            Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd | Flag::PreventTeleportWhenFalling | Flag::InvincibleVisitors | Flag::VisitorKeepInventory | Flag::GeoLimitMobs => {
-                OFF
-            }
+            Flag::PvpOverworld
+            | Flag::PvpNether
+            | Flag::PvpEnd
+            | Flag::PreventTeleportWhenFalling
+            | Flag::InvincibleVisitors
+            | Flag::VisitorKeepInventory
+            | Flag::GeoLimitMobs => OFF,
             Flag::IslandRespawn | Flag::ObsidianScooping | Flag::CreeperDamage | Flag::EnterExitMessages | Flag::RemoveMobs => ON,
             Flag::FireBurning | Flag::FireSpread | Flag::TntDamage | Flag::CreeperBlockDamage => ON,
             _ => RanksManager::MEMBER_RANK,
