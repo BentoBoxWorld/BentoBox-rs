@@ -1171,7 +1171,9 @@ impl PlayerHandle for PumpkinPlayer {
 
     async fn held_item(&self) -> Option<String> {
         let stack = self.player.get_item_in_hand(Hand::Right)?;
-        Some(stack.get_registry_key().await).filter(|key| !key.is_empty() && !key.ends_with(":air"))
+        Some(stack.get_registry_key().await)
+            .filter(|key| !key.is_empty() && bare_id(key) != "air")
+            .map(|key| if key.contains(':') { key } else { format!("minecraft:{key}") })
     }
 
     fn looked_at_block(&self, reach: f64) -> Option<BlockPos> {
@@ -1194,7 +1196,9 @@ impl PlayerHandle for PumpkinPlayer {
         let Some(living) = self.player.as_entity().as_living() else { return worn };
         for (place, slot) in worn.iter_mut().zip(ARMOR_SLOTS) {
             if let Some(stack) = living.get_equipment(slot) {
-                *place = Some(stack.get_registry_key().await).filter(|key| !key.is_empty() && !key.ends_with(":air"));
+                *place = Some(stack.get_registry_key().await)
+                    .filter(|key| !key.is_empty() && bare_id(key) != "air")
+                    .map(|key| if key.contains(':') { key } else { format!("minecraft:{key}") });
             }
         }
         worn
@@ -1453,7 +1457,9 @@ impl PlayerHandle for PumpkinUser {
 
     async fn held_item(&self) -> Option<String> {
         let stack = self.player.as_ref()?.get_item_in_hand(Hand::Right)?;
-        Some(stack.get_registry_key().await).filter(|key| !key.is_empty() && !key.ends_with(":air"))
+        Some(stack.get_registry_key().await)
+            .filter(|key| !key.is_empty() && bare_id(key) != "air")
+            .map(|key| if key.contains(':') { key } else { format!("minecraft:{key}") })
     }
 
     fn locale(&self) -> String {
@@ -1867,9 +1873,26 @@ impl<G: GameMode> EventHandler<PlayerBucketFillEvent> for Protection<G> {
 }
 
 impl<G: GameMode> EventHandler<PlayerInteractEvent> for Protection<G> {
-    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerInteractEvent>) {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerInteractEvent>) {
         let Ok(data) = event.get() else { return };
         let (Some(pos), InteractAction::RightClickBlock) = (data.clicked_pos, data.action) else { return };
+        // A bucket on obsidian may scoop it back up as lava.
+        if !data.cancelled && data.block.strip_prefix("minecraft:").unwrap_or(&data.block) == "obsidian" && matches!(data.hand, Hand::Right) {
+            let at = pos_of(pos);
+            let (x, y, z) = match data.clicked_face {
+                Some(pumpkin_plugin_api::host::world::BlockDirection::Down) => (0, -1, 0),
+                Some(pumpkin_plugin_api::host::world::BlockDirection::North) => (0, 0, -1),
+                Some(pumpkin_plugin_api::host::world::BlockDirection::South) => (0, 0, 1),
+                Some(pumpkin_plugin_api::host::world::BlockDirection::West) => (-1, 0, 0),
+                Some(pumpkin_plugin_api::host::world::BlockDirection::East) => (1, 0, 0),
+                _ => (0, 1, 0),
+            };
+            let (platform, player) = (PumpkinPlatform { server }, PumpkinPlayer { player: data.player });
+            if self.bentobox.scoop_obsidian(&platform, &player, at, BlockPos::new(at.x + x, at.y + y, at.z + z)).await {
+                let _ = event.update(|e| e.cancelled = true);
+            }
+            return;
+        }
         let Some(flag) = Flag::for_use_of(&data.block) else { return };
         let world = data.player.get_world().get_name();
         if !data.cancelled && self.refused(&data.player, &world, pos, flag) {

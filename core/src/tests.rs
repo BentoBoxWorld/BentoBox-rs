@@ -1942,3 +1942,48 @@ fn teleports_wait_for_the_player_to_stand_still() {
     alice.grant("test.mod.bypassdelays");
     assert!(!ask(&["go"]).contains("Do not move"));
 }
+
+#[test]
+fn a_lone_obsidian_block_is_scooped_back_into_lava_with_an_empty_bucket() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let world = platform.world.clone().unwrap();
+    let home = alice.at.borrow().clone().unwrap().1.map(|v| v.floor() as i32);
+    let (pos, above) = (BlockPos::new(home[0] + 2, home[1], home[2]), BlockPos::new(home[0] + 2, home[1] + 1, home[2]));
+    world.loaded.borrow_mut().push((pos.x >> 4, pos.z >> 4));
+    let obsidian = || world.blocks.borrow_mut().insert(pos, "minecraft:obsidian".into());
+    let scoop = |player: &FakePlayer| block_on(bb.scoop_obsidian(&platform, player, pos, above));
+    let lava = |player: &FakePlayer| player.items.borrow().get("minecraft:lava_bucket").copied().unwrap_or(0);
+    obsidian();
+    // Not without a bucket in the hand.
+    assert!(!scoop(&alice));
+    for player in [&alice, &bob] {
+        *player.held.borrow_mut() = Some("minecraft:bucket".into());
+        player.items.borrow_mut().insert("minecraft:bucket".into(), 2);
+    }
+    // Not on somebody else's island, and not in creative mode.
+    *bob.at.borrow_mut() = alice.at.borrow().clone();
+    assert!(!scoop(&bob));
+    *alice.game_mode.borrow_mut() = "CREATIVE".into();
+    assert!(!scoop(&alice));
+    *alice.game_mode.borrow_mut() = "SURVIVAL".into();
+    // Not with more obsidian close by: it may be a portal.
+    let near = BlockPos::new(pos.x + 2, pos.y - 1, pos.z);
+    world.blocks.borrow_mut().insert(near, "minecraft:obsidian".into());
+    assert!(!scoop(&alice) && alice.messages.borrow().last().unwrap().contains("2-block radius"));
+    world.blocks.borrow_mut().remove(&near);
+    // Alone, it becomes a bucket of lava.
+    assert!(scoop(&alice));
+    assert_eq!((lava(&alice), alice.items.borrow()["minecraft:bucket"]), (1, 1));
+    assert_eq!(world.blocks.borrow().get(&pos).map(String::as_str), Some("minecraft:air"));
+    assert!(alice.messages.borrow().last().unwrap().contains("Be careful next time"));
+    // Then the player waits a minute.
+    obsidian();
+    assert!(!scoop(&alice) && alice.messages.borrow().last().unwrap().contains("must wait"));
+    platform.advance(61_000);
+    assert!(scoop(&alice) && lava(&alice) == 2);
+    // The world setting turns it off.
+    platform.advance(61_000);
+    obsidian();
+    bb.set_world_flag(Flag::ObsidianScooping, false).unwrap();
+    assert!(!scoop(&alice));
+}

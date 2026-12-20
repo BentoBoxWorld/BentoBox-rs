@@ -31,6 +31,7 @@ pub mod prompts;
 pub mod ranks;
 pub mod reload;
 pub mod safety;
+mod scooping;
 pub mod sea;
 mod spawn;
 pub mod status;

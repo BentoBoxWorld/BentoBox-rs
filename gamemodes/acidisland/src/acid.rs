@@ -333,10 +333,10 @@ impl Acid {
         }
         // Under a roof: anything two blocks or more above their feet.
         let feet = block_of(player.position());
-        match world.top_block_y(feet.x, feet.z) {
-            Some(top) => top >= feet.y + 2,
-            None => (feet.y + 2..SKY).any(|y| name_at(world, BlockPos::new(feet.x, y, feet.z)) != "minecraft:air"),
-        }
+        // As Java does, the blocks themselves are looked at. The height map only says
+        // where to stop looking, with a block to spare: it is not exact about leaves.
+        let top = world.top_block_y(feet.x, feet.z).map_or(SKY, |top| (top + 2).min(SKY));
+        (feet.y + 2..top).any(|y| name_at(world, BlockPos::new(feet.x, y, feet.z)) != "minecraft:air")
     }
 
     /// Burns the mobs in the water and dissolves the items: Java's `AcidTask`.

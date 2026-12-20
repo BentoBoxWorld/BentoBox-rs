@@ -31,6 +31,12 @@ roadmap for what is still to come.
   hurting animals, monsters and villagers, dropping items), PVP as an island setting,
   and island locking; the magic block cannot fall, be pushed by pistons or be blown up.
 - Players who die in the game world respawn on their island.
+- Obsidian scooping (the `OBSIDIAN_SCOOPING` world setting, on by default): a survival
+  player who turned their lava into obsidian clicks it with an empty bucket, on their own
+  island, and gets a bucket of lava back. Not if there is more obsidian within
+  `obsidian-scooping-radius` blocks (2), and once every `obsidian-scooping-cooldown`
+  minutes (1). These two are under `[world]` for each game mode, where Java has them
+  once in BentoBox's own config. The floating tip over new obsidian is not done yet.
 - Locales: Java BentoBox's and AOneBlock's YAML locale files, in MiniMessage, for every
   language they ship. Each player gets their client's language, falling back to en-US.
 - Islands are stored as JSON, one file per island.

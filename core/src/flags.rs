@@ -98,10 +98,11 @@ pub enum Flag {
     PvpNether,
     PvpEnd,
     IslandRespawn,
+    ObsidianScooping,
 }
 
 impl Flag {
-    pub const ALL: [Flag; 44] = [
+    pub const ALL: [Flag; 45] = [
         Flag::BreakBlocks,
         Flag::PlaceBlocks,
         Flag::Bucket,
@@ -146,6 +147,7 @@ impl Flag {
         Flag::PvpNether,
         Flag::PvpEnd,
         Flag::IslandRespawn,
+        Flag::ObsidianScooping,
     ];
 
     /// The id used in saved islands, in config and in locale keys.
@@ -195,13 +197,14 @@ impl Flag {
             Flag::PvpNether => "PVP_NETHER",
             Flag::PvpEnd => "PVP_END",
             Flag::IslandRespawn => "ISLAND_RESPAWN",
+            Flag::ObsidianScooping => "OBSIDIAN_SCOOPING",
         }
     }
 
     pub fn kind(self) -> FlagKind {
         match self {
             Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd => FlagKind::Setting,
-            Flag::IslandRespawn => FlagKind::WorldSetting,
+            Flag::IslandRespawn | Flag::ObsidianScooping => FlagKind::WorldSetting,
             _ => FlagKind::Protection,
         }
     }
@@ -287,6 +290,7 @@ impl Flag {
             Flag::PvpNether => "minecraft:iron_axe",
             Flag::PvpEnd => "minecraft:end_crystal",
             Flag::IslandRespawn => "minecraft:torch",
+            Flag::ObsidianScooping => "minecraft:obsidian",
         }
     }
 
@@ -300,7 +304,7 @@ impl Flag {
             }
             Flag::ChangeSettings => RanksManager::OWNER_RANK,
             Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd => OFF,
-            Flag::IslandRespawn => ON,
+            Flag::IslandRespawn | Flag::ObsidianScooping => ON,
             _ => RanksManager::MEMBER_RANK,
         }
     }

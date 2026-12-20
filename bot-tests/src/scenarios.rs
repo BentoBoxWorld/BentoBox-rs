@@ -38,6 +38,7 @@ scenarios!(
     console_level_report,
     cooldown_refuses_a_reset_and_teleports_wait_for_standing_still,
     acidisland_water_burns,
+    obsidian_is_scooped_back_into_lava,
     blueprint_is_copied_and_pasted_with_what_is_in_it,
     blueprint_is_saved_loaded_made_into_an_island_and_deleted,
 );
@@ -315,6 +316,31 @@ async fn bskyblock_island_from_a_bundle_and_its_end() {
     let below = bot.block_at(bot.block_below());
     assert!(below.contains("EndStone"), "the home in the end, not {below} at {:?}", bot.position());
     assert!((bot.position().x - in_the_end.x).abs() < 1.0 && (bot.position().z - in_the_end.z).abs() < 1.0, "the home in the end, not {:?}", bot.position());
+    bot.leave();
+}
+
+async fn obsidian_is_scooped_back_into_lava() {
+    let bot = island("Scoop").await;
+    // A lone obsidian block beside the magic block, as lava that met water leaves.
+    let magic = bot.block_below();
+    let obsidian = BlockPos::new(magic.x + 1, magic.y, magic.z);
+    console(&format!("execute at Scoop run setblock {} {} {} minecraft:obsidian", obsidian.x, obsidian.y, obsidian.z));
+    bot.give("bucket", 1).await;
+    assert_eq!(bot.block_at(obsidian), "Obsidian", "the obsidian is there");
+    // A click with the empty bucket turns it back into a bucket of lava.
+    bot.forget();
+    bot.place_against(obsidian, Direction::Up).await;
+    bot.expect_chat("Be careful next time").await;
+    bot.pause(1000).await;
+    assert_eq!(bot.block_at(obsidian), "Air", "the obsidian is gone");
+    assert_eq!((bot.count_of("LavaBucket"), bot.count_of("Bucket")), (1, 0), "the bucket holds the lava");
+    // Straight away again is refused: the player waits a minute.
+    console(&format!("execute at Scoop run setblock {} {} {} minecraft:obsidian", obsidian.x, obsidian.y, obsidian.z));
+    bot.give("bucket", 1).await;
+    bot.hold(1).await;
+    bot.place_against(obsidian, Direction::Up).await;
+    bot.pause(1000).await;
+    assert_eq!(bot.block_at(obsidian), "Obsidian", "the second block stays while the player waits");
     bot.leave();
 }
 

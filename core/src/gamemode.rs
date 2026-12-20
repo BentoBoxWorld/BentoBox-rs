@@ -77,6 +77,11 @@ pub struct WorldSettings {
     /// Minutes before a player who was unbanned from an island can be banned from it again.
     pub ban_cooldown: u64,
     /// Seconds a player waits before they can reset their island again.
+    /// Obsidian with other obsidian within this many blocks cannot be scooped back into
+    /// lava: it may be a portal. 0 for no check.
+    pub obsidian_scooping_radius: i32,
+    /// Minutes a player waits between scooping obsidian.
+    pub obsidian_scooping_cooldown: u64,
     pub reset_cooldown: u64,
     /// Whether making an island starts the reset cool down as well.
     pub reset_cooldown_on_create: bool,
@@ -156,6 +161,8 @@ impl Default for WorldSettings {
             name_min_length: 4,
             name_max_length: 20,
             name_uniqueness: false,
+            obsidian_scooping_radius: 2,
+            obsidian_scooping_cooldown: 1,
             invite_cooldown: 60,
             coop_cooldown: 5,
             trust_cooldown: 5,
