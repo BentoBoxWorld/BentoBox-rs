@@ -40,7 +40,11 @@ impl Default for Config {
                 max_homes: 1,
                 remove_mobs_whitelist: ["enderman", "zombie_villager", "wither", "zombified_piglin"].map(String::from).to_vec(),
                 // Java AcidIsland allows these on islands only.
-                flags: ["ITEM_DROP", "ITEM_PICKUP", "HURT_MONSTERS", "ENDER_PEARL"].map(|flag| (flag.to_string(), false)).into(),
+                flags: {
+                    let mut flags = bentobox_core::flags::world_defaults();
+                    flags.extend(["ITEM_DROP", "ITEM_PICKUP", "HURT_MONSTERS", "ENDER_PEARL"].map(|flag| (flag.to_string(), false)));
+                    flags
+                },
                 nether_generate: true,
                 nether_islands: true,
                 end_generate: true,
