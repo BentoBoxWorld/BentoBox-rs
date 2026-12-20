@@ -2633,8 +2633,9 @@ fn a_new_config_names_every_flag_with_its_default() {
                 assert_eq!(settings.flags.contains_key(id), flag.allowed_outside_islands(), "{id}");
             }
             crate::flags::FlagKind::Setting => assert_eq!(settings.default_island_settings.get(id), Some(&(default >= flags::ON)), "{id}"),
-            // This one opens a panel.
-            _ if flag == Flag::InvincibleVisitors => assert_eq!(settings.flags.get(id), None),
+            // These open a panel, and have a list of their own in the config.
+            _ if flag == Flag::InvincibleVisitors => assert!(!settings.flags.contains_key(id) && settings.invincible_visitors.contains(&"FALL".into())),
+            _ if flag == Flag::GeoLimitMobs => assert!(!settings.flags.contains_key(id) && settings.geo_limit_settings == ["ghast", "bat", "blaze"]),
             crate::flags::FlagKind::WorldSetting => assert_eq!(settings.flags.get(id), Some(&(default >= flags::ON)), "{id}"),
         }
     }
@@ -2677,4 +2678,49 @@ fn an_owner_without_a_settings_permission_cannot_change_it() {
         assert_eq!(changed(flag), allowed, "{flag}");
     }
     assert!(alice.heard().contains(&node), "{}", alice.heard());
+}
+
+#[test]
+fn limited_mobs_are_removed_when_they_leave_their_island() {
+    let (bb, platform, alice, _, _) = two_islands();
+    let world = platform.world("test_world").unwrap();
+    let put = |kind: &str, at: [f64; 3]| {
+        let spec = crate::MobSpec { kind: format!("minecraft:{kind}"), ..Default::default() };
+        let id = block_on(world.spawn_mob(at, &spec, false)).unwrap();
+        bb.mob_spawned("test_world", id, &spec.kind, at);
+        id
+    };
+    let island = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();
+    let range = f64::from(island.protection_range);
+    let (home, outside) = ([0.5, 120.0, 0.5], [range + 5.5, 120.0, 0.5]);
+    let alive = |id: crate::MobId| world.mobs.borrow()[id as usize].alive;
+    let (stays, leaves, cow) = (put("ghast", home), put("bat", home), put("cow", home));
+    block_on(world.move_mob(leaves, outside));
+    block_on(world.move_mob(cow, outside));
+    bb.keep_mobs_home(&platform);
+    assert_eq!((alive(stays), alive(leaves), alive(cow)), (true, false, true), "only a limited kind that left is removed");
+    // One that stayed is still watched.
+    block_on(world.move_mob(stays, outside));
+    bb.keep_mobs_home(&platform);
+    assert!(!alive(stays));
+
+    // An admin chooses the kinds in the panel the flag opens.
+    let admin = FakePlayer { admin: true, ..platform.join("root") };
+    block_on(bb.open_limited_mobs(&platform, &admin, 0));
+    let icon = |kind: &str| bb.panel_of(&admin.id()).unwrap().items.into_iter().find(|i| i.id.ends_with(&format!(":{kind}"))).unwrap().icon;
+    assert_eq!((icon("bat").as_str(), icon("cow").as_str()), ("minecraft:green_shulker_box", "minecraft:red_shulker_box"));
+    for kind in ["0:bat", "0:cow"] {
+        block_on(bb.limited_mobs_click(&platform, &admin, kind));
+    }
+    assert_eq!((icon("bat").as_str(), icon("cow").as_str()), ("minecraft:red_shulker_box", "minecraft:green_shulker_box"));
+    block_on(bb.limited_mobs_click(&platform, &alice, "0:bat"));
+    let (bat, cow) = (put("bat", home), put("cow", home));
+    for mob in [bat, cow] {
+        block_on(world.move_mob(mob, outside));
+    }
+    bb.keep_mobs_home(&platform);
+    assert_eq!((alive(bat), alive(cow)), (true, false), "players cannot change it, and the admin's choice counts");
+    // The second page has the rest.
+    block_on(bb.limited_mobs_click(&platform, &admin, "1:"));
+    assert_eq!(icon("zombie"), "minecraft:red_shulker_box");
 }

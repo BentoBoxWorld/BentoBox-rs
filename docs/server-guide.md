@@ -129,7 +129,8 @@ change in the menu wins over the config afterwards.
 
 Protection covers breaking and placing, buckets, containers, work blocks, doors, redstone,
 animals, monsters, villagers, item frames, armour stands, trading, ender pearls, lighting
-fires and TNT, and dropping or picking up items. An arrow counts as the player who shot it.
+fires and TNT, and dropping or picking up items. Arrows and splash or lingering potions count
+as the player who shot or threw them.
 
 A few settings worth knowing:
 
@@ -143,6 +144,7 @@ A few settings worth knowing:
 | `INVINCIBLE_VISITORS` | Opens the list of damage that visitors are safe from. Monsters leave them alone, and the void brings them back. |
 | `VISITOR_KEEP_INVENTORY` | Visitors keep items and experience when they die (off at first) |
 | `REMOVE_MOBS` | Throws back monsters near a player who goes home or respawns there. See also `clear-radius` and `remove-mobs-whitelist`. |
+| `GEO_LIMIT_MOBS` | Opens the list of mobs that are removed if they leave the island they came to life on. The first list is `geo-limit-settings` in the config: ghasts, bats and blazes, and none in AcidIsland. |
 | `OBSIDIAN_SCOOPING` | Lava that became obsidian by mistake can be picked up again with an empty bucket. Off in OneBlock. |
 
 ## Islands and players
@@ -234,6 +236,10 @@ Any of the settings above can differ between games.
 
 ### OneBlock
 
+- The `MAGIC_BLOCK` setting says who may break the magic block, of those who may break
+  blocks at all.
+- The nether and end are ordinary ones that all players share, unless the config says
+  otherwise.
 - `/ob count` shows how many blocks you have broken. `/ob phases` is a menu of the phases.
 - `/ob setcount` goes back to a count your island has already reached, also by clicking a
   phase in the menu.

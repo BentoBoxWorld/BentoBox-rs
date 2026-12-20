@@ -11,7 +11,9 @@ use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
     AddonSet, BentoBox, BlockPos, BlockSpec, BossSpec, BreakOutcome, Button, ButtonTemplate, Click, CommandCall, CommandSpec, Completes, Effect, Env, Fail,
     GameMode, HIDE_ACTION_BAR, HIDE_BAR, Island, IslandStatus, MobSpec, Panel, Platform, PlatformError, PlayerHandle, PlayerId, PlayerReset, Reloadable,
-    Replacement, Root, StatusBar, WorldAccess, WorldSettings, flags::OwnFlag, ranks::RanksManager,
+    Replacement, Root, StatusBar, WorldAccess, WorldSettings,
+    flags::{Flag, OwnFlag},
+    ranks::RanksManager,
 };
 use phases::{Entry, Finale, Phase, Phases, Requirement};
 use serde::{Deserialize, Serialize};
@@ -110,27 +112,22 @@ const DEFAULT_HOLOGRAM_OFFSET: [f64; 3] = [0.5, 1.1, 0.5];
 /// How far from the magic block a phase's biome reaches, as in Java AOneBlock.
 const BIOME_RADIUS: i32 = 4;
 
-/// Sets the persistent property on leaves blocks so they don't decay.
+/// Leaves made to stay: they are placed with no log near, and would decay.
 fn make_persistent(block: String) -> String {
-    if block.contains("leaves") {
-        // Check if the block already has properties
-        if let Some(bracket_pos) = block.find('[') {
-            // Insert persistent=true before the closing bracket
-            format!("{}persistent=true,{}", &block[..bracket_pos + 1], &block[bracket_pos + 1..])
-        } else {
-            // No properties yet, add them
-            format!("{}[persistent=true]", block)
-        }
-    } else {
-        block
+    let (id, states) = block.split_once('[').unwrap_or((&block, ""));
+    if !id.ends_with("_leaves") || states.contains("persistent=") {
+        return block;
+    }
+    match states.trim_end_matches(']') {
+        "" => format!("{id}[persistent=true]"),
+        states => format!("{id}[{states},persistent=true]"),
     }
 }
 
-/// OneBlock's MAGIC_BLOCK protection flag: who may break the magic block.
-/// Default is coop rank, separate from BREAK_BLOCKS.
+/// Who may break the magic block, of those who may break blocks.
 static MAGIC_BLOCK_FLAG: OwnFlag = OwnFlag {
     id: "MAGIC_BLOCK",
-    icon: "minecraft:oak_log",
+    icon: "minecraft:grass_block",
     kind: bentobox_core::flags::FlagKind::Protection,
     mode: bentobox_core::flags::Mode::Basic,
     default: RanksManager::COOP_RANK,
@@ -905,6 +902,10 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
         if pos != island.center {
             return Ok(());
         }
+        if let Some(player) = player {
+            let holds = async |node: &str| player.has_permission(node).await;
+            bentobox.check(&island.world, pos, &player.id(), &player.locale(), &holds, Flag::Own(&MAGIC_BLOCK_FLAG)).await?;
+        }
         // Is the next block the start of a phase the island is not in yet?
         let record = self.islands.lock().unwrap().get(&island.unique_id).cloned().unwrap_or_default();
         let phase = self.phases.locate(self.phases.wrap(record.block_number + 1)).0;
@@ -1333,6 +1334,32 @@ mod tests {
         platform.run_ticks();
         let island = bentobox.own_island(&alice.id()).ok().unwrap();
         (bentobox, platform, alice, island)
+    }
+
+    #[test]
+    fn the_magic_block_is_for_those_the_island_lets_break_it() {
+        let (bb, platform, alice, mut island) = loaded("magic-block-flag");
+        let bob = platform.join("bob");
+        assert!(mine(&bb, &platform, &alice, &island).is_ok());
+        let refused = mine(&bb, &platform, &bob, &island).unwrap_err();
+        assert!(refused.contains("Your rank cannot break the magic block!"), "{refused}");
+        // Opened to visitors, whatever other blocks are.
+        island.flags.insert("MAGIC_BLOCK".into(), RanksManager::VISITOR_RANK);
+        bb.islands.lock().unwrap().save(island.clone()).unwrap();
+        assert!(mine(&bb, &platform, &bob, &island).is_ok());
+        // And closed to all but the owner.
+        island.flags.insert("MAGIC_BLOCK".into(), RanksManager::OWNER_RANK);
+        bb.islands.lock().unwrap().save(island.clone()).unwrap();
+        assert!(mine(&bb, &platform, &alice, &island).is_ok() && mine(&bb, &platform, &bob, &island).is_err());
+    }
+
+    #[test]
+    fn leaves_are_placed_to_stay() {
+        let stay = |block: &str| make_persistent(block.to_string());
+        assert_eq!(stay("minecraft:oak_leaves"), "minecraft:oak_leaves[persistent=true]");
+        assert_eq!(stay("minecraft:oak_leaves[distance=3]"), "minecraft:oak_leaves[distance=3,persistent=true]");
+        assert_eq!(stay("minecraft:oak_leaves[persistent=false]"), "minecraft:oak_leaves[persistent=false]");
+        assert_eq!(stay("minecraft:oak_log"), "minecraft:oak_log");
     }
 
     /// Mines the magic block as a player would: asks first, then breaks.

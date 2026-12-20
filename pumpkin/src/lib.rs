@@ -21,12 +21,13 @@ use pumpkin_plugin_api::command::{
 };
 use pumpkin_plugin_api::commands::{CommandHandler, CommandSuggestionHandler};
 use pumpkin_plugin_api::events::{
-    BlockBreakEvent, BlockBrushEvent, BlockBurnEvent, BlockDamageEvent, BlockExplodeEvent, BlockFormEvent, BlockPhysicsEvent, BlockPistonExtendEvent,
-    BlockPistonRetractEvent, BlockPlaceEvent, BlockSpreadEvent, DialogClickActionEvent, EntityChangeBlockEvent, EntityCombustEvent, EntityDamageByEntityEvent,
-    EntityDamageEvent, EntityDeathEvent, EntityExplodeEvent, EntityPickupItemEvent, EntityPortalEvent, EntityTargetEvent, EventHandler, EventPriority,
-    EventRef, InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerChatEvent,
-    PlayerCommandPreprocessEvent, PlayerDeathEvent, PlayerDropItemEvent, PlayerInteractEntityEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
-    PlayerMoveEvent, PlayerSpawnLocationEvent, PlayerTeleportEvent, ProjectileHitEvent, ProjectileLaunchEvent, SignChangeEvent, TntPrimeEvent,
+    AreaEffectCloudApplyEvent, BlockBreakEvent, BlockBrushEvent, BlockBurnEvent, BlockDamageEvent, BlockExplodeEvent, BlockFormEvent, BlockPhysicsEvent,
+    BlockPistonExtendEvent, BlockPistonRetractEvent, BlockPlaceEvent, BlockSpreadEvent, DialogClickActionEvent, EntityChangeBlockEvent, EntityCombustEvent,
+    EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, EntityExplodeEvent, EntityPickupItemEvent, EntityPortalEvent, EntityPotionEffectEvent,
+    EntitySpawnEvent, EntityTargetEvent, EventHandler, EventPriority, EventRef, InventoryClickEvent, InventoryCloseEvent, LingeringPotionSplashEvent,
+    PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerChatEvent, PlayerCommandPreprocessEvent, PlayerDeathEvent,
+    PlayerDropItemEvent, PlayerInteractEntityEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerMoveEvent, PlayerSpawnLocationEvent,
+    PlayerTeleportEvent, PotionSplashEvent, ProjectileHitEvent, ProjectileLaunchEvent, SignChangeEvent, TntPrimeEvent,
 };
 use pumpkin_plugin_api::host::boss_bar::{BossBar, BossBarColor, BossBarDivision};
 use pumpkin_plugin_api::host::common::ClickType;
@@ -412,11 +413,19 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
     context.register_event_handler::<InventoryCloseEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<DialogClickActionEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<PlayerChatEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Lowest, true);
-    let seconds = bentobox.clone();
+    let arrivals = Arc::new(std::sync::Mutex::new(Arrivals::default()));
+    let (seconds, lately) = (bentobox.clone(), arrivals.clone());
     scheduler::schedule_repeating_task(20, 20, move |server| {
-        let bentobox = seconds.clone();
+        let (bentobox, arrivals) = (seconds.clone(), lately.clone());
         async move {
             let platform = PumpkinPlatform { server };
+            let newborn = std::mem::take(&mut arrivals.lock().unwrap().newborn);
+            for (world, id, at) in newborn {
+                if let Some(mob) = platform.server.get_world_by_name(&world).and_then(|world| world.get_entity_by_id(id)) {
+                    bentobox.mob_spawned(&world, id, &kind_of(&mob), at);
+                }
+            }
+            bentobox.keep_mobs_home(&platform);
             bentobox.game_mode.every_second(&bentobox, &platform).await;
             bentobox_core::AddonSet::every_second(&bentobox.addons, &bentobox, &platform).await;
         }
@@ -441,7 +450,7 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
     let shots = Arc::new(std::sync::Mutex::new(HashMap::new()));
     macro_rules! protect {
         ($($event:ty),*) => {$(
-            context.register_event_handler::<$event, _>(Protection { bentobox: bentobox.clone(), shots: shots.clone() }, EventPriority::Lowest, true);
+            context.register_event_handler::<$event, _>(Protection { bentobox: bentobox.clone(), shots: shots.clone(), arrivals: arrivals.clone() }, EventPriority::Lowest, true);
         )*};
     }
     protect!(
@@ -467,7 +476,12 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
         BlockBrushEvent,
         ProjectileLaunchEvent,
         ProjectileHitEvent,
-        TntPrimeEvent
+        TntPrimeEvent,
+        EntitySpawnEvent,
+        EntityPotionEffectEvent,
+        PotionSplashEvent,
+        LingeringPotionSplashEvent,
+        AreaEffectCloudApplyEvent
     );
 
     // Spawn protection covers the middle of every overworld, the game world included,
@@ -2188,6 +2202,36 @@ struct Protection<G: GameMode> {
     /// The arrows and tridents in the air, with the players who shot them: what they hit
     /// is told without saying whose they are.
     shots: Arc<std::sync::Mutex<HashMap<i32, String>>>,
+    arrivals: Arc<std::sync::Mutex<Arrivals>>,
+}
+
+/// What has lately appeared in the game's worlds. The server tells where a potion lands and
+/// whom it reaches, but not whose it is. It tells of everything that is about to appear,
+/// with its type as a number of its own that the plugin API has no names for.
+#[derive(Default)]
+struct Arrivals {
+    /// What came from a player's hand, and the clouds of their potions, by entity id, with
+    /// the player's id.
+    thrown: HashMap<i32, String>,
+    /// Where a lingering potion has just broken: its cloud is the next thing to appear
+    /// there.
+    broken: Option<(BlockPos, String)>,
+    /// What else appeared in the last second, with its world and place. Its kind can be
+    /// asked for once it is there.
+    newborn: Vec<(String, i32, [f64; 3])>,
+    /// Whom the potion that is taking effect now must not touch.
+    spared: Vec<i32>,
+}
+
+impl Arrivals {
+    fn remember(&mut self, entity: i32, player: String) {
+        // Those that fell into the void are never heard of again, long before there are
+        // so many.
+        if self.thrown.len() >= 1000 {
+            self.thrown.clear();
+        }
+        self.thrown.insert(entity, player);
+    }
 }
 
 impl<G: GameMode> Protection<G> {
@@ -2373,6 +2417,113 @@ impl<G: GameMode> EventHandler<ProjectileLaunchEvent> for Protection<G> {
             shots.clear();
         }
         shots.insert(data.entity_id, player.get_id().to_string());
+    }
+}
+
+/// Something about to appear: what a player throws, the cloud of a potion that broke, or
+/// perhaps a mob that may not leave its island.
+impl<G: GameMode> EventHandler<EntitySpawnEvent> for Protection<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, EntitySpawnEvent>) {
+        let Ok(data) = event.get() else { return };
+        let world = data.target_world.get_name();
+        if data.cancelled || !self.bentobox.game_mode.settings().has_world(&world) {
+            return;
+        }
+        let at = data.position;
+        // What is thrown starts right at its thrower's eyes.
+        let thrower = server.get_all_players().into_iter().find(|player| {
+            let (x, y, z) = player.as_entity().get_position();
+            (at.0 - x).abs() < 0.01 && (at.2 - z).abs() < 0.01 && (0.2..2.0).contains(&(at.1 - y)) && player.get_world().get_name() == world
+        });
+        let mut arrivals = self.arrivals.lock().unwrap();
+        if let Some((_, player)) = arrivals.broken.take_if(|(pos, _)| *pos == block_at(at)) {
+            arrivals.remember(data.entity_id, player);
+            return;
+        }
+        if let Some(player) = thrower {
+            arrivals.remember(data.entity_id, player.get_id().to_string());
+        }
+        arrivals.newborn.push((world, data.entity_id, [at.0, at.1, at.2]));
+    }
+}
+
+impl<G: GameMode> Protection<G> {
+    /// Spares those of `reached` that a potion of `thrower`'s may not touch: whoever they
+    /// may not hurt where they stand. As in Java, whatever the potion does. The server
+    /// does not listen when they are taken off the event's list, but it asks about every
+    /// effect right after, and those can be refused.
+    async fn spare(&self, server: &Server, thrower: &str, reached: &[i32]) {
+        let settings = self.bentobox.game_mode.settings();
+        let id = PlayerId(thrower.to_string());
+        // One who has left the game since has no permissions to ask for.
+        let player = server.get_all_players().into_iter().find(|player| player.get_id().to_string() == thrower);
+        let holds = async |node: &str| match &player {
+            Some(player) => player.has_permission(host_node(node)).await,
+            None => false,
+        };
+        let language = player.as_ref().map_or_else(|| bentobox_core::locale::DEFAULT_LANGUAGE.to_string(), |player| player.get_locale());
+        let worlds: Vec<World> = server.get_all_worlds().into_iter().filter(|world| settings.has_world(&world.get_name())).collect();
+        let mut spared = Vec::new();
+        let mut refusal = None;
+        for entity_id in reached {
+            let found = worlds.iter().find_map(|world| Some((world, world.get_entity_by_id(*entity_id)?)));
+            if let Some((world, target)) = found
+                && target.get_uuid().to_string() != thrower
+                && !self.bentobox.is_boss(*entity_id)
+                && let Err(message) =
+                    self.bentobox.check_hurt(&world.get_name(), block_at(target.get_position()), &id, &language, &holds, &kind_of(&target)).await
+            {
+                refusal = Some(message);
+                spared.push(*entity_id);
+            }
+        }
+        if let (Some(player), Some(message)) = (player, refusal) {
+            player.show_actionbar(text(&message));
+        }
+        if spared.is_empty() {
+            return;
+        }
+        self.arrivals.lock().unwrap().spared = spared;
+        let arrivals = self.arrivals.clone();
+        scheduler::schedule_delayed_task(1, move |_| async move { arrivals.lock().unwrap().spared.clear() });
+    }
+}
+
+impl<G: GameMode> EventHandler<PotionSplashEvent> for Protection<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, PotionSplashEvent>) {
+        let Ok(data) = event.get() else { return };
+        let Some(thrower) = self.arrivals.lock().unwrap().thrown.remove(&data.entity_id) else { return };
+        if !data.cancelled {
+            self.spare(&server, &thrower, &data.affected_entities).await;
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<EntityPotionEffectEvent> for Protection<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, EntityPotionEffectEvent>) {
+        let Ok(data) = event.get() else { return };
+        if self.arrivals.lock().unwrap().spared.contains(&data.entity_id) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<LingeringPotionSplashEvent> for Protection<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, LingeringPotionSplashEvent>) {
+        let Ok(data) = event.get() else { return };
+        let mut arrivals = self.arrivals.lock().unwrap();
+        let Some(thrower) = arrivals.thrown.remove(&data.entity_id) else { return };
+        arrivals.broken = (!data.cancelled).then_some((pos_of(data.location), thrower));
+    }
+}
+
+impl<G: GameMode> EventHandler<AreaEffectCloudApplyEvent> for Protection<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, AreaEffectCloudApplyEvent>) {
+        let Ok(data) = event.get() else { return };
+        let Some(thrower) = self.arrivals.lock().unwrap().thrown.get(&data.entity_id).cloned() else { return };
+        if !data.cancelled {
+            self.spare(&server, &thrower, &data.affected_entities).await;
+        }
     }
 }
 

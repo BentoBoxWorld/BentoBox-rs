@@ -34,6 +34,8 @@ meet them.
   lightning, so there are no settings for those.
 - Turning back a boat or minecart that carries a banned or locked-out player. The player is
   sent away within two seconds of arriving instead.
+- Keeping arrows and other things shot or thrown on their island: `GEO_LIMIT_MOBS` is for
+  mobs only, and only those that came to life since the server started.
 - The `language` command, and menus for teams, invitations and homes.
 - Admin commands `purge`, `team fix`, `setprotectionlocation` and `range display`, and bonus
   ranges.

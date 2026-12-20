@@ -59,10 +59,10 @@ pub const HIDDEN: [&str; 8] =
 /// What a new world's config says of the world settings, and of the protection flags that
 /// let players do things outside islands.
 pub fn world_defaults() -> std::collections::BTreeMap<String, bool> {
-    // INVINCIBLE_VISITORS opens a panel and is neither on nor off.
+    // Those that open a panel are neither on nor off.
     let settings = Flag::ALL
         .into_iter()
-        .filter(|flag| flag.kind() == FlagKind::WorldSetting && *flag != Flag::InvincibleVisitors)
+        .filter(|flag| flag.kind() == FlagKind::WorldSetting && !crate::mob_limits::opens_a_panel(*flag))
         .map(|flag| (flag, flag.default_rank() >= ON));
     let outside = Flag::ALL.into_iter().filter(|flag| flag.kind() == FlagKind::Protection && flag.allowed_outside_islands()).map(|flag| (flag, true));
     settings.chain(outside).map(|(flag, on)| (flag.id().to_string(), on)).collect()
@@ -79,6 +79,56 @@ pub fn setting_defaults() -> std::collections::BTreeMap<String, bool> {
     let flags = Flag::ALL.into_iter().filter(|flag| flag.kind() == FlagKind::Setting);
     flags.map(|flag| (flag.id().to_string(), flag.default_rank() >= ON)).collect()
 }
+
+/// The mobs that are animals, and those a player builds.
+pub const ANIMALS: &[&str] = &[
+    "allay",
+    "armadillo",
+    "axolotl",
+    "bat",
+    "bee",
+    "camel",
+    "cat",
+    "chicken",
+    "cod",
+    "cow",
+    "dolphin",
+    "donkey",
+    "fox",
+    "frog",
+    "glow_squid",
+    "goat",
+    "happy_ghast",
+    "horse",
+    "llama",
+    "mooshroom",
+    "mule",
+    "ocelot",
+    "panda",
+    "parrot",
+    "pig",
+    "polar_bear",
+    "pufferfish",
+    "rabbit",
+    "salmon",
+    "sheep",
+    "skeleton_horse",
+    "sniffer",
+    "squid",
+    "strider",
+    "tadpole",
+    "trader_llama",
+    "tropical_fish",
+    "turtle",
+    "wolf",
+    "zombie_horse",
+    "iron_golem",
+    "snow_golem",
+    "copper_golem",
+];
+
+/// The mobs that trade.
+pub const VILLAGERS: &[&str] = &["villager", "wandering_trader"];
 
 /// The mobs that are monsters.
 pub const MONSTERS: &[&str] = &[
@@ -505,7 +555,7 @@ impl Flag {
             Flag::InvincibleVisitors => "minecraft:diamond_chestplate",
             Flag::RemoveMobs => "minecraft:glowstone_dust",
             Flag::VisitorKeepInventory => "minecraft:totem_of_undying",
-            Flag::GeoLimitMobs => "minecraft:lead",
+            Flag::GeoLimitMobs => "minecraft:chainmail_chestplate",
         }
     }
 
@@ -698,52 +748,7 @@ impl Flag {
     /// mobs: see [`Flag::PvpOverworld`].
     pub fn for_hurting(entity: &str) -> Option<Flag> {
         let name = entity.strip_prefix("minecraft:").unwrap_or(entity);
-        const ANIMALS: &[&str] = &[
-            "allay",
-            "armadillo",
-            "axolotl",
-            "bat",
-            "bee",
-            "camel",
-            "cat",
-            "chicken",
-            "cod",
-            "cow",
-            "dolphin",
-            "donkey",
-            "fox",
-            "frog",
-            "glow_squid",
-            "goat",
-            "happy_ghast",
-            "horse",
-            "llama",
-            "mooshroom",
-            "mule",
-            "ocelot",
-            "panda",
-            "parrot",
-            "pig",
-            "polar_bear",
-            "pufferfish",
-            "rabbit",
-            "salmon",
-            "sheep",
-            "skeleton_horse",
-            "sniffer",
-            "squid",
-            "strider",
-            "tadpole",
-            "trader_llama",
-            "tropical_fish",
-            "turtle",
-            "wolf",
-            "zombie_horse",
-            "iron_golem",
-            "snow_golem",
-            "copper_golem",
-        ];
-        if name == "villager" || name == "wandering_trader" {
+        if VILLAGERS.contains(&name) {
             Some(Flag::HurtVillagers)
         } else if ANIMALS.contains(&name) {
             Some(Flag::HurtAnimals)

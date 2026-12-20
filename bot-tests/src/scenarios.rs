@@ -50,6 +50,8 @@ scenarios!(
     visitors_come_and_go_unharmed,
     leavers_lose_their_things_and_some_commands_are_banned,
     an_island_comes_with_its_crafter_and_pot_filled,
+    visitors_potions_touch_nobody_else,
+    a_bat_is_gone_once_it_leaves_its_island,
 );
 
 /// A new island for the bot, standing on it.
@@ -1474,5 +1476,81 @@ async fn an_island_comes_with_its_crafter_and_pot_filled() {
         let after = log.rsplit(&format!("look at {holds}")).next().unwrap_or_default();
         assert!(after.contains(&format!("minecraft:{holds}")), "the block at {pos:?} holds {holds}: {after}");
     }
+    bot.leave();
+}
+
+/// What the console is told by a command, once it has had time to answer.
+async fn console_says(bot: &Bot, command: &str) -> String {
+    let before = Bot::server_log().len();
+    console(command);
+    bot.pause(1000).await;
+    Bot::server_log().get(before..).unwrap_or_default().to_string()
+}
+
+async fn visitors_potions_touch_nobody_else() {
+    let owner = island("Paula").await;
+    let visitor = Bot::join("Vince").await;
+    console("gamemode creative Paula");
+    // Room to stand apart: a click goes to whoever the bot stands in.
+    console("execute at Paula run fill ~-3 ~-1 ~-3 ~3 ~-1 ~3 minecraft:stone keep");
+    console("execute at Paula run tp Vince ~2 ~ ~");
+    visitor.pause(2000).await;
+    console("execute at Paula run summon minecraft:cow ~1 ~ ~1 {NoAI:1b}");
+    visitor.pause(1500).await;
+    let cow = "execute as Paula at Paula run data get entity @e[type=minecraft:cow,limit=1,sort=nearest] active_effects";
+    let poisoned = async |of: &str| console_says(&visitor, of).await.contains("poison");
+    let visitors = "data get entity Vince active_effects";
+    for kind in ["splash", "lingering"] {
+        visitor.give(&format!("minecraft:{kind}_potion[potion_contents={{potion:\"minecraft:long_poison\"}}]"), 1).await;
+        visitor.forget();
+        // Up, to come down on everyone: looking at a block would be a click on it.
+        let at = visitor.position();
+        let up = azalea::Vec3::new(at.x, at.y + 20.0, at.z);
+        if kind == "splash" {
+            visitor.shoot_at(up).await;
+        } else {
+            // Out from under it, as its cloud lies flat where it breaks, and then in.
+            tokio::join!(visitor.shoot_at(up), async {
+                visitor.pause(700).await;
+                console("execute at Paula run tp Vince ~-3 ~ ~");
+            });
+            console("execute at Paula run tp Vince ~2 ~ ~");
+        }
+        visitor.expect_action_bar("disabled").await;
+        visitor.pause(2500).await;
+        assert!(poisoned(visitors).await, "the {kind} potion does reach who threw it");
+        assert!(!poisoned(cow).await, "the visitor's {kind} potion leaves the cow alone");
+        console("effect clear Vince");
+        // The cloud is gone after thirty seconds.
+        visitor.pause(if kind == "lingering" { 32_000 } else { 500 }).await;
+    }
+    // The owner's works on their own cow.
+    owner.give("minecraft:splash_potion[potion_contents={potion:\"minecraft:long_poison\"}]", 1).await;
+    let at = owner.position();
+    owner.shoot_at(azalea::Vec3::new(at.x, at.y + 20.0, at.z)).await;
+    owner.pause(1000).await;
+    assert!(poisoned(cow).await, "the owner's potion reaches the cow");
+    console("kill @e[type=minecraft:cow]");
+    owner.leave();
+    visitor.leave();
+}
+
+async fn a_bat_is_gone_once_it_leaves_its_island() {
+    let bot = island("Batty").await;
+    for kind in ["bat", "chicken"] {
+        console(&format!("execute at Batty run summon minecraft:{kind} ~ ~1 ~ {{NoAI:1b,Tags:[\"strays\"]}}"));
+    }
+    bot.pause(2500).await;
+    let there = async |kind: &str| {
+        let said = console_says(&bot, &format!("execute as Batty at Batty if entity @e[type=minecraft:{kind},tag=strays] run say there is a {kind}")).await;
+        said.contains(&format!("] there is a {kind}"))
+    };
+    assert!(there("bat").await && there("chicken").await, "both stay while they are on the island");
+    // Out of the protected area, and still near enough to be loaded.
+    console("execute at Batty run tp @e[tag=strays] ~60 ~ ~");
+    bot.pause(3000).await;
+    assert!(there("chicken").await, "other mobs may go where they like");
+    assert!(!there("bat").await, "the bat is removed");
+    console("kill @e[tag=strays]");
     bot.leave();
 }
