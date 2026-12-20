@@ -16,3 +16,12 @@ serde_json = "1"
 # (protocol 779), which is what Pumpkin's nightly takes. Move it when Pumpkin moves.
 azalea = { git = "https://github.com/azalea-rs/azalea", rev = "e19aff6f7d" }
 tokio = { version = "1", features = ["full"] }
+
+# Without this the bots cannot keep up with the game on a small machine, such as the ones
+# GitHub runs the tests on, and fail at things a player would manage.
+[profile.dev]
+opt-level = 1
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 2

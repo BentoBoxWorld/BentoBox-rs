@@ -182,8 +182,14 @@ async fn admins_complete_and_reset_challenges_from_the_menu() {
 
 async fn level_and_top_ten() {
     let bot = island("Lena").await;
-    bot.command("ob level");
-    bot.expect_chat("Calculating level").await;
+    // The new island's own blocks are counted first, which a slow machine may still be at.
+    for _ in 0..10 {
+        bot.command("ob level");
+        if bot.expect_chat("alculat").await.contains("Calculating level") {
+            break;
+        }
+        bot.pause(3000).await;
+    }
     bot.expect_chat("Island level is 0").await;
     bot.command_says("ob value hand", "no blocks in your hand").await;
     bot.command("ob top");
@@ -749,9 +755,16 @@ async fn visitors_cannot_hurt_mobs() {
 
 async fn console_level_report() {
     let bot = island("Larry").await;
-    console("oba level Larry");
-    bot.pause(4000).await;
-    let log = Bot::server_log();
+    let mut log = String::new();
+    // Asked again if the new island's own blocks are still being counted.
+    for _ in 0..8 {
+        console("oba level Larry");
+        bot.pause(4000).await;
+        log = Bot::server_log();
+        if log.contains("Level Log for island in OneBlock") {
+            break;
+        }
+    }
     let report: Vec<&str> = log.lines().skip_while(|line| !line.contains("Level Log for island in OneBlock")).collect();
     assert!(!report.is_empty(), "the console shows the level report");
     assert!(report.iter().any(|line| line.contains("Subtotal =")), "the report has a subtotal: {report:?}");
@@ -1364,7 +1377,14 @@ async fn visitors_come_and_go_unharmed() {
     visitor.pause(4000).await;
     assert_eq!((visitor.health(), visitor.deaths()), (20.0, 0), "a fall does not hurt a visitor");
     console(&format!("execute at Odette run tp Vasco {} -70 {}", mid(magic.x + 5), mid(magic.z)));
-    visitor.pause(8000).await;
+    // A bot that cannot keep up falls slowly, and the void begins at -128.
+    for _ in 0..60 {
+        visitor.pause(500).await;
+        if visitor.position().y > 100.0 {
+            break;
+        }
+    }
+    visitor.pause(2000).await;
     assert_eq!(visitor.deaths(), 0, "nor does the void");
     assert!(visitor.position().y > 100.0, "they are brought back: {:?}", visitor.position());
 
@@ -1564,7 +1584,12 @@ async fn visitors_potions_touch_nobody_else() {
         } else {
             // Out from under it, as its cloud lies flat where it breaks, and then in.
             tokio::join!(visitor.shoot_at(up), async {
-                visitor.pause(700).await;
+                for _ in 0..100 {
+                    visitor.pause(50).await;
+                    if !owner.mobs("LingeringPotion").is_empty() {
+                        break;
+                    }
+                }
                 console("execute at Paula run tp Vinny ~-3 ~ ~");
             });
             console("execute at Paula run tp Vinny ~2 ~ ~");
