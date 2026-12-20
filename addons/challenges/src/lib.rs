@@ -3,7 +3,8 @@
 //! `default.json`, uses the same locale files and the same panel templates.
 //!
 //! The challenges are read from `challenges/default.json` in the plugin's data folder,
-//! which is written on first run and can be edited. Progress is kept for an island or
+//! which is written on first run and can be edited. A game mode with a file of its own
+//! there, such as `challenges/bskyblock.json`, has those instead. Progress is kept for an island or
 //! for a player, as `store-island-data` in `challenges/config.yml` says.
 
 mod data;
@@ -17,8 +18,8 @@ use bentobox_core::ranks::RanksManager;
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::text::to_plain;
 use bentobox_core::{
-    Addon, BentoBox, BlockPos, Button, ButtonTemplate, ChestItem, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform,
-    PlayerHandle, PlayerId, Reloadable, Root, StateParts, WorldAccess,
+    Addon, BentoBox, BlockPos, Button, ButtonTemplate, ChestItem, Click, CommandCall, CommandSpec, Completes, Env, Environment, Fail, GameMode, Island, Panel,
+    Platform, PlayerHandle, PlayerId, Reloadable, Root, StateParts, WorldAccess,
 };
 use serde_yaml_ng::Value;
 
@@ -29,6 +30,10 @@ pub use data::{Challenge, Definitions, Level, LevelStatus, Progress, Requirement
 const TABLE: &str = "ChallengesPlayerData";
 /// What "as many times as possible" asks for.
 const MAX_TIMES: u32 = 10_000;
+/// The most times at once for a player in creative mode, who needs no items, as in Java.
+const CREATIVE_TIMES: u32 = 2;
+/// The challenges of every game mode that has no file of its own.
+const SHARED_FILE: &str = "default.json";
 
 static CONFIG: &str = include_str!("../resources/config.yml");
 static DEFAULTS: &str = include_str!("../resources/default.json");
@@ -41,6 +46,8 @@ pub struct Config {
     pub remove_complete_one_time: bool,
     /// Whether completed challenges glow.
     pub add_completed_glow: bool,
+    /// Whether the panel opens for players who are not on their island.
+    pub open_anywhere: bool,
     /// The item shown for a level that is still locked.
     pub locked_level_icon: String,
     /// True to keep progress for an island and its whole team; false for each player.
@@ -61,6 +68,7 @@ impl Default for Config {
         Self {
             remove_complete_one_time: false,
             add_completed_glow: true,
+            open_anywhere: false,
             locked_level_icon: "minecraft:barrier".into(),
             store_island_data: true,
             reset_challenges: true,
@@ -84,6 +92,7 @@ impl Config {
         let gui = root.get("gui-settings");
         flag(gui, "remove-complete-one-time-challenges", &mut config.remove_complete_one_time);
         flag(gui, "add-completed-glow", &mut config.add_completed_glow);
+        flag(gui, "open-anywhere", &mut config.open_anywhere);
         if let Some(icon) = gui.and_then(|g| g.get("locked-level-icon")).and_then(|i| i.get("type")).and_then(Value::as_str) {
             config.locked_level_icon = bentobox_core::items::material_id(icon);
         }
@@ -106,8 +115,9 @@ pub struct Challenges {
     /// False in a game mode the config turns the addon off for.
     enabled: bool,
     definitions: RwLock<Arc<Definitions>>,
-    /// The file the challenges are read from, if there is a data folder.
-    file: Option<PathBuf>,
+    /// The files the challenges may be in, the game mode's own first. None without a data
+    /// folder.
+    files: Vec<PathBuf>,
     storage: Arc<dyn Storage>,
     progress: Mutex<HashMap<String, Progress>>,
     /// Whose progress is being changed by a completion that has not finished.
@@ -200,7 +210,7 @@ impl Challenges {
             enabled: true,
             warnings: definitions.warnings.clone(),
             definitions: RwLock::new(Arc::new(definitions)),
-            file: None,
+            files: Vec::new(),
             storage,
             progress: Mutex::new(saved.into_iter().map(|p| (p.unique_id.clone(), p)).collect()),
             busy: Default::default(),
@@ -349,10 +359,11 @@ impl Challenges {
         if wanted < 1 {
             return Err(Refusal::with("challenges.errors.not-valid-integer", &[("value", "0"), ("min", "1"), ("max", &MAX_TIMES.to_string())]));
         }
-        if player.world() != settings.world_name {
+        // Its nether and end are the game mode's too.
+        if settings.environment_of(&player.world()).is_none() {
             return Err(Refusal::key("general.errors.wrong-world"));
         }
-        let island = bentobox.island_at(&settings.world_name, feet(player)).ok_or_else(|| Refusal::key("challenges.errors.not-on-island"))?;
+        let island = bentobox.island_at(&player.world(), feet(player)).ok_or_else(|| Refusal::key("challenges.errors.not-on-island"))?;
         if island.rank_of(&player.id()) < RanksManager::MEMBER_RANK {
             return Err(Refusal::key("challenges.errors.no-rank"));
         }
@@ -384,8 +395,12 @@ impl Challenges {
             let (timeout, wait) = (self.duration(bentobox, &language, challenge.timeout), self.duration(bentobox, &language, last + challenge.timeout - now));
             return Err(Refusal::with("challenges.errors.timeout", &[("timeout", &timeout), ("wait-time", &wait)]));
         }
-        // The game world is an overworld.
-        if !challenge.environment.is_empty() && !challenge.environment.iter().any(|e| e == "NORMAL") {
+        let here = match bentobox.game_mode.settings().environment_of(&player.world()) {
+            Some(Environment::Nether) => "NETHER",
+            Some(Environment::TheEnd) => "THE_END",
+            _ => "NORMAL",
+        };
+        if !challenge.environment.is_empty() && !challenge.environment.iter().any(|e| e == here) {
             return Err(Refusal::key("challenges.errors.wrong-environment"));
         }
         for permission in &challenge.permissions {
@@ -427,7 +442,8 @@ impl Challenges {
     async fn inventory_factor<U: PlayerHandle>(player: &U, items: &[(ItemMatch, u32)], take: bool, available: u32) -> Result<u32, Refusal> {
         let creative = player.game_mode().eq_ignore_ascii_case("CREATIVE");
         let needed = if creative { &[] } else { items };
-        let mut factor = available;
+        // Java gives a creative player two every time, even of what can be done only once.
+        let mut factor = if creative { available.min(CREATIVE_TIMES) } else { available };
         for (item, count) in needed {
             let have = player.count_item(item).await;
             if have < *count {
@@ -462,7 +478,8 @@ impl Challenges {
     ) -> Result<u32, Refusal> {
         let Attempt { bentobox, platform, player } = *attempt;
         let settings = bentobox.game_mode.settings();
-        let world = platform.world(&settings.world_name).ok_or_else(|| Refusal::key("general.errors.wrong-world"))?;
+        let world_name = player.world();
+        let world = platform.world(&world_name).ok_or_else(|| Refusal::key("general.errors.wrong-world"))?;
         let r = near.radius.min(settings.distance_between_islands);
         let (at, feet) = (player.position(), feet(player));
         // Not those of a neighbour.
@@ -473,7 +490,7 @@ impl Challenges {
         let mut blocks = if near.blocks.is_empty() { Vec::new() } else { world.find_blocks_in(min, max, &ids(&near.blocks)) };
         if near.remove_blocks {
             // Such as OneBlock's magic block, which is not the player's to give.
-            blocks.retain(|(pos, _)| !bentobox.is_fixed_block(&settings.world_name, *pos));
+            blocks.retain(|(pos, _)| !bentobox.is_fixed_block(&world_name, *pos));
         }
         let reach = f64::from(r);
         let mobs = if near.entities.is_empty() {
@@ -857,36 +874,66 @@ impl Challenges {
 }
 
 impl Challenges {
+    /// The files a game mode's challenges may be in, the first that is there being used.
+    fn files(env: &Env, game_mode: &str) -> Vec<PathBuf> {
+        let dir = env.data_dir.join("challenges");
+        let own = format!("{}.json", game_mode.to_lowercase());
+        if env.data_dir.is_dir() { vec![dir.join(own), dir.join(SHARED_FILE)] } else { Vec::new() }
+    }
+
+    /// The challenges from the first of the files that is there, or the shipped ones. The
+    /// error names the file.
+    fn read_definitions(files: &[PathBuf]) -> Result<Definitions, (String, String)> {
+        let found = files.iter().find_map(|file| Some((file, std::fs::read_to_string(file).ok()?)));
+        let name = found.as_ref().and_then(|(file, _)| file.file_name()).map_or_else(|| SHARED_FILE.to_string(), |name| name.to_string_lossy().into_owned());
+        Definitions::parse(found.as_ref().map_or(DEFAULTS, |(_, text)| text)).map_err(|e| (name, e))
+    }
+
     /// The addon's files, from the data folder where there is one, with what was wrong
     /// in them.
-    fn read(env: &Env) -> Result<(Config, Definitions, Vec<String>), String> {
+    fn read(env: &Env, files: &[PathBuf]) -> Result<(Config, Definitions, Vec<String>), String> {
         let dir = env.data_dir.join("challenges");
-        let on_disk = env.data_dir.is_dir();
         // Each file is written on first run and read from the data folder afterwards.
-        let read = |name: &str, shipped: &str| {
-            if !on_disk {
-                return shipped.to_string();
+        if env.data_dir.is_dir() {
+            let _ = std::fs::create_dir_all(&dir);
+            for (name, shipped) in [("config.yml", CONFIG), (SHARED_FILE, DEFAULTS)] {
+                if !dir.join(name).exists() {
+                    let _ = std::fs::write(dir.join(name), shipped);
+                }
             }
-            let path = dir.join(name);
-            std::fs::read_to_string(&path).unwrap_or_else(|_| {
-                let _ = std::fs::create_dir_all(&dir);
-                let _ = std::fs::write(&path, shipped);
-                shipped.to_string()
-            })
-        };
+        }
         let mut warnings = Vec::new();
-        let config = Config::parse(&read("config.yml", CONFIG)).unwrap_or_else(|e| {
+        let config = std::fs::read_to_string(dir.join("config.yml")).unwrap_or_else(|_| CONFIG.to_string());
+        let config = Config::parse(&config).unwrap_or_else(|e| {
             warnings.push(format!("{e}; using the default settings"));
             Config::default()
         });
-        let definitions = match Definitions::parse(&read("default.json", DEFAULTS)) {
+        let definitions = match Self::read_definitions(files) {
             Ok(definitions) => definitions,
-            Err(e) => {
-                warnings.push(format!("default.json: {e}; using the built-in challenges"));
+            Err((name, e)) => {
+                warnings.push(format!("{name}: {e}; using the built-in challenges"));
                 Definitions::parse(DEFAULTS)?
             }
         };
         Ok((config, definitions, warnings))
+    }
+
+    /// Why the panel does not open for a player, as in Java: there are no challenges, or
+    /// they have no island, or they are not on it and the config asks for that.
+    async fn panel_refused<G: GameMode, U: PlayerHandle>(&self, bentobox: &BentoBox<G>, player: &U) -> Result<(), Fail> {
+        if self.definitions().challenges.is_empty() {
+            // An admin is told where to add them.
+            if player.is_op() || player.has_permission(&bentobox.permission_node("admin.challenges")).await {
+                let command = format!("{} challenges", bentobox.root_label(Root::Admin));
+                return Err(Fail::key("challenges.errors.no-challenges-admin", &[("command", &command)]));
+            }
+            return Err(Fail::key("challenges.errors.no-challenges", &[]));
+        }
+        bentobox.own_island(&player.id())?;
+        // Every island is an operator's to stand on.
+        let island = bentobox.protected_island_at(&player.world(), feet(player));
+        let at_home = island.is_some_and(|island| island.rank_of(&player.id()) >= RanksManager::MEMBER_RANK);
+        if self.config.open_anywhere || player.is_op() || at_home { Ok(()) } else { Err(Fail::key("challenges.errors.not-on-island", &[])) }
     }
 }
 
@@ -894,16 +941,16 @@ impl Addon for Challenges {
     const NAME: &str = "Challenges";
 
     fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String> {
-        let (config, definitions, mut warnings) = Self::read(env)?;
+        let files = Self::files(env, game_mode.name());
+        let (config, definitions, mut warnings) = Self::read(env, &files)?;
         let enabled = !config.disabled_game_modes.iter().any(|name| name.eq_ignore_ascii_case(game_mode.name()));
         let mut addon = Self::new(config, definitions, env.storage.clone())?;
         warnings.append(&mut addon.warnings);
-        let file = env.data_dir.is_dir().then(|| env.data_dir.join("challenges").join("default.json"));
-        Ok(Self { enabled, warnings, file, ..addon })
+        Ok(Self { enabled, warnings, files, ..addon })
     }
 
     fn reload(&self, env: &Env) -> Result<(), String> {
-        let (config, definitions, warnings) = Self::read(env)?;
+        let (config, definitions, warnings) = Self::read(env, &self.files)?;
         if let Some(problem) = warnings.first() {
             return Err(problem.clone());
         }
@@ -958,9 +1005,7 @@ impl Addon for Challenges {
         };
         match (name, call.args) {
             ("main", []) => {
-                if definitions.challenges.is_empty() {
-                    return Err(Fail::key("challenges.errors.no-challenges", &[]));
-                }
+                self.panel_refused(bentobox, call.user).await?;
                 if let Some(player) = call.platform.player(&call.user.id()) {
                     self.open_main(bentobox, call.platform, &player, "").await;
                 }
@@ -1022,9 +1067,8 @@ impl Addon for Challenges {
                 Ok(())
             }
             ("admin-reload", []) => {
-                let text = self.file.as_ref().and_then(|file| std::fs::read_to_string(file).ok()).unwrap_or_else(|| DEFAULTS.to_string());
                 let definitions =
-                    Definitions::parse(&text).map_err(|e| Fail::key("challenges.errors.no-load", &[("file", "default.json"), ("message", &e)]))?;
+                    Self::read_definitions(&self.files).map_err(|(name, e)| Fail::key("challenges.errors.no-load", &[("file", &name), ("message", &e)]))?;
                 for warning in &definitions.warnings {
                     call.platform.log(false, &format!("Challenges: {warning}"));
                 }
@@ -1141,7 +1185,17 @@ mod tests {
 
     /// OneBlock with Level and Challenges on a fake server, and a player on a new island.
     fn loaded(test: &str) -> (Arc<BentoBox<Mode>>, FakePlatform, FakePlayer, Island) {
+        loaded_with(test, &[])
+    }
+
+    /// As [`loaded`], with files already in the data folder.
+    fn loaded_with(test: &str, files: &[(&str, &str)]) -> (Arc<BentoBox<Mode>>, FakePlatform, FakePlayer, Island) {
         let data_dir = std::env::temp_dir().join(format!("bentobox-challenges-test-{}-{test}", std::process::id()));
+        for (name, text) in files {
+            let file = data_dir.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
         let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
         let bentobox = Arc::new(BentoBox::<Mode>::load(&env).unwrap());
         let _ = std::fs::remove_dir_all(&data_dir);
@@ -1203,7 +1257,10 @@ mod tests {
     #[test]
     fn javas_default_challenges_load() {
         let definitions = Definitions::parse(DEFAULTS).unwrap();
-        assert_eq!((definitions.challenges.len(), definitions.levels.len()), (62, 5));
+        // 62, of which five are for teams.
+        assert_eq!((definitions.challenges.len(), definitions.levels.len()), (57, 5));
+        assert!(definitions.challenge("allhandsondeck").is_none());
+        assert!(definitions.warnings.iter().any(|warning| warning.contains("5 team challenges are left out") && warning.contains("allhandsondeck")));
         let cobble = definitions.challenge("cobblecollector").unwrap();
         assert_eq!(
             (cobble.friendly_name.as_str(), cobble.icon.as_str(), cobble.repeatable, cobble.reward_experience),
@@ -1219,8 +1276,16 @@ mod tests {
         let order: Vec<&str> = definitions.levels.iter().map(|l| l.id.as_str()).collect();
         assert_eq!(order, ["novice", "competent", "expert", "advanced", "elite"]);
         assert_eq!(definitions.challenges_of("novice").len(), 14);
-        assert_eq!(definitions.challenges_of("").len(), 9);
+        assert_eq!(definitions.challenges_of("").len(), 4);
         assert_eq!(Config::parse(CONFIG).unwrap(), Config::default());
+        // Java's own exports name the types in another way.
+        let mut exported = DEFAULTS.to_string();
+        for kind in ["INVENTORY", "ISLAND", "OTHER", "STATISTIC"] {
+            exported = exported.replace(&format!("\"{kind}\""), &format!("\"{kind}_TYPE\""));
+        }
+        assert!(exported.contains("ISLAND_TYPE") && !exported.contains("\"ISLAND\""));
+        let exported = Definitions::parse(&exported).unwrap();
+        assert_eq!((exported.challenges.len(), exported.warnings), (57, definitions.warnings));
     }
 
     #[test]
@@ -1309,6 +1374,138 @@ mod tests {
         *alice.at.borrow_mut() = Some((island.world.clone(), [5000.0, 100.0, 5000.0]));
         let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "cobblecollector"]);
         assert!(heard.contains("You must be on your island to do that!"), "{heard}");
+    }
+
+    #[test]
+    fn challenges_are_done_in_the_nether_and_end_too() {
+        let config = "[world]\nnether-generate = true\nnether-islands = true\nend-generate = true\nend-islands = true\n";
+        let (bentobox, platform, alice, island) = loaded_with("nether", &[("oneblock/config.toml", config)]);
+        let settings = bentobox.game_mode.settings();
+        let nether = settings.world_for(Environment::Nether).expect("a nether");
+        let end = settings.world_for(Environment::TheEnd).expect("an end");
+        let there = FakeWorld::default();
+        platform.worlds.borrow_mut().insert(nether.clone(), there.clone());
+        let mut definitions = small();
+        let limits: [(&str, &[&str]); 5] = [("a1", &["NETHER"]), ("a2", &["THE_END"]), ("a3", &["NORMAL"]), ("b1", &["NETHER", "THE_END"]), ("free", &[])];
+        for (id, environment) in limits {
+            let challenge = definitions.challenges.iter_mut().find(|c| c.id == id).unwrap();
+            (challenge.environment, challenge.level) = (environment.iter().map(|e| e.to_string()).collect(), String::new());
+        }
+        let challenges = bentobox.addon::<Challenges>().unwrap();
+        *challenges.definitions.write().unwrap() = Arc::new(definitions);
+        give(&alice, "minecraft:dirt", 100);
+        let at = alice.at.borrow().clone().unwrap().1;
+        let done_in = |world: &str| -> Vec<bool> {
+            *alice.at.borrow_mut() = Some((world.to_string(), at));
+            let done = ["a1", "a2", "a3", "b1", "free"].map(|id| {
+                let done = block_on(challenges.complete(&bentobox, &platform, &alice, id, 1));
+                assert!(done || to_plain(&alice.last_message()).contains("wrong environment"), "{id}: {}", to_plain(&alice.last_message()));
+                done
+            });
+            challenges.forget(&island.unique_id);
+            done.into()
+        };
+        assert_eq!(done_in(&nether), [true, false, false, true, true]);
+        assert_eq!(done_in(&end), [false, true, false, true, true]);
+        assert_eq!(done_in(&island.world), [false, false, true, false, true]);
+
+        // What is near the player is looked for in the world they are in.
+        only(&bentobox, "ISLAND_TYPE", serde_json::json!({"requiredBlocks": {"NETHERRACK": 1}, "removeBlocks": true, "searchRadius": 3}));
+        let (feet, world) = (feet(&alice), platform.world.as_ref().unwrap());
+        world.blocks.borrow_mut().insert(feet, "minecraft:netherrack".into());
+        *alice.at.borrow_mut() = Some((nether, at));
+        assert!(!block_on(challenges.complete(&bentobox, &platform, &alice, "only", 1)), "it is in the other world");
+        there.blocks.borrow_mut().insert(feet, "minecraft:netherrack".into());
+        there.loaded.borrow_mut().push((feet.x >> 4, feet.z >> 4));
+        assert!(block_on(challenges.complete(&bentobox, &platform, &alice, "only", 1)));
+        assert_eq!(there.blocks.borrow().get(&feet).map(String::as_str), Some("minecraft:air"));
+        assert_eq!(world.blocks.borrow().get(&feet).map(String::as_str), Some("minecraft:netherrack"));
+        // No other world will do.
+        *alice.at.borrow_mut() = Some(("world".into(), at));
+        assert!(!block_on(challenges.complete(&bentobox, &platform, &alice, "only", 1)));
+        assert!(to_plain(&alice.last_message()).contains("not in the right world"), "{}", alice.last_message());
+    }
+
+    #[test]
+    fn the_panel_opens_on_ones_own_island() {
+        let (bentobox, platform, alice, island) = loaded("where");
+        let open = |player: &FakePlayer| {
+            platform.panels.borrow_mut().remove(&player.id());
+            let heard = run(&bentobox, &platform, player, Root::Player, &["challenges"]);
+            if platform.panels.borrow().contains_key(&player.id()) { "opened".to_string() } else { heard }
+        };
+        assert_eq!(open(&alice), "opened");
+        let home = alice.at.borrow().clone();
+        let bob = platform.join("bob");
+        *bob.at.borrow_mut() = home.clone();
+        assert!(open(&bob).contains("do not have an island"), "{}", open(&bob));
+        // Away from home it stays shut, unless they are an operator or the config lets them.
+        *alice.at.borrow_mut() = Some((island.world.clone(), [5000.0, 100.0, 5000.0]));
+        assert!(open(&alice).contains("You must be on your island"), "{}", open(&alice));
+        let challenges = bentobox.addon::<Challenges>().unwrap();
+        let config = |yaml: &str| challenges.config.set(Config::parse(&CONFIG.replace("open-anywhere: false", yaml)).unwrap());
+        config("open-anywhere: true");
+        assert_eq!(open(&alice), "opened");
+        assert!(open(&bob).contains("do not have an island"), "an island is needed all the same");
+        config("open-anywhere: false");
+        *alice.at.borrow_mut() = home.clone();
+        // With nothing to show, an admin is told how to add some.
+        *challenges.definitions.write().unwrap() = Arc::new(Definitions::default());
+        assert_eq!(open(&alice), "Challenges are not implemented in this world yet!");
+        let admin = platform.join_admin("admin");
+        *admin.at.borrow_mut() = home;
+        assert_eq!(open(&admin), "Challenges are not implemented in this world yet! Use /oba challenges to add them!");
+    }
+
+    #[test]
+    fn a_game_mode_may_have_challenges_of_its_own() {
+        let one = |id: &str| serde_json::json!({"challengeList": [{"uniqueId": id, "deployed": true, "challengeType": "OTHER_TYPE"}]}).to_string();
+        let ids = |bentobox: &Arc<BentoBox<Mode>>| -> Vec<String> {
+            bentobox.addon::<Challenges>().unwrap().definitions().challenges.iter().map(|c| c.id.clone()).collect()
+        };
+        // The file they share, as an admin left it.
+        let (bentobox, ..) = loaded_with("shared", &[("challenges/default.json", &one("shared"))]);
+        assert_eq!(ids(&bentobox), ["shared"]);
+        // Its own counts before that, and another game mode's does not count.
+        let files = [("challenges/default.json", &*one("shared")), ("challenges/oneblock.json", &*one("own")), ("challenges/bskyblock.json", &*one("other"))];
+        let (bentobox, ..) = loaded_with("own", &files);
+        assert_eq!(ids(&bentobox), ["own"]);
+
+        // Reloading finds a file that was added, and says which one is broken.
+        let dir = std::env::temp_dir().join(format!("bentobox-challenges-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let env = Env { data_dir: dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let bentobox = Arc::new(BentoBox::<Mode>::load(&env).unwrap());
+        let platform = FakePlatform::with_world(FakeWorld::default());
+        let admin = platform.join_admin("admin");
+        assert_eq!(ids(&bentobox).len(), 57);
+        assert!(dir.join("challenges/default.json").exists() && !dir.join("challenges/oneblock.json").exists());
+        std::fs::write(dir.join("challenges/oneblock.json"), one("added")).unwrap();
+        run(&bentobox, &platform, &admin, Root::Admin, &["challenges", "reload"]);
+        assert_eq!(ids(&bentobox), ["added"]);
+        std::fs::write(dir.join("challenges/oneblock.json"), "{").unwrap();
+        let heard = run(&bentobox, &platform, &admin, Root::Admin, &["challenges", "reload"]);
+        assert!(heard.contains("Could not load oneblock.json"), "{heard}");
+        assert_eq!(ids(&bentobox), ["added"], "what was there stays");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn creative_players_complete_twice_at_most() {
+        let (bentobox, platform, alice, _island) = loaded("creative");
+        let challenges = bentobox.addon::<Challenges>().unwrap();
+        let mut definitions = small();
+        let free = definitions.challenges.iter_mut().find(|c| c.id == "free").unwrap();
+        free.repeatable = true;
+        *challenges.definitions.write().unwrap() = Arc::new(definitions);
+        *alice.game_mode.borrow_mut() = "CREATIVE".into();
+        assert!(block_on(challenges.complete(&bentobox, &platform, &alice, "free", MAX_TIMES)));
+        assert_eq!(challenges.progress_of(&bentobox, &alice.id()).times("free"), 2);
+        // Once is once, and what cannot be repeated is done once.
+        assert!(block_on(challenges.complete(&bentobox, &platform, &alice, "free", 1)));
+        assert_eq!(challenges.progress_of(&bentobox, &alice.id()).times("free"), 3);
+        assert!(block_on(challenges.complete(&bentobox, &platform, &alice, "a1", MAX_TIMES)));
+        assert_eq!(challenges.progress_of(&bentobox, &alice.id()).times("a1"), 1);
     }
 
     /// One repeatable challenge of a type, with its parameters.
@@ -1452,11 +1649,12 @@ mod tests {
         assert!(heard.contains("You completed the"), "{heard}");
 
         // 1000 mob kills.
+        only(&bentobox, "STATISTIC", serde_json::json!({"statisticList": [{"statistic": "MOB_KILLS", "amount": 1000}]}));
         alice.stats.borrow_mut().insert("MOB_KILLS".into(), 12);
-        let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "combinedeffort"]);
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "only"]);
         assert!(heard.contains("This challenge requires Mob Kills of 1000. You only have 12."), "{heard}");
         alice.stats.borrow_mut().insert("MOB_KILLS".into(), 1000);
-        let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "combinedeffort"]);
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "only"]);
         assert!(heard.contains("You completed the"), "{heard}");
     }
 

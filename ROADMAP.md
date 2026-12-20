@@ -2,7 +2,7 @@
 
 What is left to bring BentoBox-rs to parity with Java BentoBox and its addons, in the order
 it will be done. Each item is done when it has native tests, works on the test server and
-is described in the README.
+is described in the [server guide](docs/server-guide.md).
 
 Two rules hold throughout:
 
@@ -11,7 +11,7 @@ Two rules hold throughout:
   something is clearly better, and then the difference is written down.
 
 Every item also depends on what the Pumpkin plugin API offers. Where an event or call is
-missing the item is done as far as it can be and the gap goes in the Pumpkin bug record.
+missing the item is done as far as it can be and the gap is written down in [known issues](docs/known-issues.md).
 
 ## Next up
 
@@ -28,7 +28,7 @@ missing the item is done as far as it can be and the gap goes in the Pumpkin bug
 | 1 | **Addon API** | Done. Hooks for player events are added as addons need them. |
 | 2 | **Level and Top Ten** | Done: level from `blockconfig.yml`, `level`, `top`, `value`, the admin commands, OneBlock's level requirement, the console report, the `level-calc` formula, the death penalty (`deathpenalty`) with deaths kept for each island, the underwater multiplier (`underwater`; waits for a game mode with a sea height), the estimated wait, `admin stats`, the island's nether and end parts (`nether`, `end`). Left for Tier 2: top ten by day, week and month; detail, value and donation panels; donated blocks; chest contents; block values of their own for a world (`worlds:` in `blockconfig.yml`); `admin level setvalue`. |
 | 3 | **Welcome Warp Signs** | Done: warp signs, `warp`, `warps` and its panel, `togglewarp`, level restriction, sign protection. Arriving in front of the sign and facing it, as in Java. Left: the `PLACE_WARP` flag (comes with full settings), reddening a replaced sign, warps in other worlds, player heads with skins. |
-| 4 | **Challenges** | Done: Java's `default.json`, the challenges and how-many-times panels, all four challenge types, items matched by all their data or by kind, rewards, repeats, levels and waivers, cool downs, admin complete, reset, show and reload. Left for Tier 2: the admin panels for editing challenges, team challenges, money, biome and advancement requirements, statistics about one item or mob, the web library, history. |
+| 4 | **Challenges** | Done: Java's `default.json`, the challenges and how-many-times panels, all four challenge types, a file for each game mode that wants its own, the nether and end, files exported by Java, items matched by all their data or by kind, rewards, repeats, levels and waivers, cool downs, admin complete, reset, show and reload. Left for Tier 2: the admin panels for editing challenges, team challenges, money, biome and advancement requirements, statistics about one item or mob, the web library, history. |
 | 5 | **Full settings** | Done: the three kinds of flag (protection, island settings, world settings) on their own tabs; `LOCK` and `CHANGE_SETTINGS`; hiding flags by shift-click; the basic, advanced and expert modes; default flags, world flags and hidden flags in the config; the admin world settings panel (`settings` with no player) with world settings, world protections and island defaults. 44 of Java's 150 flags so far. Left: the flags below, `COMMAND_RANKS` and its panel, sub-flags (`CONTAINER` covers all containers at once), typing "confirm" before a reset. |
 
 The world's settings changed in the panel are saved in the database (`WorldFlags`), not
@@ -46,7 +46,7 @@ Flags still to add, as the server's events allow:
    fruit, elytra, fishing, spawn eggs, flint and steel, fire extinguish, dye.
 4. Island settings: fire, leaf decay, TNT and creeper damage, enderman griefing, piston
    push, liquids leaving the island. Animal and monster spawning need the server to say
-   why a mob spawned (see `PUMPKIN-BUGS`).
+   why a mob spawned (see [known issues](docs/known-issues.md)).
 5. World settings: invincible visitors, visitor keep inventory, offline redstone and
    growth, enter and exit messages, mob limits, remove mobs on teleport.
 
@@ -57,7 +57,7 @@ Flags still to add, as the server's events allow:
 | 6 | **Remaining player commands** | Done: `lock`, `near`, `renamehome` (the new name is asked for in chat, by a prompt service other commands can use), `team uninvite`, `spawn`. Left: `language` and its panel, the team and invite panels, the homes panel. |
 | 7 | **Remaining admin commands** | Done: `register`, `unregister`, `switch`, `why`, `tpuser`, `setmaxhomes`, `resethome`, `deletehomes`, `range set`, `reset`, `add` and `remove`, `team maxsize`, `team disbandall`, `setspawn`, `setspawnpoint`, the `resets` and `deaths` groups (with the reset limit and the death count behind them), `reload`. Left: `setprotectionlocation`, `range display` and the bonus ranges, the `purge` group, `team fix`. |
 | 8 | **Limits kept per island and player** | Done: reset limits and death counts; team, coop and trusted sizes (`team.maxsize.N`, `coop.maxsize.N`, `trust.maxsize.N`), homes (`island.maxhomes.N`) and the protection range (`island.range.N`) from the owner's permissions, kept on the island. The server cannot list a player's permissions, so numbers are looked for up to a cap. Command cool downs (invite, coop, trust, ban, reset) and the stand-still teleport delay, with `mod.bypasscooldowns` and `mod.bypassdelays`. Left: bonus ranges (with the Upgrades addon), unlimited sizes by a negative number, the settings-click cool down kept across restarts. |
-| 9 | **Dialogs** | Done: a dialog service in core, used as Java BentoBox uses it for confirmations, team invitations and the go picker, each with its config switch and chat as the fallback. Left: typed input in a dialog (names, numbers), which the server's dialogs cannot return yet (see `PUMPKIN-BUGS`), and the choose-your-game dialog, which needs a second game mode. |
+| 9 | **Dialogs** | Done: a dialog service in core, used as Java BentoBox uses it for confirmations, team invitations and the go picker, each with its config switch and chat as the fallback. Left: typed input in a dialog (names, numbers), which the server's dialogs cannot return yet (see [known issues](docs/known-issues.md)), and the choose-your-game dialog, which needs a second game mode. |
 | 10 | **Placeholders** | Done: Java BentoBox's game mode placeholders (`%<gamemode>_island_name%` and the rest), filled in in locale messages, panels, holograms, command text and welcome signs, with a hook for addons (Level's are in) and `placeholders [player]` for admins to see them. Left: the visitor lists and counts, the historical member count, Level's weighted, per-block and periodic placeholders, and those of Challenges and Warps. Other plugins cannot use them yet: there is no placeholder plugin for Pumpkin, though plugins can message each other, so BentoBox-rs could answer requests for them. |
 | 11 | **Things lost at restart** | Team invitations, the look-ahead queue of blocks, pending confirmations. |
 
