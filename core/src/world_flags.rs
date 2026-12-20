@@ -7,11 +7,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::addons::AddonSet;
 use crate::flags::{Flag, FlagKind, OFF, ON};
 use crate::gamemode::GameMode;
 use crate::island::Island;
 use crate::types::PlayerId;
-use crate::{BentoBox, RanksManager};
+use crate::{BentoBox, Fail, PlayerHandle, RanksManager};
 
 const TABLE: &str = "WorldFlags";
 
@@ -27,6 +28,13 @@ pub struct WorldFlags {
     pub default_island_settings: BTreeMap<String, bool>,
     /// True for a flag hidden from players, false for one shown that the config hides.
     pub hidden: BTreeMap<String, bool>,
+    /// The kinds of damage visitors are safe from, once an admin has changed them.
+    pub invincible_visitors: Option<Vec<String>>,
+    /// The mobs that may not leave their island, once an admin has changed them.
+    pub geo_limit_mobs: Option<Vec<String>>,
+    /// When an admin last reset everyone's resets, in milliseconds since the Unix epoch.
+    /// Players last seen before then start again from none.
+    pub reset_epoch: u64,
 }
 
 impl<G: GameMode> BentoBox<G> {
@@ -34,10 +42,22 @@ impl<G: GameMode> BentoBox<G> {
         crate::storage::load(storage, TABLE, game_mode).ok().flatten().unwrap_or_default()
     }
 
-    fn change_world_flags(&self, change: impl FnOnce(&mut WorldFlags)) -> std::io::Result<()> {
+    pub(crate) fn change_world_flags(&self, change: impl FnOnce(&mut WorldFlags)) -> std::io::Result<()> {
         let mut flags = self.world_flags.write().unwrap();
         change(&mut flags);
         crate::storage::save(&*self.storage, TABLE, self.game_mode.name(), &*flags)
+    }
+
+    /// Every flag there is in this game mode: BentoBox's, the game mode's own and its
+    /// addons'.
+    pub fn flags(&self) -> Vec<Flag> {
+        let own = self.game_mode.flags().into_iter().chain(self.addons.flags());
+        Flag::ALL.into_iter().chain(own.filter(|own| own.is_for(self.game_mode.name())).map(Flag::Own)).collect()
+    }
+
+    /// The flag with this id, in any case.
+    pub fn flag(&self, id: &str) -> Option<Flag> {
+        self.flags().into_iter().find(|flag| flag.id().eq_ignore_ascii_case(id))
     }
 
     /// Whether a world setting is on, or a protection flag is allowed outside islands.
@@ -45,8 +65,27 @@ impl<G: GameMode> BentoBox<G> {
         let saved = self.world_flags.read().unwrap().flags.get(flag.id()).copied();
         saved.or_else(|| self.game_mode.settings().flags.get(flag.id()).copied()).unwrap_or(match flag.kind() {
             FlagKind::WorldSetting => flag.default_rank() == ON,
-            _ => false,
+            _ => flag.allowed_outside_islands(),
         })
+    }
+
+    /// Whether a player may teleport by command: not while they fall in one of the game
+    /// mode's worlds, if its `PREVENT_TELEPORT_WHEN_FALLING` is on.
+    pub fn may_teleport<U: PlayerHandle>(&self, player: &U) -> Result<(), Fail> {
+        let falling = self.world_flag(Flag::PreventTeleportWhenFalling) && self.game_mode.settings().has_world(&player.world()) && player.is_falling();
+        if falling { Err(Fail::key("protection.flags.PREVENT_TELEPORT_WHEN_FALLING.hint", &[])) } else { Ok(()) }
+    }
+
+    /// Why a player may not go to an island by teleport, if they may not: they are banned
+    /// from it, or it is locked to them.
+    pub async fn refused_on<U: PlayerHandle>(&self, island: &Island, player: &U) -> Option<&'static str> {
+        if island.rank_of(&player.id()) == RanksManager::BANNED_RANK && !player.has_permission(&self.permission_node("mod.bypassban")).await {
+            return Some("commands.island.ban.you-are-banned");
+        }
+        if self.locked_out(island, &player.id()) && !player.has_permission(&self.permission_node("mod.bypasslock")).await {
+            return Some("protection.locked");
+        }
+        None
     }
 
     pub fn set_world_flag(&self, flag: Flag, on: bool) -> std::io::Result<()> {
@@ -113,7 +152,7 @@ impl<G: GameMode> BentoBox<G> {
     /// True if admins have hidden the flag from players, in the panel or the config.
     pub fn is_hidden(&self, flag: Flag) -> bool {
         let saved = self.world_flags.read().unwrap().hidden.get(flag.id()).copied();
-        saved.unwrap_or_else(|| self.game_mode.settings().hidden_flags.iter().any(|h| h.eq_ignore_ascii_case(flag.id())))
+        saved.unwrap_or_else(|| flag.hidden_by_default() || self.game_mode.settings().hidden_flags.iter().any(|h| h.eq_ignore_ascii_case(flag.id())))
     }
 
     pub fn set_hidden(&self, flag: Flag, hidden: bool) -> std::io::Result<()> {

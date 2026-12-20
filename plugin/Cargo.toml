@@ -11,16 +11,22 @@ name = "bentobox"
 crate-type = ["cdylib"]
 
 [features]
-default = ["oneblock", "level", "warps", "challenges"]
+default = ["oneblock", "bskyblock", "acidisland", "level", "warps", "challenges", "invswitcher"]
 oneblock = ["dep:bentobox-oneblock"]
+bskyblock = ["dep:bentobox-bskyblock"]
+acidisland = ["dep:bentobox-acidisland"]
 level = ["dep:bentobox-level"]
 warps = ["dep:bentobox-warps"]
 challenges = ["dep:bentobox-challenges"]
+invswitcher = ["dep:bentobox-invswitcher"]
 
 [dependencies]
 bentobox-pumpkin.workspace = true
 bentobox-oneblock = { workspace = true, optional = true }
+bentobox-bskyblock = { workspace = true, optional = true }
+bentobox-acidisland = { workspace = true, optional = true }
 bentobox-level = { workspace = true, optional = true }
 bentobox-warps = { workspace = true, optional = true }
 bentobox-challenges = { workspace = true, optional = true }
+bentobox-invswitcher = { workspace = true, optional = true }
 bentobox-core.workspace = true

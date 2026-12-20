@@ -1,262 +1,70 @@
-# BentoBox-rs
+# BentoBox for Pumpkin
 
-The [BentoBox](https://github.com/BentoBoxWorld/BentoBox) island framework in Rust, built as
-one [Pumpkin](https://github.com/Pumpkin-MC/Pumpkin) WASM plugin. The first game mode is
-OneBlock.
+## Your players are going to have a great time.
 
-**Status: early development.** A player can run `/ob`, get an island with a magic block and
-play through Java OneBlock's phase files. Teams, settings, admin commands and most island
-commands do not exist yet.
+BentoBox turns a
+[Pumpkin](https://pumpkinmc.org) Minecraft server into a skyblock server: players type one
+command, get an island, and build it up alone or with friends while the plugin keeps it
+safe from everyone else. One plugin file holds three games and four add-ons, and you can
+run them all at once.
 
-## What works
+BentoBox is the world's leading island-game plugin with millions of downloads and thousands of servers. It is supported by contributors, open source, and maintained by tastybento.
 
-- `/ob` (alias `/oneblock`): creates a void world, gives the player an island on the grid,
-  teleports them there, and takes them home on later uses.
-- The magic block: replaced in the same tick it is broken, with drops lifted on top.
-- Phases read from Java OneBlock's `phases_index.yml`, phase files and chest files: weighted
-  blocks and mobs, fixed blocks, first blocks, chests by rarity (with enchantments, potions
-  and names on their items), version gating, and the
-  jump back at the end. Shipped phase files are written to the plugin's data folder on
-  first run and can be edited there.
-- Player commands: `/ob go [home]`, `sethome [home]`, `homes`, `deletehome`, `renamehome`, `lock`, `near`, `team uninvite`, `reset`, `settings`, `info`, `help`, and teams (`team`, `team invite`,
-  `accept`, `reject`, `leave`, `kick`, `trust`, `untrust`, `coop`, `uncoop`, `promote`,
-  `demote`, `setowner`), and `ban`, `unban`, `banlist`, `expel`, `setname` and `resetname`.
-- Admin commands: `/oba info`, `delete`, `setrange`, `tp`, `getrank`, `setrank`, `settings`,
-  `resetflags`, `resetname`, `version`, `team add|kick|setowner|disband`, `help`. All but `tp` and
-  `settings` also work from the console.
-- OneBlock commands: `/ob count`, `/ob phases`, `/oba setcount`.
-- Protection: 40 of Java BentoBox's protection flags by rank inside the island's
-  protected area (breaking, placing, buckets, containers and work blocks, doors, redstone,
-  hurting animals, monsters and villagers, dropping items), PVP as an island setting,
-  and island locking; the magic block cannot fall, be pushed by pistons or be blown up.
-- Players who die in the game world respawn on their island.
-- Locales: Java BentoBox's and AOneBlock's YAML locale files, in MiniMessage, for every
-  language they ship. Each player gets their client's language, falling back to en-US.
-- Islands are stored as JSON, one file per island.
+## Games
 
-- The magic block is marked by glyphs drifting into it and sparks when it is hit.
-- The settings menu (`/ob settings`), laid out by Java's `settings_panel.yml`: protection
-  and settings tabs, basic, advanced and expert modes, the lock, and who may change
-  settings. A click changes the lowest rank allowed or turns a setting on or off; an
-  admin's shift-click hides a flag from players. `/oba settings` is the world's panel
-  (`admin_settings_panel.yml`): world settings, what is allowed outside islands, and the
-  defaults for islands. The config's `flags`, `default-island-flags`,
-  `default-island-settings` and `hidden-flags` give the starting values. `/ob phases` is a menu too.
-- Admin commands beyond the basics: `tpuser`, `setmaxhomes`, `resethome`, `deletehomes`,
-  `range set|reset|add|remove`, `team maxsize`, `team disbandall`, `register` and
-  `unregister`. `switch` turns an admin's bypass of protection off and on, and
-  `why <player>` reports that player's protection checks to the console.
-- Dialogs, as in Java BentoBox: Confirm and Cancel buttons instead of typing a command
-  again, Accept and Decline for a team invitation, and a button for each home when `go`
-  has several to choose from. Each can be turned off under `[world.dialogs]`, and a
-  player who cannot be shown one gets the chat messages instead.
-- Progress through the phase in a bar across the top of the screen and above the hotbar
-  (`/ob bossbar` and `/ob actionbar` turn them off for a player), and `/ob setcount` to go
-  back to a count the island has reached, also by clicking a phase in `/ob phases`.
-- `/ob respawnblock` puts the magic block back if it has gone, and `/oba sanity [phase]`
-  reports the chance of each block and mob in a phase.
-- Custom blocks in a given state, e.g. `minecraft:bee_nest[honey_level=5]` (their NBT is
-  left out).
-- Phase requirements: permission and cooldown.
-- Phase finales: the boss that must be beaten before the next phase, with its health bar,
-  minions, drops and commands, and the heartbeat and bell that warn of it.
-- Phase start and end commands, with Java's placeholders and `[SUDO]`.
-- Phase holograms and biomes, a welcome hologram on a new island, and warning sounds
-  before hostile mobs appear.
-- Reset and delete remove everything built on the old island.
-- **Level** addon: `/ob level` counts the blocks on an island against Java Level's
-  `blockconfig.yml` (values and limits) and `config.yml` (`levelcost`, `levelwait`,
-  `zero-new-island-levels`, `shorthand`, `disabled-game-modes`); `/ob level <player>`
-  shows a level; `/ob top` opens the top ten, laid out by Java's `top_panel.yml`;
-  `/ob value [hand|<block>]`; admin `level <player>`, `level sethandicap`,
-  `levelstatus`, `top` and `top remove`. A phase's `level` requirement and the
-  `[level]` placeholder in phase commands use it. Files are in
-  `plugins/data/bentobox/level/`.
-- **Welcome Warp Signs** addon: a sign whose first line is `[Welcome]`, placed on your
-  island, makes your warp (the line turns green; red if it was refused). `/ob warp
-  <player>` goes to one, `/ob warps` opens the panel laid out by Java's
-  `warps_panel.yml`, `/ob togglewarp` hides or shows yours. One warp each; a new sign
-  takes over from the old one. Only the owner, or a player with `mod.removesign`, can
-  break a warp sign. With Level, `warplevelrestriction` in `warps/config.yml` sets the
-  island level needed, and the top ten's heads warp to their owners' signs.
-- **Challenges** addon: reads Java Challenges' `default.json` (62 challenges in five
-  levels) from `plugins/data/bentobox/challenges/`, where it can be edited. `/ob
-  challenges` opens the panel laid out by Java's `main_panel.yml`: click a challenge to
-  complete it, right-click to choose how many times (`multiple_panel.yml`), shift-click
-  for as many as possible. `/ob challenges complete <id> [count]` does the same.
-  Inventory, island (blocks and mobs near you), other (experience, island level) and
-  statistic challenges; first-time and repeat rewards of items, experience and
-  commands; level rewards; waivers; cool downs; broadcasts and titles. Progress is kept
-  for the island, or for each player with `store-island-data: false`. Admin
-  `challenges complete|reset|show|reload`.
-- Players who log out in the game world come back to it.
+| Game | Start with | What it is |
+| --- | --- | --- |
+| **OneBlock** | `/ob` | One magic block floating in the void. Break it and another appears, through phase after phase of blocks, chests, mobs and bosses. |
+| **BSkyBlock** | `/island` | Classic skyblock: a small island, a tree, a chest and a lot of nothing. Choose from several islands, with a nether and an end to reach. |
+| **AcidIsland** | `/ai` | An island in a sea of acid. The water burns, and so does the rain. |
 
-## Not done yet
+## Features
 
-MythicMobs bosses in finales; a finale boss can still change blocks (creepers, withers); the bank and economy phase requirements;
-Challenges' admin panels (challenges are edited in `default.json`), team challenges,
-money, removing blocks and mobs, biome and advancement requirements, statistics about one
-item or mob, and the history log; Warps' `PLACE_WARP` flag (team members may place signs), warps in other worlds and on
-maps, and turning an old sign red when a new one replaces it; Level's top ten by day, week and month, its detail, donation and value panels, death
-penalties, underwater multiplier, chest contents, nether and end, and custom formulas; the
-most of the 150 flags (see the roadmap), command ranks;
-the admin commands for spawn, reload, purge, resets and deaths.
+- **Teams:** invite friends, trust or coop helpers, and pass on ownership.
+- **Protection:** owners choose what visitors may do on their island, from a menu. They can
+  also lock the island, or ban and expel players.
+- **Homes, resets and names:** several homes per island, a fresh start when wanted, and a
+  name for the island.
+- **Levels and a top ten:** islands earn levels from the blocks on them.
+- **Challenges:** over 50 tasks with rewards, and you can edit them or write your own.
+- **Warps:** put up a `[Welcome]` sign and anyone can visit.
+- **Separate inventories:** each game keeps its own items, health and experience.
+- **Your own starter islands:** build one in the game, copy it and save it.
+- **For admins:** commands to manage islands, teams and settings, permissions for
+  everything, and commented config files.
+- **Many languages:** players see messages in the language of their game.
 
-## Commands
+## Install
 
-Commands follow Java BentoBox. Every command is one entry in a tree in
-`core/src/commands.rs`, and the same code handles permissions, player-only checks, help,
-wrong-argument messages and confirmation for all of them:
+You need a Pumpkin **nightly** build from 17 December 2026 or later, and the Minecraft
+version that build supports (26.4.1 at the time of writing).
 
-- Permissions are `bentobox:<gamemode>.<command path>`, for example
-  `bentobox:oneblock.island.team.invite`. Player commands are allowed by default; admin
-  commands need operator level 2.
-- Help text comes from the locale keys `commands.<command path>.description` and
-  `.parameters`, the keys Java BentoBox uses.
-- Arguments are named from the same `.parameters` text, so the client shows them, and
-  each command says what tab completion offers per argument (`.completing(..)`: online
-  players, team members, or the game mode's own list).
-- Commands that need confirming are confirmed by entering the same command again within
-  10 seconds.
-- A game mode adds its own commands to the same tree (`GameMode::commands`) and its own
-  locale text (`GameMode::locales`), so they behave like every other command.
+1. [Install Pumpkin](https://pumpkinmc.org), start it once so that it writes
+   `pumpkin.toml`, then stop it.
+2. In `pumpkin.toml`, change these two settings. Without them, players may be unable to
+   break blocks on the first island, or be kicked when they fall into the void.
 
-## Addons
+   ```toml
+   spawn_protection = 0
+   allow_flight = true
+   ```
 
-An addon is a feature that works with any game mode, such as Level. It implements `Addon`
-(`core/src/addons.rs`) and gets what a game mode gets: commands in the game mode's command
-trees, locale files (`locales/<Addon>/`), panel templates and config in its own data
-folder (`<addon>/`), clicks on its panels, its own permissions, and hooks for islands
-made and removed, signs written and blocks broken. A game
-mode and other addons ask it questions with `bentobox.request("level", &island)` without
-depending on its crate.
+3. Download `bentobox.wasm` from the
+   [releases page](https://github.com/BentoBoxWorld/BentoBox-rs/releases) and put it in the
+   server's `plugins` folder.
+4. Start the server. When it asks, allow the plugin to write to its data folder.
+5. Join and type `/ob`, `/island` or `/ai`.
 
-The plugin binary names the addons that run with a game mode as a tuple, so neither crate
-depends on the other:
+Settings are in `plugins/data/bentobox/`, with a `config.toml` for each game. Type
+`/ob help` for a game's player commands and `/oba help` for its admin commands.
 
-```rust
-bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlockWith<(Level, Warps, Challenges)>);
-```
+## More
 
-## Writing a game mode
+- [Server guide](docs/server-guide.md): commands, settings, permissions, games and add-ons
+- [Placeholders](docs/placeholders.md) for messages, menus and signs
+- [Known issues](docs/known-issues.md) and what is not done yet
+- [Roadmap](ROADMAP.md) and [history](docs/history.md)
+- [Development](docs/development.md): building, testing, and writing games and add-ons
 
-A game mode implements the `GameMode` trait in `core` and never talks to the server.
-What it needs is offered by the framework, the same way for every game mode:
-
-- **Commands**: return `CommandSpec`s from `commands()`; permissions, help, usage lines,
-  tab completion and repeat-to-confirm come with them.
-- **Text**: put messages in locale files returned from `locales()` and send them with
-  `bentobox.tell(user, key, vars)`. MiniMessage, per-player language.
-- **World effects**: hooks such as `on_block_break`, `on_block_damage`, `on_island_created`
-  and `on_island_ambient` return
-  `Effect`s (`Hologram`, `RemoveHologram`, `Sound`, `Particles`, `Biome`, `Commands`, `Drop`,
-  `Lightning`) and the framework carries them out.
-  The same services can be called directly: `bentobox.show_hologram(..)`,
-  `set_biome_around(..)`.
-- **Menus**: build a `Panel` of `PanelItem`s and show it with `bentobox.open_panel(..)`;
-  clicks on items that have an `id` arrive in `on_panel_click`. Showing a panel with the
-  same title and size again changes the items in place.
-- **Panel templates**: panels are laid out by YAML files in Java BentoBox's format, in
-  `panels/` (framework) and `<game mode>/panels/` (game mode) in the data folder, so
-  admins can move, restyle or remove buttons. A game mode ships its templates from
-  `panels()` and gives each button type its meaning in `bentobox.build_panel`.
-- **Island status**: return an `IslandStatus` from `island_status` and the framework keeps
-  a bar and an action bar line up to date for the players on each island.
-- **Player settings**: `bentobox.player_meta` / `set_player_meta` keep small things per
-  player.
-- **Refusing a break**: `may_break` can stop a block being broken and say why, after asking
-  the player's permissions or starting something.
-- **Boss fights**: `bentobox.start_boss(..)` with a `BossSpec` runs a fight on an island: the
-  boss and its minions, a health bar for the players there, only players able to hurt it,
-  the boss brought back if it leaves, and gone when nobody is left. `on_boss_defeated` and
-  `on_boss_retreated` say how it ended.
-- **Tests**: `bentobox_core::testing` (feature `testing`) has a fake server, world and
-  players that remember what was done to them, so a game mode can be tested natively.
-- **Storage**: `storage::save/load` keep any serde type as JSON by table and id.
-- **Config**: `load_config` reads a TOML file over the type's defaults.
-
-New abilities belong in `core` behind the `Platform` and `WorldAccess` traits, with the
-Pumpkin side in the `pumpkin` crate, so the next game mode gets them too.
-
-## Locales
-
-`core/locales/` and `gamemodes/oneblock/locales/` hold the locale files from Java BentoBox
-and AOneBlock. Keep them identical to the Java files so that text and translations can
-move between the projects; messages that only BentoBox-rs has go in `core/locales-rs/`.
-Text is MiniMessage; legacy `&` colour codes still work. On first run the files are copied
-to `plugins/data/bentobox/locales/`, where admins can edit them.
-
-## Layout
-
-| Path | What it is |
-| --- | --- |
-| `core/` | The framework: islands, grid, ranks, flags, storage, locales. Knows nothing about Pumpkin. |
-| `gamemodes/oneblock/` | The OneBlock game mode and its phase files (`resources/`). |
-| `addons/level/` | The Level addon: island levels and the top ten. |
-| `addons/warps/` | The Welcome Warp Signs addon. |
-| `addons/challenges/` | The Challenges addon. |
-| `pumpkin/` | The adapter: the only crate that uses Pumpkin's plugin API. |
-| `plugin/` | Builds `bentobox.wasm`. Cargo features choose the game modes and addons. |
-| `bot-tests/` | Scripted players that test the plugin on a real server. Not part of the workspace. |
-
-## Build and test
-
-```sh
-rustup target add wasm32-wasip3
-cargo test            # core and game modes, natively
-./build.sh            # builds target/wasm32-wasip3/release/bentobox.wasm
-./build.sh install    # also copies it to ../pumpkin-server/plugins/
-```
-
-The plugin writes to its data folder, so the server must grant it `fs.write.data`: answer
-the console prompt, or add this to `pumpkin.toml`:
-
-```toml
-[plugins.overrides.bentobox]
-allowed_permissions = ["fs.write.data"]
-```
-
-Spawn protection must be off. Pumpkin protects the middle of every overworld, the game
-world included, so with the default `spawn_protection = 16` players who are not ops cannot
-break the first island's block. Set `spawn_protection = 0` in `pumpkin.toml`; the plugin
-warns at start-up if it is not.
-
-### Bot tests
-
-`cargo test` checks the logic against a stand-in for the server. The bot tests check the
-real thing: scripted players join a Pumpkin server running the plugin, run commands, click
-panels and dialog buttons, break blocks and hit each other, and the scenarios fail if what
-they see is wrong.
-
-```sh
-cd bot-tests
-./run.sh              # build the plugin, start a server with nothing saved, run every scenario
-./run.sh team panel   # only the scenarios whose names contain "team" or "panel"
-```
-
-- The server is `../pumpkin-server/pumpkin` unless `PUMPKIN` names another. It runs in
-  `bot-tests/target/server` on ports 25590 and 19190 in offline mode, so a server on the
-  usual ports is left alone.
-- Scenarios are in `bot-tests/src/scenarios.rs`; what a bot can do is in `bot-tests/src/bot.rs`.
-- The bots use [Azalea](https://github.com/azalea-rs/azalea), which needs nightly Rust
-  (pinned in `bot-tests/rust-toolchain.toml`) and speaks one Minecraft version at a time.
-  When Pumpkin moves to a new Minecraft version, move the Azalea commit in
-  `bot-tests/Cargo.toml` to the one for that version.
-- GitHub Actions runs them on pull requests and every night, against Pumpkin's nightly
-  build (`.github/workflows/bot-tests.yml`).
-
-## Pumpkin version
-
-| Thing | Version |
-| --- | --- |
-| `pumpkin-plugin-api` (crates.io) | `=0.3.0` (0.3.0+26.4-26.70) |
-| WIT package | `pumpkin:plugin@0.2.0` |
-| Rust target | `wasm32-wasip3` |
-| Server | Pumpkin nightly from 2026-12-17 or later |
-
-On the 0.3.0 release, clients draw blocks in void chunks dark; the nightly fixes that. The
-plugin API is pre-release, so expect changes with each Pumpkin version.
-
-## License
-
-EPL-2.0, the same as BentoBox.
+Found a bug? [Open an issue](https://github.com/BentoBoxWorld/BentoBox-rs/issues).
+Licensed under [EPL-2.0](LICENSE).

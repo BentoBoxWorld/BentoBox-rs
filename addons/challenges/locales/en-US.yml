@@ -998,6 +998,14 @@ challenges:
                     <gray>Allows you to search for an
                     <gray>element using a text input value.
                 search: "<aqua>Value: [value]"
+            # Button in the admin's challenge selector that shows one level's challenges.
+            level_filter:
+                name: "<white><bold>Level"
+                description: |-
+                    <gray>Shows only the challenges
+                    <gray>of one level.
+                value: "<aqua>Showing: [level]"
+                all: "All levels"
         tips:
             click-to-select: "<yellow>Click <gray>to select."
             click-to-choose: "<yellow>Click <gray>to choose."
@@ -1055,6 +1063,8 @@ challenges:
                     [cooldown]
                     [requirements]
                     [rewards]
+                # The challenge's level, first in the admin's challenge selector.
+                level: "<gray>Level: <yellow>[level]"
                 # Team challenge lore line. [online] members online, [number] required, [size] team size.
                 team-requirement: "<gold>Team: <yellow>[online] <gold>online (<yellow>[number] <gold>required)"
                 # Shown instead of the above when the viewer has no team.

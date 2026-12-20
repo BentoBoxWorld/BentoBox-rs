@@ -1,0 +1,10 @@
+[package]
+name = "bentobox-config-derive"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "BentoBox island framework: derive for the comments of a config file"
+
+[lib]
+proc-macro = true

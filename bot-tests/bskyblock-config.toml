@@ -1,0 +1,4 @@
+# BSkyBlock settings for the bot tests. What is not given here keeps its default.
+[world]
+# Players stand still for two seconds before a teleport command takes them away.
+delay-time = 2

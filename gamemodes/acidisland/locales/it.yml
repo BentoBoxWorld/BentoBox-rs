@@ -1,0 +1,26 @@
+###########################################################################################
+# Questo è un file YML. Fai attenzione quando lo modifichi. Controlla le tue modifiche    #
+# con un correttore YAML come il seguente: https://yaml-online-parser.appspot.com         #
+###########################################################################################
+
+acidisland:
+  sign:
+    line0: "<dark_blue>AcidIsland"
+    line1: "[name]"
+    line2: "L''acqua è acida!"
+    line3: "Stai attento! <red><3"
+  purified-water:
+    lore-acid: "<red>Acqua acida"
+    lore-purified: "<green>Acqua purificata"
+  geyser:
+    offering: "[actionbar]<dark_aqua>Il camino sibila e inghiotte <yellow>[item]</yellow>."
+    offering-channel: "[actionbar]<dark_aqua>Il camino sibila e inghiotte <yellow>[item]</yellow> <gray>([channel])"
+    churning: "[actionbar]<dark_aqua>Il camino bolle e inizia a gonfiarsi..."
+    payout: "[actionbar]<gold>Il geyser erutta e risponde alle tue offerte."
+    payout-channel: "[actionbar]<gold>Il geyser erutta, rispondendo al <yellow>[channel]</yellow> allo stesso modo."
+    channels:
+      gems: "gemme"
+      nether: "fuoco"
+      mineral: "pietra e metallo"
+      forestry: "verdura"
+      husbandry: "creature"

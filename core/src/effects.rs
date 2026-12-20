@@ -11,7 +11,6 @@ use crate::bentobox::BentoBox;
 use crate::commands::Root;
 use crate::gamemode::GameMode;
 use crate::platform::{Platform, PlayerHandle, WorldAccess};
-use crate::ranks::RanksManager;
 use crate::types::{BlockPos, PlayerId};
 
 /// One thing to do in a world.
@@ -21,6 +20,11 @@ pub enum Effect {
     /// spot, replacing any hologram already there. It is removed after `ticks` server
     /// ticks, or stays until replaced or removed if `ticks` is `None`.
     Hologram { at: [f64; 3], text: String, ticks: Option<u64> },
+    /// Removes a hologram left behind at a spot, as after a restart: one that is there
+    /// though nothing is meant to be showing.
+    StaleHologram { at: [f64; 3] },
+    /// Makes a mob, with room for it: see [`crate::placing::make_mob`].
+    Mob { at: [f64; 3], kind: String, clear_blocks: bool, water: bool },
     /// Removes the hologram at a spot.
     RemoveHologram { at: [f64; 3] },
     /// Plays a sound, e.g. `minecraft:entity.zombie.ambient`, to everyone near a spot.
@@ -97,7 +101,23 @@ impl<G: GameMode> BentoBox<G> {
                         platform.log(true, &format!("Could not execute {what} command: {failed}"));
                     }
                 }
-                Effect::Hologram { at, text, ticks } => self.show_hologram(platform, world, at, &text, ticks).await,
+                Effect::Hologram { at, text, ticks } => {
+                    let text = self.fill_at(platform, player, world, at, text);
+                    self.show_hologram(platform, world, at, &text, ticks).await
+                }
+                Effect::StaleHologram { at } => {
+                    let showing = self.holograms.lock().unwrap().0.contains_key(&hologram_key(world, at));
+                    if let (false, Some(world)) = (showing, platform.world(world)) {
+                        world.remove_text(at);
+                    }
+                }
+                Effect::Mob { at, kind, clear_blocks, water } => {
+                    if let Some(access) = platform.world(world)
+                        && !crate::placing::make_mob(&access, at, &kind, clear_blocks, water, |pos| self.is_fixed_block(world, pos)).await
+                    {
+                        platform.log(true, &format!("Could not make the mob {kind}"));
+                    }
+                }
                 Effect::RemoveHologram { at } => self.remove_hologram(platform, world, at),
                 Effect::Sound { at, sound, volume, pitch } => {
                     if let Some(world) = platform.world(world) {
@@ -139,37 +159,18 @@ impl<G: GameMode> BentoBox<G> {
         let Some(world) = platform.world(world_name) else { return };
         let mut seen = std::collections::HashSet::new();
         for player in platform.online_players() {
-            if player.world() != *world_name {
+            if !self.game_mode.settings().has_world(&player.world()) {
+                // They may have left an island for another world.
+                self.player_is_at(platform, &player, player.position()).await;
                 continue;
             }
             let at = player.position();
+            if !self.player_is_at(platform, &player, at).await || player.world() != *world_name {
+                continue;
+            }
             let Some(island) = self.island_at(world_name, BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32)) else {
                 continue;
             };
-            // A banned player who has got onto the island is sent away.
-            if island.rank_of(&player.id()) == RanksManager::BANNED_RANK
-                && island.on_island(at[0].floor() as i32, at[2].floor() as i32)
-                && !player.has_permission(&self.permission_node("mod.bypassban")).await
-            {
-                self.tell(&player, "commands.island.ban.you-are-banned", &[]);
-                self.send_away(platform, &player).await;
-                continue;
-            }
-            // So is one the island is locked to.
-            if self.locked_out(&island, &player.id()) && island.on_island(at[0].floor() as i32, at[2].floor() as i32) {
-                if player.has_permission(&self.permission_node("mod.bypasslock")).await {
-                    // Told once, when they arrive.
-                    if self.lock_bypassed.lock().unwrap().insert(player.id()) {
-                        self.tell(&player, "protection.locked-island-bypass", &[]);
-                    }
-                } else {
-                    self.tell(&player, "protection.locked", &[]);
-                    self.send_away(platform, &player).await;
-                    continue;
-                }
-            } else {
-                self.lock_bypassed.lock().unwrap().remove(&player.id());
-            }
             let chunk = (island.center.x >> 4, island.center.z >> 4);
             if seen.insert(island.unique_id.clone()) {
                 if world.chunks_loaded(chunk, chunk) {
@@ -183,7 +184,7 @@ impl<G: GameMode> BentoBox<G> {
 
     /// What a game mode wants shown when a player starts to break a block.
     pub fn block_damage(&self, world: &str, pos: BlockPos) -> Vec<Effect> {
-        self.island_at(world, pos).map(|island| self.game_mode.on_block_damage(&island, pos)).unwrap_or_default()
+        self.island_at(world, pos).filter(|island| island.world == world).map(|island| self.game_mode.on_block_damage(&island, pos)).unwrap_or_default()
     }
 
     /// Runs commands for a player. See [`Effect::Commands`]. Returns the ones that failed.
@@ -200,6 +201,13 @@ impl<G: GameMode> BentoBox<G> {
         let mut failed = Vec::new();
         for command in commands {
             let mut command = command.replace("[player]", &player_name).replace("[owner]", &owner_name);
+            if command.contains('%') {
+                command = match (&online, player) {
+                    (Some(online), _) => self.replace_placeholders(online, &command),
+                    (None, Some(id)) => self.replace_placeholders_for(&crate::placeholders::Viewer::away(id, crate::locale::DEFAULT_LANGUAGE), &command),
+                    (None, None) => command,
+                };
+            }
             if command.contains("[level]") {
                 // The island's level, if an addon keeps one.
                 let island = owner.or(player).and_then(|id| self.own_island(id).ok());

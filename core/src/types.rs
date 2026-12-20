@@ -36,6 +36,27 @@ impl BlockSpec {
 
 use serde::{Deserialize, Serialize};
 
+/// The kind of world: a game mode can have one of each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Environment {
+    Normal,
+    Nether,
+    TheEnd,
+}
+
+impl Environment {
+    pub const ALL: [Environment; 3] = [Environment::Normal, Environment::Nether, Environment::TheEnd];
+
+    /// Bukkit's name for it, which Java BentoBox's files use.
+    pub fn id(self) -> &'static str {
+        match self {
+            Environment::Normal => "NORMAL",
+            Environment::Nether => "NETHER",
+            Environment::TheEnd => "THE_END",
+        }
+    }
+}
+
 /// A block position in a world.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BlockPos {

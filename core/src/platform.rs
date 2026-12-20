@@ -8,7 +8,9 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::bosses::{MobId, MobSpec, MobState};
+use crate::nbt::Nbt;
 use crate::panels::Panel;
+use crate::player_state::{PlayerState, StateParts};
 use crate::types::{BlockPos, PlayerId};
 
 /// An error reported by the server side.
@@ -22,6 +24,90 @@ impl std::fmt::Display for PlatformError {
 }
 
 impl std::error::Error for PlatformError {}
+
+/// What is written on a sign: four lines a side as plain text, and whether each side glows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignText {
+    pub front: Vec<String>,
+    pub back: Vec<String>,
+    pub glowing: (bool, bool),
+}
+
+/// What a block holds besides its state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlockContents {
+    /// A sign's text.
+    pub sign: Option<SignText>,
+    /// A container's items, each in its slot. Empty for an empty container.
+    pub items: Option<Vec<crate::gamemode::ChestItem>>,
+    /// The mob a spawner makes, by entity id, e.g. `minecraft:zombie`.
+    pub spawner: Option<String>,
+}
+
+/// What is known of a mob or other entity besides its kind and name: what Java BentoBox
+/// keeps of one in a blueprint. `None` is "not said", which leaves the entity as the
+/// game makes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EntityDetail {
+    /// False for a baby.
+    pub adult: Option<bool>,
+    /// The dye colour of a sheep or a shulker, e.g. `light_blue`.
+    pub color: Option<String>,
+    /// Whether a wolf or a cat is tame.
+    pub tamed: Option<bool>,
+    /// A villager's work, e.g. `farmer`, with its level and experience.
+    pub profession: Option<String>,
+    pub level: Option<u32>,
+    pub experience: Option<u32>,
+    pub glowing: Option<bool>,
+    pub gravity: Option<bool>,
+    pub visual_fire: Option<bool>,
+    pub silent: Option<bool>,
+    pub invulnerable: Option<bool>,
+    pub fire_ticks: i32,
+    /// The way an item frame or a painting faces, e.g. `north` or `up`.
+    pub facing: Option<String>,
+}
+
+/// A mob or other entity in a world: where it is, its id, e.g. `minecraft:cow`, its
+/// name if it was given one, as text with legacy `§` codes, and the rest that is known.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EntityAt {
+    pub at: [f64; 3],
+    pub kind: String,
+    pub name: Option<String>,
+    pub detail: EntityDetail,
+}
+
+/// An entity found by [`WorldAccess::find_entities_in`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoundEntity {
+    /// For [`WorldAccess::remove_mob`] and the like.
+    pub id: MobId,
+    /// E.g. `minecraft:cow`.
+    pub kind: String,
+    pub at: [f64; 3],
+}
+
+/// A box in a world, from its lowest corner to its highest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bounds {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+impl Bounds {
+    /// The whole of one block.
+    pub fn block(pos: BlockPos) -> Self {
+        let min = [f64::from(pos.x), f64::from(pos.y), f64::from(pos.z)];
+        Self { min, max: min.map(|n| n + 1.0) }
+    }
+
+    /// True if the boxes share some space. Touching is not enough.
+    pub fn overlaps(&self, other: &Bounds) -> bool {
+        (0..3).all(|i| self.min[i] < other.max[i] && self.max[i] > other.min[i])
+    }
+}
 
 /// Access to one world.
 #[allow(async_fn_in_trait)]
@@ -44,8 +130,104 @@ pub trait WorldAccess {
     /// [`BlockSpec`](crate::BlockSpec).
     async fn set_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError>;
 
+    /// Sets a block as [`set_block`](Self::set_block) does, and shows it to players again
+    /// even if the same block was there. For a block that players see as broken.
+    async fn replace_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
+        self.set_block(pos, block).await
+    }
+
+    /// Breaks a block as if it had been mined, dropping what it gives.
+    async fn break_naturally(&self, pos: BlockPos) {
+        let _ = self.set_block(pos, "minecraft:air").await;
+    }
+
+    /// The space the block at `pos` takes up: none for air and fluids.
+    fn block_bounds(&self, pos: BlockPos) -> Option<Bounds> {
+        let block = self.get_block(pos);
+        let name = block.split('[').next().unwrap_or(&block);
+        let empty = matches!(name, "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air" | "minecraft:water" | "minecraft:lava");
+        (!empty).then(|| Bounds::block(pos))
+    }
+
+    /// True if a player cannot be inside the block at `pos`.
+    fn blocks_motion(&self, pos: BlockPos) -> bool {
+        let block = self.get_block(pos);
+        !block.ends_with("water") && !block.ends_with("lava") && !crate::safety::is_passable(&block)
+    }
+
+    /// The height of the highest block at `x`, `z` that is not air, or below
+    /// [`bottom`](Self::bottom) if there is none. The chunk must be loaded.
+    fn top_block(&self, _x: i32, _z: i32) -> i32 {
+        319
+    }
+
+    /// The lowest height a block can have in this world.
+    fn bottom(&self) -> i32 {
+        -64
+    }
+
+    /// True if one side of the block at `pos` is whole and solid, so that a plant can
+    /// cling to it. `side` points out of the block, e.g. `[0, 1, 0]` for its top.
+    fn side_is_solid(&self, pos: BlockPos, _side: [i32; 3]) -> bool {
+        self.block_bounds(pos).is_some()
+    }
+
+    /// Sets a block as [`set_block`](Self::set_block) does, but without telling its
+    /// neighbours: nothing falls, pops off or flows because of it. For building a whole
+    /// structure block by block.
+    async fn place_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
+        self.set_block(pos, block).await
+    }
+
+    /// Writes on the sign at `pos`: its front and back lines, and whether each side glows.
+    fn set_sign(&self, _pos: BlockPos, _front: &[String], _back: &[String], _glowing: (bool, bool)) {}
+
+    /// Puts items in the container block at `pos`, each in its slot.
+    async fn fill_container(&self, _pos: BlockPos, _items: &[crate::gamemode::ChestItem]) {}
+
+    /// Sets what the mob spawner at `pos` makes, by entity id.
+    fn set_spawner(&self, _pos: BlockPos, _entity: &str) {}
+
+    /// Makes an ordinary mob or other entity by id, e.g. `minecraft:cow`, with a name if
+    /// one is given. Returns false if it could not be made.
+    async fn spawn_entity(&self, _at: [f64; 3], _entity: &str, _name: Option<&str>) -> bool {
+        false
+    }
+
+    /// Makes an ordinary mob and returns the space it takes up, or `None` if it could not
+    /// be made.
+    async fn spawn_creature(&self, at: [f64; 3], entity: &str) -> Option<Bounds> {
+        let body = Bounds { min: [at[0] - 0.3, at[1], at[2] - 0.3], max: [at[0] + 0.3, at[1] + 1.8, at[2] + 0.3] };
+        self.spawn_entity(at, entity, None).await.then_some(body)
+    }
+
+    /// Makes an entity as [`spawn_entity`](Self::spawn_entity) does and then makes it
+    /// what `detail` says, as far as the server can.
+    async fn spawn_entity_with(&self, at: [f64; 3], entity: &str, name: Option<&str>, _detail: &EntityDetail) -> bool {
+        self.spawn_entity(at, entity, name).await
+    }
+
     /// The name of the block at `pos`.
     fn get_block(&self, pos: BlockPos) -> String;
+
+    /// The state of the block at `pos` as its properties, e.g. `facing` and `north`.
+    fn block_properties(&self, pos: BlockPos) -> Vec<(String, String)> {
+        crate::BlockSpec::parse(&self.get_block(pos)).properties
+    }
+
+    /// What the block at `pos` holds: a sign's text, a container's items, a spawner's
+    /// mob. The opposite of [`set_sign`](Self::set_sign),
+    /// [`fill_container`](Self::fill_container) and [`set_spawner`](Self::set_spawner).
+    async fn block_contents(&self, _pos: BlockPos) -> BlockContents {
+        BlockContents::default()
+    }
+
+    /// The mobs and other entities in the box from `min` to `max`: everything a blueprint
+    /// can keep. Players are left out, and so are things that only pass through, such as
+    /// dropped items.
+    fn mobs_in(&self, _min: [f64; 3], _max: [f64; 3]) -> Vec<EntityAt> {
+        Vec::new()
+    }
 
     /// How many of each block there are in the columns from `(min_x, min_z)` to
     /// `(max_x, max_z)`, air left out, by block name. The chunks must be loaded. This
@@ -59,6 +241,17 @@ pub trait WorldAccess {
     /// block name. For small boxes: every block in it is read.
     fn count_blocks_in(&self, _min: BlockPos, _max: BlockPos) -> std::collections::HashMap<String, u64> {
         std::collections::HashMap::new()
+    }
+
+    /// Where the blocks of these names are in the box from `min` to `max`, each with its
+    /// name. For small boxes: every block in it is read.
+    fn find_blocks_in(&self, _min: BlockPos, _max: BlockPos, _names: &[&str]) -> Vec<(BlockPos, String)> {
+        Vec::new()
+    }
+
+    /// The entities of these kinds in the box from `min` to `max`. Never players.
+    fn find_entities_in(&self, _min: [f64; 3], _max: [f64; 3], _kinds: &[&str]) -> Vec<FoundEntity> {
+        Vec::new()
     }
 
     /// How many of each kind of entity there are in the box from `min` to `max`, by id,
@@ -103,6 +296,9 @@ pub trait WorldAccess {
         false
     }
 
+    /// Sets how much health a mob has left.
+    fn set_mob_health(&self, _id: MobId, _health: f32) {}
+
     /// Makes a mob and returns the server's number for it, or `None` if it could not be
     /// made. `boss` marks the one a fight is about.
     async fn spawn_mob(&self, _at: [f64; 3], _spec: &MobSpec, _boss: bool) -> Option<MobId> {
@@ -118,6 +314,12 @@ pub trait WorldAccess {
     async fn move_mob(&self, _id: MobId, _to: [f64; 3]) {}
 
     fn remove_mob(&self, _id: MobId) {}
+    /// Gives a mob a push, in blocks a tick.
+    fn fling_mob(&self, _id: MobId, _velocity: [f64; 3]) {}
+    /// True if someone has named the mob.
+    fn mob_is_named(&self, _id: MobId) -> bool {
+        false
+    }
 
     /// Sets a mob on a player, unless it is already after someone.
     fn aim_mob(&self, _id: MobId, _at: &PlayerId) {}
@@ -131,7 +333,38 @@ pub trait WorldAccess {
 
     /// Shows a lightning flash that harms nothing.
     async fn strike_lightning(&self, _at: [f64; 3]) {}
+
+    /// True while it rains (or snows) in the world.
+    fn is_raining(&self) -> bool {
+        false
+    }
+
+    /// The height of the highest block in a column that stops rain, if the platform
+    /// knows it. Above it there is only sky.
+    fn top_block_y(&self, _x: i32, _z: i32) -> Option<i32> {
+        None
+    }
+
+    /// Every mob and dropped item in the loaded part of the world. Players are left out.
+    fn creatures(&self) -> Vec<Creature> {
+        Vec::new()
+    }
+
+    /// Hurts a mob by `amount` health points (2 to a heart).
+    async fn hurt_mob(&self, _id: MobId, _amount: f32) {}
 }
+
+/// A mob or a dropped item, as [`WorldAccess::creatures`] lists them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Creature {
+    pub id: MobId,
+    /// The entity type, e.g. `minecraft:zombie`, or `minecraft:item` for a dropped item.
+    pub kind: String,
+    pub at: [f64; 3],
+}
+
+/// The places armour is worn, in the order [`PlayerHandle::armor`] gives them.
+pub const ARMOR_SLOTS: [&str; 4] = ["helmet", "chestplate", "leggings", "boots"];
 
 /// Whoever sent a command or is being talked to: usually an online player, sometimes the
 /// console (Java BentoBox's `User`).
@@ -163,12 +396,13 @@ pub trait PlayerHandle {
     fn send_message(&self, message: &str);
     /// Shows a line above the hotbar for a moment.
     fn send_action_bar(&self, _message: &str) {}
-    /// How many of an item, e.g. `minecraft:stone`, the player carries.
-    async fn count_item(&self, _item: &str) -> u32 {
+    /// How many of the items asked for the player carries.
+    async fn count_item(&self, _wanted: &crate::items::ItemMatch) -> u32 {
         0
     }
-    /// Takes up to `count` of an item from the player. Returns how many were taken.
-    async fn take_item(&self, _item: &str, _count: u32) -> u32 {
+    /// Takes up to `count` of the items asked for from the player. Returns how many were
+    /// taken.
+    async fn take_item(&self, _wanted: &crate::items::ItemMatch, _count: u32) -> u32 {
         0
     }
     /// Gives the player an item. What does not fit is dropped at their feet. The slot is
@@ -195,6 +429,72 @@ pub trait PlayerHandle {
     async fn held_item(&self) -> Option<String> {
         None
     }
+    /// If the player's main hand holds exactly one `from`, puts a `to` there in its
+    /// place: an empty bucket filling. Returns whether it did.
+    async fn swap_held_item(&self, _from: &str, _to: &str) -> bool {
+        false
+    }
+    /// The block the player is looking at, if there is one within `reach` blocks.
+    fn looked_at_block(&self, _reach: f64) -> Option<BlockPos> {
+        None
+    }
+    /// True for a server operator.
+    fn is_op(&self) -> bool {
+        false
+    }
+    /// Whether the player has fallen some way and not landed yet.
+    fn is_falling(&self) -> bool {
+        false
+    }
+    /// The kind of thing the player rides, e.g. `minecraft:oak_boat`, if any.
+    fn vehicle(&self) -> Option<String> {
+        None
+    }
+    /// The item worn in each of [`ARMOR_SLOTS`], e.g. `minecraft:iron_helmet`.
+    async fn armor(&self) -> [Option<String>; 4] {
+        [None, None, None, None]
+    }
+    /// The player's armour points: 20 for a full set of diamond.
+    fn armor_points(&self) -> f64 {
+        0.0
+    }
+    /// Wears each piece of armour the player has on by `amount`, breaking what wears out.
+    async fn wear_armor(&self, _amount: u32) {}
+    /// Hurts the player by `amount` health points (2 to a heart).
+    async fn hurt(&self, _amount: f32) {}
+    /// The player's health points.
+    fn health(&self) -> f32 {
+        20.0
+    }
+    /// Gives the player a status effect, e.g. `minecraft:blindness`, for some seconds.
+    /// `amplifier` 0 is level I.
+    async fn add_effect(&self, _effect: &str, _seconds: u32, _amplifier: u8) {}
+    /// True while the player has the status effect.
+    fn has_effect(&self, _effect: &str) -> bool {
+        false
+    }
+    /// Everything about the player that `parts` names, e.g. to give it back later with
+    /// [`restore_state`](Self::restore_state). An error, naming the reason, if anything
+    /// the player has cannot be saved exactly; nothing about the player changes.
+    async fn save_state(&self, _parts: &StateParts) -> Result<PlayerState, String> {
+        Err("this platform cannot save a player's state".into())
+    }
+    /// The items of a saved state that the server can no longer make.
+    async fn unreadable_items(&self, _state: &PlayerState) -> Vec<Nbt> {
+        Vec::new()
+    }
+    /// Makes the player what `state` says, in all that `parts` names. What the state does
+    /// not have is as for a new player: no items, full health and food, no experience.
+    async fn restore_state(&self, _state: &PlayerState, _parts: &StateParts) {}
+    /// A note kept on the player under a name. The server saves it together with what the
+    /// player carries, so the two always belong together, even after a crash.
+    async fn note(&self, _name: &str) -> Option<String> {
+        None
+    }
+    async fn set_note(&self, _name: &str, _value: &str) {}
+    /// Closes a container the player has open, which puts what they were moving with the
+    /// mouse back.
+    async fn close_container(&self) {}
     /// Where the player is standing.
     fn position(&self) -> [f64; 3];
     /// The name of the world the player is in.
@@ -220,6 +520,12 @@ pub trait Platform: Sized + 'static {
 
     async fn teleport(&self, player: &Self::Player, world: &str, pos: [f64; 3]) -> Result<(), PlatformError>;
 
+    /// Teleports a player and turns them to look a given way: `yaw` and `pitch` in
+    /// degrees, as the game counts them (yaw 0 is south, 90 west; pitch 90 is down).
+    async fn teleport_facing(&self, player: &Self::Player, world: &str, pos: [f64; 3], _yaw: f32, _pitch: f32) -> Result<(), PlatformError> {
+        self.teleport(player, world, pos).await
+    }
+
     /// Writes to the server log, as an error or as information.
     /// Sends a player to where new players arrive on the server.
     async fn send_to_spawn(&self, _player: &Self::Player) -> Result<(), PlatformError> {
@@ -227,6 +533,11 @@ pub trait Platform: Sized + 'static {
     }
 
     fn log(&self, _error: bool, _message: &str) {}
+
+    /// Whether a player can see another, both online: not if that one is hidden from them.
+    fn can_see(&self, _who: &PlayerId, _other: &PlayerId) -> bool {
+        true
+    }
 
     /// Shows a player a dialog. A click on one of its buttons comes back through
     /// [`crate::BentoBox::dialog_click`].
@@ -253,6 +564,11 @@ pub trait Platform: Sized + 'static {
 
     /// Closes the menu a player has open.
     async fn close_panel(&self, _player: &Self::Player) {}
+
+    /// Whether the game has an item of this name. True if the platform cannot tell.
+    async fn item_exists(&self, _item: &str) -> bool {
+        true
+    }
 
     /// Milliseconds since the Unix epoch.
     fn now_ms(&self) -> u64;

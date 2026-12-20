@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use crate::BentoBox;
+use crate::addons::AddonSet;
 use crate::commands::{CommandCall, Fail, RangeChange};
 use crate::gamemode::GameMode;
 use crate::island::Island;
@@ -22,7 +23,7 @@ impl<G: GameMode> BentoBox<G> {
         island.max_team_size.unwrap_or(self.game_mode.settings().max_team_size)
     }
 
-    fn number(text: &str) -> Result<usize, Fail> {
+    pub(crate) fn number(text: &str) -> Result<usize, Fail> {
         text.parse().map_err(|_| Fail::key("general.errors.must-be-positive-number", &[("number", text)]))
     }
 
@@ -51,7 +52,16 @@ impl<G: GameMode> BentoBox<G> {
     /// sender is on.
     pub(crate) fn admin_max_homes<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let (mut island, number) = match call.args {
-            [number] => (self.island_named_or_here(&CommandCall { platform: call.platform, user: call.user, line: call.line.clone(), args: &[] })?, number),
+            [number] => (
+                self.island_named_or_here(&CommandCall {
+                    platform: call.platform,
+                    user: call.user,
+                    line: call.line.clone(),
+                    args: &[],
+                    skips_cooldowns: call.skips_cooldowns,
+                })?,
+                number,
+            ),
             [name, number] => (self.island_of_named(name)?, number),
             _ => return Err(Fail::Usage),
         };
@@ -70,7 +80,7 @@ impl<G: GameMode> BentoBox<G> {
     pub(crate) fn admin_reset_home<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let [name] = call.args else { return Err(Fail::Usage) };
         let mut island = self.island_of_named(name)?;
-        island.homes.remove("");
+        island.remove_home("");
         self.save_island(island)?;
         self.tell(call.user, "commands.admin.resethome.cleared", &[("name", name)]);
         self.tell(call.user, "general.success", &[]);
@@ -83,6 +93,7 @@ impl<G: GameMode> BentoBox<G> {
         let mut island = self.island_of_named(name)?;
         self.ask_confirmation(&call, Some("commands.admin.deletehomes.warning"))?;
         island.homes.retain(|home, _| home.is_empty());
+        island.home_worlds.retain(|home, _| home.is_empty());
         self.save_island(island)?;
         self.tell(call.user, "general.success", &[]);
         Ok(())
@@ -156,7 +167,10 @@ impl<G: GameMode> BentoBox<G> {
             for member in &leaving {
                 island.members.remove(member);
             }
-            self.save_island(island)?;
+            self.save_island(island.clone())?;
+            for member in &leaving {
+                self.addons.on_team_left(self, &island, member);
+            }
             removed += leaving.len();
             changed += 1;
         }
@@ -235,6 +249,7 @@ impl<G: GameMode> BentoBox<G> {
             return Err(Fail::key("commands.admin.register.already-owned", &[]));
         }
         island.owner = Some(target.clone());
+        island.spawn = false;
         island.members.insert(target, RanksManager::OWNER_RANK);
         let at = Self::xyz(island.center);
         self.save_island(island)?;

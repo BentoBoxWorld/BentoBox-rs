@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "adler2"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+
+[[package]]
 name = "anyhow"
 version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -15,6 +21,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cf2bce30dfe09ef0bfaef228b9d414faaf7e563035494d7fe092dba54b300f4"
 dependencies = [
  "critical-section",
+]
+
+[[package]]
+name = "bentobox-acidisland"
+version = "0.1.0"
+dependencies = [
+ "bentobox-core",
+ "bentobox-level",
+ "include_dir",
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "bentobox-bskyblock"
+version = "0.1.0"
+dependencies = [
+ "bentobox-core",
+ "include_dir",
+ "serde",
+ "toml",
 ]
 
 [[package]]
@@ -31,20 +58,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "bentobox-config-derive"
+version = "0.1.0"
+
+[[package]]
 name = "bentobox-core"
 version = "0.1.0"
 dependencies = [
+ "bentobox-config-derive",
  "include_dir",
+ "miniz_oxide",
  "serde",
  "serde_json",
  "serde_yaml_ng",
  "toml",
+ "toml_edit",
+]
+
+[[package]]
+name = "bentobox-invswitcher"
+version = "0.1.0"
+dependencies = [
+ "bentobox-core",
+ "bentobox-oneblock",
+ "serde",
+ "serde_yaml_ng",
 ]
 
 [[package]]
 name = "bentobox-level"
 version = "0.1.0"
 dependencies = [
+ "bentobox-bskyblock",
  "bentobox-core",
  "bentobox-oneblock",
  "include_dir",
@@ -69,8 +114,11 @@ dependencies = [
 name = "bentobox-plugin"
 version = "0.1.0"
 dependencies = [
+ "bentobox-acidisland",
+ "bentobox-bskyblock",
  "bentobox-challenges",
  "bentobox-core",
+ "bentobox-invswitcher",
  "bentobox-level",
  "bentobox-oneblock",
  "bentobox-pumpkin",
@@ -91,6 +139,7 @@ dependencies = [
 name = "bentobox-warps"
 version = "0.1.0"
 dependencies = [
+ "bentobox-bskyblock",
  "bentobox-core",
  "bentobox-level",
  "bentobox-oneblock",
@@ -258,6 +307,15 @@ name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+
+[[package]]
+name = "miniz_oxide"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+dependencies = [
+ "adler2",
+]
 
 [[package]]
 name = "pin-project-lite"

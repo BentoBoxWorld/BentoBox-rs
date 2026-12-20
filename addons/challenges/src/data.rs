@@ -4,21 +4,34 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bentobox_core::ChestItem;
-use bentobox_core::items::{bukkit_item_text, entity_id, material_id};
+use bentobox_core::items::{ItemMatch, bukkit_item_text, entity_id, material_id};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// The team challenges in the shipped `default.json`, which wait until teams can do them.
+const SHIPPED_TEAM_CHALLENGES: [&str; 5] = ["allhandsondeck", "pooledtribute", "synchronizedbuild", "combinedeffort", "rollcallfeast"];
 
 /// What a challenge asks for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Requirements {
-    /// Items the player carries.
-    Inventory { items: Vec<ChestItem>, take: bool },
+    /// Items the player carries, each kind once with how many.
+    Inventory { items: Vec<(ItemMatch, u32)>, take: bool },
     /// Blocks and mobs near the player, as `(id, how many)`.
-    Island { blocks: Vec<(String, u32)>, entities: Vec<(String, u32)>, radius: i32 },
+    Island(Surroundings),
     /// Experience points and island level.
     Other { experience: i32, take_experience: bool, level: i64 },
     /// Statistics by Bukkit name, as `(name, at least)`.
     Statistic { list: Vec<(String, i64)> },
+}
+
+/// What must be near the player, and whether completing the challenge removes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Surroundings {
+    pub blocks: Vec<(String, u32)>,
+    pub entities: Vec<(String, u32)>,
+    pub radius: i32,
+    pub remove_blocks: bool,
+    pub remove_entities: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +65,8 @@ pub struct Challenge {
     pub repeat_reward_commands: Vec<String>,
     /// Milliseconds between completions; 0 for none.
     pub timeout: u64,
+    /// If true, a one-time challenge disappears from the panel once done.
+    pub remove_when_completed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -144,37 +159,55 @@ impl Definitions {
         let root: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
         let mut out = Self::default();
         let mut unread = 0;
-        let mut team = 0;
-        let mut items = |v: &Value, key: &str| -> Vec<ChestItem> {
+        // Nothing here knows about teams yet, and one player could do these alone.
+        let mut team: Vec<String> = Vec::new();
+        let mut read_items = |v: &Value, key: &str| -> Vec<(ChestItem, bool)> {
             let mut list = Vec::new();
             for text in texts(v, key) {
                 match bukkit_item_text(&text) {
                     Some((item, understood)) => {
                         unread += usize::from(!understood);
-                        list.push(item);
+                        list.push((item, understood));
                     }
                     None => unread += 1,
                 }
             }
             list
         };
+        let plain = |items: Vec<(ChestItem, bool)>| items.into_iter().map(|(item, _)| item).collect::<Vec<_>>();
         let icon = |v: &Value| bukkit_item_text(&text(v, "icon")).map_or_else(|| "minecraft:paper".to_string(), |(item, _)| item.item);
         for c in root.get("challengeList").and_then(Value::as_array).into_iter().flatten() {
             let id = text(c, "uniqueId");
+            if flag(c, "teamChallenge") {
+                team.push(id);
+                continue;
+            }
             let parameters = c.get("requirements").and_then(|r| r.get("parameters")).cloned().unwrap_or(Value::Null);
             let p = &parameters;
-            let requirements = match text(c, "challengeType").as_str() {
-                "INVENTORY" => Requirements::Inventory { items: items(p, "requiredItems"), take: flag(p, "takeItems") },
-                "ISLAND" => {
-                    if flag(p, "removeBlocks") || flag(p, "removeEntities") {
-                        out.warnings.push(format!("challenge {id}: removing blocks and entities is not supported yet; they are left"));
+            // Java writes `INVENTORY_TYPE` now, and wrote `INVENTORY` before.
+            let kind = text(c, "challengeType");
+            let requirements = match kind.strip_suffix("_TYPE").unwrap_or(&kind) {
+                "INVENTORY" => {
+                    let ignored: Vec<String> = texts(p, "ignoreMetaData").iter().map(|name| material_id(name)).collect();
+                    // An item with data that is not understood could never be matched by it.
+                    let mut wanted: Vec<(ItemMatch, u32)> = Vec::new();
+                    for (item, understood) in read_items(p, "requiredItems") {
+                        let (count, any_data) = (u32::from(item.count), !understood || ignored.contains(&item.item));
+                        let item = ChestItem { count: 1, ..item };
+                        match wanted.iter_mut().find(|(other, _)| other.any_data == any_data && other.matches(&item, false)) {
+                            Some((_, total)) => *total += count,
+                            None => wanted.push((ItemMatch { item, any_data }, count)),
+                        }
                     }
-                    Requirements::Island {
-                        blocks: counts(p, "requiredBlocks", material_id),
-                        entities: counts(p, "requiredEntities", entity_id),
-                        radius: i32::try_from(number(p, "searchRadius")).unwrap_or(10).max(1),
-                    }
+                    Requirements::Inventory { items: wanted, take: flag(p, "takeItems") }
                 }
+                "ISLAND" => Requirements::Island(Surroundings {
+                    blocks: counts(p, "requiredBlocks", material_id),
+                    entities: counts(p, "requiredEntities", entity_id),
+                    radius: i32::try_from(number(p, "searchRadius")).unwrap_or(10).max(1),
+                    remove_blocks: flag(p, "removeBlocks"),
+                    remove_entities: flag(p, "removeEntities"),
+                }),
                 "OTHER" => Requirements::Other {
                     experience: i32::try_from(number(p, "requiredExperience")).unwrap_or(0),
                     take_experience: flag(p, "takeExperience"),
@@ -189,7 +222,6 @@ impl Definitions {
                     continue;
                 }
             };
-            team += usize::from(flag(c, "teamChallenge"));
             out.challenges.push(Challenge {
                 friendly_name: text(c, "friendlyName"),
                 deployed: flag(c, "deployed"),
@@ -201,17 +233,18 @@ impl Definitions {
                 requirements,
                 permissions: texts(p, "requiredPermissions"),
                 reward_text: text(c, "rewardText"),
-                reward_items: items(c, "rewardItems"),
+                reward_items: plain(read_items(c, "rewardItems")),
                 reward_experience: i32::try_from(number(c, "rewardExperience")).unwrap_or(0),
                 reward_commands: texts(c, "rewardCommands"),
                 repeatable: flag(c, "repeatable"),
                 repeat_reward_text: text(c, "repeatRewardText"),
                 max_times: u32::try_from(number(c, "maxTimes")).unwrap_or(0),
                 repeat_experience_reward: i32::try_from(number(c, "repeatExperienceReward")).unwrap_or(0),
-                repeat_item_reward: items(c, "repeatItemReward"),
+                repeat_item_reward: plain(read_items(c, "repeatItemReward")),
                 repeat_reward_commands: texts(c, "repeatRewardCommands"),
                 timeout: u64::try_from(number(c, "timeout")).unwrap_or(0),
                 id,
+                remove_when_completed: flag(c, "removeWhenCompleted"),
             });
         }
         for l in root.get("challengeLevelList").and_then(Value::as_array).into_iter().flatten() {
@@ -223,14 +256,16 @@ impl Definitions {
                 waiver_amount: number(l, "waiverAmount"),
                 unlock_message: text(l, "unlockMessage"),
                 reward_text: text(l, "rewardText"),
-                reward_items: items(l, "rewardItems"),
+                reward_items: plain(read_items(l, "rewardItems")),
                 reward_experience: i32::try_from(number(l, "rewardExperience")).unwrap_or(0),
                 reward_commands: texts(l, "rewardCommands"),
-                challenges: texts(l, "challenges"),
+                challenges: texts(l, "challenges").into_iter().filter(|id| !team.contains(id)).collect(),
             });
         }
-        if team > 0 {
-            out.warnings.push(format!("{team} team challenges are done by one player: team challenges are not supported yet"));
+        // The shipped ones are in the docs: an admin who has not touched the file is not told.
+        team.retain(|id| !SHIPPED_TEAM_CHALLENGES.contains(&id.as_str()));
+        if !team.is_empty() {
+            out.warnings.push(format!("{} team challenges are left out, as they are not supported yet: {}", team.len(), team.join(", ")));
         }
         if unread > 0 {
             out.warnings.push(format!("{unread} items have extra data that is not applied yet"));
@@ -254,6 +289,13 @@ impl Definitions {
             Some(level) => self.challenges.iter().filter(|c| level.challenges.contains(&c.id)).collect(),
             None => self.challenges.iter().filter(|c| c.level.is_empty()).collect(),
         }
+    }
+
+    /// The level that `challenge` was the last of, if it was: all its challenges are done
+    /// and it has not been completed before.
+    pub fn level_completed_by(&self, challenge: &Challenge, progress: &Progress) -> Option<&Level> {
+        let level = self.level(&challenge.level).filter(|level| !progress.levels_done.contains(&level.id))?;
+        self.challenges_of(&level.id).iter().all(|c| progress.is_done(&c.id)).then_some(level)
     }
 }
 

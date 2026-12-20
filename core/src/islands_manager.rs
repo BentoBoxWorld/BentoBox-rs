@@ -88,7 +88,7 @@ impl IslandsManager {
             Some(last) => grid::next_grid_location(last, spacing),
             None => (settings.start_x, settings.start_z),
         };
-        while self.by_center.contains_key(&(settings.world_name.clone(), at.0, at.1)) {
+        while self.by_center.contains_key(&(settings.world_name.clone(), at.0, at.1)) || settings.in_the_dragons_arena(at.0, at.1) {
             at = grid::next_grid_location(at, spacing);
         }
         let mut island = Island {
@@ -103,9 +103,16 @@ impl IslandsManager {
             name: None,
             created_date: now_ms,
             homes: Default::default(),
+            home_worlds: Default::default(),
             flags: Default::default(),
             max_homes: None,
             max_team_size: None,
+            max_coop_size: None,
+            max_trusted_size: None,
+            spawn: false,
+            spawn_points: Default::default(),
+            bundle: None,
+            built_in: Vec::new(),
         };
         island.members.insert(owner, RanksManager::OWNER_RANK);
         storage::save(&*self.storage, ISLANDS, &island.unique_id, &island)?;

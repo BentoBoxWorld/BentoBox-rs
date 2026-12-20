@@ -99,7 +99,17 @@ struct Fight {
     player_died: bool,
     empty_checks: u32,
     last_attacker: Option<PlayerId>,
+    /// The boss when it was last seen.
+    seen: Option<MobState>,
 }
+
+/// Bosses that the server takes away by itself: piglins and hoglins turn into zombies
+/// outside the nether, and a warden digs itself in when it is calm. They are brought back.
+const TAKEN_AWAY: [&str; 4] = ["piglin", "piglin_brute", "hoglin", "warden"];
+/// What the first three turn into.
+const ZOMBIFIED: [&str; 2] = ["minecraft:zombified_piglin", "minecraft:zoglin"];
+/// Things thrown by mobs that blow up where they land.
+const FIREBALLS: [&str; 4] = ["fireball", "small_fireball", "dragon_fireball", "wither_skull"];
 
 /// The fights going on, by island id.
 #[derive(Default)]
@@ -174,7 +184,7 @@ impl<G: GameMode> BentoBox<G> {
         self.tell_all(&fighters, &spec.start_message, &name);
         let viewers: Vec<PlayerId> = fighters.iter().map(PlayerHandle::id).collect();
         platform.show_bar(&bar_key(&island.unique_id), &spec.boss.name, 1.0, "RED", "SOLID", &viewers).await;
-        Some(Fight { island: island.clone(), spec, boss, minions, name, player_died: false, empty_checks: 0, last_attacker: None })
+        Some(Fight { island: island.clone(), spec, boss, minions, name, player_died: false, empty_checks: 0, last_attacker: None, seen: None })
     }
 
     fn tell_all<U: PlayerHandle>(&self, players: &[U], key: &str, name: &str) {
@@ -197,13 +207,16 @@ impl<G: GameMode> BentoBox<G> {
             // A boss that is gone without dying (its chunk unloaded, say) has left.
             let state = platform.world(&island.world).and_then(|world| world.mob(boss).map(|state| (world, state)));
             let Some((world, state)) = state else {
-                self.retreat(platform, &id).await;
+                if !self.bring_back(platform, &id).await {
+                    self.retreat(platform, &id).await;
+                }
                 continue;
             };
             let fighters = self.fighters(platform, &island);
             let give_up = {
                 let mut bosses = self.bosses.lock().unwrap();
                 let Some(fight) = bosses.fights.get_mut(&id) else { continue };
+                fight.seen = Some(state);
                 fight.empty_checks = if fighters.is_empty() { fight.empty_checks + 1 } else { 0 };
                 fight.empty_checks >= EMPTY_CHECKS
             };
@@ -230,6 +243,31 @@ impl<G: GameMode> BentoBox<G> {
                 world.aim_mob(boss, &nearest.id());
             }
         }
+    }
+
+    /// Puts a boss the server has taken away back where it was, as hurt as it was. False
+    /// if the boss is not of that kind, or nobody is there to fight it.
+    async fn bring_back<P: Platform>(self: &Arc<Self>, platform: &P, id: &str) -> bool {
+        let fight = self.bosses.lock().unwrap().fights.get(id).map(|f| (f.island.clone(), f.spec.boss.clone(), f.boss, f.seen));
+        let Some((island, spec, gone, Some(seen))) = fight else { return false };
+        let chunk = ((seen.pos[0].floor() as i32) >> 4, (seen.pos[2].floor() as i32) >> 4);
+        let Some(world) = platform.world(&island.world).filter(|world| world.chunks_loaded(chunk, chunk)) else { return false };
+        if !TAKEN_AWAY.contains(&spec.kind.trim_start_matches("minecraft:")) || self.fighters(platform, &island).is_empty() {
+            return false;
+        }
+        let Some(boss) = world.spawn_mob(seen.pos, &spec, true).await else { return false };
+        world.set_mob_health(boss, seen.health);
+        let (min, max) = (seen.pos.map(|n| n - 4.0), seen.pos.map(|n| n + 4.0));
+        if let Some(zombie) = world.find_entities_in(min, max, &ZOMBIFIED).into_iter().next() {
+            world.remove_mob(zombie.id);
+        }
+        let mut bosses = self.bosses.lock().unwrap();
+        match bosses.fights.get_mut(id).filter(|fight| fight.boss == gone) {
+            Some(fight) => fight.boss = boss,
+            // The fight ended in the meantime.
+            None => world.remove_mob(boss),
+        }
+        true
     }
 
     async fn recall<P: Platform>(self: &Arc<Self>, platform: &P, world_name: &str, boss: MobId, home: [f64; 3]) {
@@ -278,6 +316,21 @@ impl<G: GameMode> BentoBox<G> {
     /// True if the mob is the boss of a fight.
     pub fn is_boss(&self, mob: MobId) -> bool {
         self.bosses.lock().unwrap().fights.values().any(|f| f.boss == mob)
+    }
+
+    /// True if the mob is part of a fight: the boss or one that came with it. Such mobs
+    /// must not change blocks, blow them up or burn in daylight.
+    pub fn is_fight_mob(&self, mob: MobId) -> bool {
+        self.bosses.lock().unwrap().fights.values().any(|f| f.boss == mob || f.minions.contains(&mob))
+    }
+
+    /// True if an explosion belongs to a fight, so that it may hurt players but not the
+    /// island. The server does not say who threw a fireball: while a fight is on, every
+    /// fireball on its island counts.
+    pub fn is_fight_blast(&self, world: &str, mob: MobId, kind: &str, at: [f64; 3]) -> bool {
+        let thrown = FIREBALLS.contains(&kind.trim_start_matches("minecraft:"));
+        let on = |f: &Fight| f.island.world == world && f.island.on_island(at[0].floor() as i32, at[2].floor() as i32);
+        self.is_fight_mob(mob) || (thrown && self.bosses.lock().unwrap().fights.values().any(on))
     }
 
     /// Call when something is about to hurt a mob. True if it must not: only players can

@@ -1,0 +1,16 @@
+[package]
+name = "bentobox-invswitcher"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "InvSwitcher addon for BentoBox-rs: a separate inventory, health, experience and so on for each game"
+
+[dependencies]
+bentobox-core.workspace = true
+serde.workspace = true
+serde_yaml_ng.workspace = true
+
+[dev-dependencies]
+bentobox-core = { workspace = true, features = ["testing"] }
+bentobox-oneblock.workspace = true

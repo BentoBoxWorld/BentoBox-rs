@@ -11,7 +11,17 @@ publish = false
 [workspace]
 
 [dependencies]
-# Azalea speaks one Minecraft version at a time. This commit is Minecraft 26.4
-# (protocol 778), which is what Pumpkin 0.3.0 takes. Move it when Pumpkin moves.
-azalea = { git = "https://github.com/azalea-rs/azalea", rev = "43d78881f5" }
+serde_json = "1"
+# Azalea speaks one Minecraft version at a time. This commit is Minecraft 26.4.1
+# (protocol 779), which is what Pumpkin's nightly takes. Move it when Pumpkin moves.
+azalea = { git = "https://github.com/azalea-rs/azalea", rev = "e19aff6f7d" }
 tokio = { version = "1", features = ["full"] }
+
+# Without this the bots cannot keep up with the game on a small machine, such as the ones
+# GitHub runs the tests on, and fail at things a player would manage.
+[profile.dev]
+opt-level = 1
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 2

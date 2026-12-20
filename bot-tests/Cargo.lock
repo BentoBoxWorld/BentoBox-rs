@@ -170,8 +170,8 @@ dependencies = [
 
 [[package]]
 name = "azalea"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-auth",
  "azalea-block",
@@ -209,8 +209,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-auth"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-buf",
  "azalea-codec",
@@ -230,8 +230,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-block"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-block-macros",
  "azalea-buf",
@@ -240,8 +240,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-block-macros"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -250,8 +250,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-brigadier"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-buf",
  "azalea-chat",
@@ -260,8 +260,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-buf"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-buf-macros",
  "azalea-codec",
@@ -277,8 +277,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-buf-macros"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -287,8 +287,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-chat"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-buf",
  "azalea-codec",
@@ -301,8 +301,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-client"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "async-compat",
  "azalea-auth",
@@ -340,8 +340,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-codec"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-codec-macros",
  "indexmap",
@@ -355,8 +355,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-codec-macros"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -365,8 +365,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-core"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-buf",
  "azalea-codec",
@@ -383,8 +383,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-crypto"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "aes",
  "azalea-buf",
@@ -404,8 +404,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-entity"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-block",
  "azalea-buf",
@@ -426,8 +426,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-inventory"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-auth",
  "azalea-buf",
@@ -446,8 +446,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-inventory-macros"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -456,8 +456,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-language"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "compact_str",
  "serde_json",
@@ -465,8 +465,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-physics"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-block",
  "azalea-core",
@@ -483,8 +483,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-physics-collision"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-block",
  "azalea-core",
@@ -493,8 +493,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-protocol"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-auth",
  "azalea-block",
@@ -532,8 +532,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-protocol-macros"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -542,8 +542,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-registry"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-auth",
  "azalea-block",
@@ -555,6 +555,7 @@ dependencies = [
  "azalea-registry-macros",
  "crc32c",
  "indexmap",
+ "parking_lot 0.13.0",
  "serde_json",
  "simd-json",
  "simdnbt",
@@ -565,8 +566,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-registry-builtin"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-buf",
  "azalea-codec",
@@ -576,8 +577,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-registry-macros"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -585,8 +586,8 @@ dependencies = [
 
 [[package]]
 name = "azalea-world"
-version = "0.17.0+mc26.4"
-source = "git+https://github.com/azalea-rs/azalea?rev=43d78881f5#43d78881f503cf7dc35f0371c615ae76611be950"
+version = "0.17.0+mc26.4.1"
+source = "git+https://github.com/azalea-rs/azalea?rev=e19aff6f7d#e19aff6f7df4f2fe6a1de25383747095f006f85f"
 dependencies = [
  "azalea-block",
  "azalea-buf",
@@ -630,6 +631,7 @@ name = "bentobox-bot-tests"
 version = "0.1.0"
 dependencies = [
  "azalea",
+ "serde_json",
  "tokio",
 ]
 

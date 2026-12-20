@@ -2,8 +2,8 @@ name: Build
 
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
+    branches: [develop, main]
+    tags: ["[0-9]+.[0-9]+.[0-9]+"]
   pull_request:
   workflow_dispatch:
 
@@ -40,6 +40,10 @@ jobs:
             features: ""
           - name: bentobox-oneblock
             features: "--no-default-features --features oneblock"
+          - name: bentobox-bskyblock
+            features: "--no-default-features --features bskyblock"
+          - name: bentobox-acidisland
+            features: "--no-default-features --features acidisland"
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Install Rust (from rust-toolchain.toml)
@@ -88,7 +92,7 @@ jobs:
 
   release:
     name: Attach to GitHub release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -101,4 +105,3 @@ jobs:
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: dist/*.wasm
-          generate_release_notes: true

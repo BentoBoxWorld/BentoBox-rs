@@ -1,0 +1,16 @@
+[package]
+name = "bentobox-bskyblock"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "BSkyBlock game mode for BentoBox-rs"
+
+[dependencies]
+bentobox-core.workspace = true
+serde.workspace = true
+include_dir.workspace = true
+
+[dev-dependencies]
+bentobox-core = { workspace = true, features = ["testing"] }
+toml.workspace = true

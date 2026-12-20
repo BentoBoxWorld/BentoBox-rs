@@ -3,15 +3,94 @@ use std::sync::Arc;
 use crate::testing::*;
 use crate::*;
 
+/// An addon that brings flags.
+struct FlagAddon;
+
+static PLACE_THING: OwnFlag = OwnFlag {
+    ranks: (RanksManager::MEMBER_RANK, RanksManager::OWNER_RANK),
+    ..OwnFlag::protection("PLACE_THING", "minecraft:oak_sign", RanksManager::MEMBER_RANK)
+};
+static THING_SOUNDS: OwnFlag = OwnFlag::setting("THING_SOUNDS", "minecraft:bell", true);
+static THINGS_ANYWHERE: OwnFlag = OwnFlag::world_setting("THINGS_ANYWHERE", "minecraft:grass_block", false);
+static NOT_HERE: OwnFlag = OwnFlag { game_modes: &["SomethingElse"], ..OwnFlag::setting("NOT_HERE", "minecraft:stone", true) };
+
+impl Addon for FlagAddon {
+    const NAME: &'static str = "Things";
+
+    fn load<G: GameMode>(_env: &Env, _game_mode: &G) -> Result<Self, String> {
+        Ok(Self)
+    }
+    fn flags(&self) -> Vec<&'static OwnFlag> {
+        vec![&PLACE_THING, &THING_SOUNDS, &THINGS_ANYWHERE, &NOT_HERE]
+    }
+    fn locales(&self) -> Vec<(&'static str, &'static str)> {
+        vec![(
+            "en-US",
+            "protection:\n  flags:\n    PLACE_THING:\n      name: Place things\n      description: Who may place things\n      hint: No placing things\n",
+        )]
+    }
+}
+
+/// [`TestMode`] with [`FlagAddon`].
+struct ModeWithAddon(WorldSettings);
+
+impl GameMode for ModeWithAddon {
+    type Addons = (FlagAddon,);
+
+    const NAME: &'static str = "Test";
+
+    fn settings(&self) -> &WorldSettings {
+        &self.0
+    }
+    fn load(_env: &Env) -> Result<Self, String> {
+        let default_island_flags = [("PLACE_THING".to_string(), RanksManager::OWNER_RANK)].into();
+        Ok(Self(WorldSettings { world_name: "test_world".into(), default_island_flags, ..Default::default() }))
+    }
+    async fn create_island<W: WorldAccess>(&self, world: &W, island: &Island) -> Result<(), PlatformError> {
+        world.set_block(island.center, "minecraft:bedrock").await
+    }
+}
+
+#[test]
+fn addons_bring_flags_that_work_like_the_others() {
+    let bb: Arc<BentoBox<ModeWithAddon>> = Arc::new(BentoBox::load(&env(Arc::new(MemoryStorage::default()))).unwrap());
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let alice = platform.join("alice");
+    run(&bb, &platform, &alice, &[]);
+    platform.run_ticks();
+    let island = || bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();
+
+    // Those for this game mode are found, in any case; those for others are not.
+    let place = bb.flag("place_thing").unwrap();
+    assert_eq!((place, place.kind(), place.rank_range()), (Flag::Own(&PLACE_THING), FlagKind::Protection, (500, 1000)));
+    assert!(bb.flag("NOT_HERE").is_none() && bb.flag("BREAK_BLOCKS").is_some());
+    // The config's value for new islands wins over the addon's.
+    assert_eq!(bb.flag_value(&island(), place), RanksManager::OWNER_RANK);
+    assert!(bb.setting_on(&island(), Flag::Own(&THING_SOUNDS)) && !bb.world_flag(Flag::Own(&THINGS_ANYWHERE)));
+    // It guards things, and refuses with the addon's own hint.
+    let c = island().center;
+    let refused = block_on(bb.check("test_world", c, &PlayerId("bob".into()), "en-US", &async |_| false, place)).unwrap_err();
+    assert!(text::to_plain(&refused).contains("No placing things"), "{refused}");
+    assert!(block_on(bb.check("test_world", c, &alice.id(), "en-US", &async |_| false, place)).is_ok());
+
+    // In the settings panel a click changes it, within the ranks it allows.
+    run(&bb, &platform, &alice, &["settings"]);
+    let shown = || platform.panels.borrow()[&alice.id()].clone();
+    let button = || shown().items.into_iter().find(|i| i.id == "PLACE_THING").unwrap();
+    assert_eq!((text::to_plain(&button().name), button().icon), ("Place things".to_string(), "minecraft:oak_sign".to_string()));
+    assert!(bb.panel_click(&platform, &alice.id(), button().slot, Click::Left));
+    platform.run_ticks();
+    assert_eq!(bb.flag_value(&island(), place), RanksManager::MEMBER_RANK, "round from the highest to the lowest it allows");
+}
+
 /// A game mode that puts one bedrock block at the island centre.
 struct TestMode(WorldSettings);
 
 impl GameMode for TestMode {
     type Addons = ();
 
-    fn name(&self) -> &str {
-        "Test"
-    }
+    const NAME: &'static str = "Test";
+
     fn settings(&self) -> &WorldSettings {
         &self.0
     }
@@ -38,7 +117,7 @@ impl GameMode for TestMode {
 }
 
 fn env(storage: Arc<MemoryStorage>) -> Env {
-    Env { data_dir: "unused".into(), storage, minecraft_version: "26.4".into() }
+    Env { data_dir: "unused".into(), storage, minecraft_version: "26.4".into(), blocks: Default::default() }
 }
 
 #[test]
@@ -217,20 +296,20 @@ fn protection_follows_rank_flag_and_area() {
     let on = BlockPos::new(5, 120, -5);
     let w = "test_world";
 
-    assert_eq!(bb.check(w, on, &alice, "en_us", false, Flag::BreakBlocks), Ok(()));
-    let refused = bb.check(w, on, &bob, "en_us", false, Flag::BreakBlocks).unwrap_err();
+    assert_eq!(block_on(bb.check(w, on, &alice, "en_us", &async |_| false, Flag::BreakBlocks)), Ok(()));
+    let refused = block_on(bb.check(w, on, &bob, "en_us", &async |_| false, Flag::BreakBlocks)).unwrap_err();
     assert_eq!(refused, "<red>Island protected: Block breaking disabled.</red>");
     // Visitors may use crafting tables by default; operators may do anything.
-    assert_eq!(bb.check(w, on, &bob, "en_us", false, Flag::CraftingTable), Ok(()));
-    assert_eq!(bb.check(w, on, &bob, "en_us", true, Flag::BreakBlocks), Ok(()));
+    assert_eq!(block_on(bb.check(w, on, &bob, "en_us", &async |_| false, Flag::CraftingTable)), Ok(()));
+    assert_eq!(block_on(bb.check(w, on, &bob, "en_us", &async |_| true, Flag::BreakBlocks)), Ok(()));
     // Other worlds are not our business.
-    assert_eq!(bb.check("world", on, &bob, "en_us", false, Flag::BreakBlocks), Ok(()));
+    assert_eq!(block_on(bb.check("world", on, &bob, "en_us", &async |_| false, Flag::BreakBlocks)), Ok(()));
 
     // Outside the protected area nobody builds, not even the owner; nor where no island is.
     let range = bb.game_mode.settings().protection_range;
-    assert_eq!(bb.check(w, BlockPos::new(range, 120, 0), &alice, "en_us", false, Flag::PlaceBlocks), Ok(()));
-    assert!(bb.check(w, BlockPos::new(range + 1, 120, 0), &alice, "en_us", false, Flag::PlaceBlocks).is_err());
-    assert!(bb.check(w, BlockPos::new(5000, 120, 0), &alice, "en_us", false, Flag::PlaceBlocks).is_err());
+    assert_eq!(block_on(bb.check(w, BlockPos::new(range, 120, 0), &alice, "en_us", &async |_| false, Flag::PlaceBlocks)), Ok(()));
+    assert!(block_on(bb.check(w, BlockPos::new(range + 1, 120, 0), &alice, "en_us", &async |_| false, Flag::PlaceBlocks)).is_err());
+    assert!(block_on(bb.check(w, BlockPos::new(5000, 120, 0), &alice, "en_us", &async |_| false, Flag::PlaceBlocks)).is_err());
 
     // A trusted player and an island-specific flag setting.
     {
@@ -240,8 +319,8 @@ fn protection_follows_rank_flag_and_area() {
         island.flags.insert(Flag::Door.id().into(), RanksManager::TRUSTED_RANK);
         islands.save(island).unwrap();
     }
-    assert_eq!(bb.check(w, on, &bob, "en_us", false, Flag::Door), Ok(()));
-    assert!(bb.check(w, on, &bob, "en_us", false, Flag::BreakBlocks).is_err());
+    assert_eq!(block_on(bb.check(w, on, &bob, "en_us", &async |_| false, Flag::Door)), Ok(()));
+    assert!(block_on(bb.check(w, on, &bob, "en_us", &async |_| false, Flag::BreakBlocks)).is_err());
 }
 
 #[test]
@@ -304,7 +383,7 @@ fn two_islands() -> (Arc<BentoBox<TestMode>>, FakePlatform, FakePlayer, FakePlay
 }
 
 /// Runs a player command and returns the last thing the player was told.
-fn run(bb: &Arc<BentoBox<TestMode>>, platform: &FakePlatform, player: &FakePlayer, args: &[&str]) -> String {
+fn run<G: GameMode>(bb: &Arc<BentoBox<G>>, platform: &FakePlatform, player: &FakePlayer, args: &[&str]) -> String {
     block_on(bb.command(platform, player, Root::Player, args));
     platform.run_ticks();
     player.last_message()
@@ -326,6 +405,8 @@ fn admin(bb: &Arc<BentoBox<TestMode>>, platform: &FakePlatform, player: &FakePla
 #[test]
 fn sethome_moves_where_go_takes_you_and_only_works_on_your_island() {
     let (bb, platform, alice, bob, _) = two_islands();
+    let floor = |x: i32, y: i32, z: i32| platform.world.as_ref().unwrap().blocks.borrow_mut().insert(BlockPos::new(x, y, z), "minecraft:stone".into());
+    floor(10, 129, -4);
     *alice.at.borrow_mut() = Some(("test_world".into(), [10.5, 130.0, -3.5]));
     assert!(run(&bb, &platform, &alice, &["sethome"]).contains("home has been set"));
     *alice.at.borrow_mut() = None;
@@ -340,7 +421,11 @@ fn sethome_moves_where_go_takes_you_and_only_works_on_your_island() {
 #[test]
 fn homes_can_be_named_up_to_the_limit_gone_to_listed_and_deleted() {
     let (bb, platform, alice, _bob, _) = two_islands();
-    let stand = |x: f64| *alice.at.borrow_mut() = Some(("test_world".into(), [x, 130.0, 0.5]));
+    let stand = |x: f64| {
+        let floor = BlockPos::new(x as i32, 129, 0);
+        platform.world.as_ref().unwrap().blocks.borrow_mut().insert(floor, "minecraft:stone".into());
+        *alice.at.borrow_mut() = Some(("test_world".into(), [x, 130.0, 0.5]));
+    };
     let at = || alice.at.borrow().clone().unwrap().1[0];
     stand(5.5);
     let heard = said(&bb, &platform, &alice, &["sethome", "farm"]);
@@ -400,12 +485,13 @@ fn help_lists_only_what_the_sender_may_use() {
     }
     // Admin commands need the permission; the console has it.
     assert!(admin(&bb, &platform, &alice, &["info", "alice"]).contains("don't have the permission"));
-    assert!(admin(&bb, &platform, &alice, &["info", "alice"]).contains("test.admin.info"));
+    assert!(admin(&bb, &platform, &alice, &["info", "alice"]).contains("test.mod.info"));
 }
 
 #[test]
 fn confirmable_commands_run_when_repeated_in_time() {
     let (bb, platform, alice, _bob, _) = two_islands();
+    platform.advance(RESET_WAIT_MS);
     assert!(run(&bb, &platform, &alice, &["reset"]).contains("Type command again within 10s"));
     assert_eq!(bb.islands.lock().unwrap().island_of("Test", &PlayerId("alice".into())).unwrap().center.x, 0);
     // Extra words make it a different command, which confirms nothing.
@@ -426,6 +512,7 @@ fn reset_gives_a_new_island_elsewhere_and_takes_the_team_with_it() {
 
     // The old island's chunk is loaded when the command runs, so its block can be cleared.
     world.loaded.borrow_mut().push((0, 0));
+    platform.advance(RESET_WAIT_MS);
     run(&bb, &platform, &alice, &["reset"]);
     world.loaded.borrow_mut().push((0, 0));
     run(&bb, &platform, &alice, &["reset"]);
@@ -449,6 +536,7 @@ fn only_the_first_island_ever_sets_the_time() {
     assert!(islands.is_first_ever(&first));
     assert!(!islands.is_first_ever(&second));
     drop(islands);
+    platform.advance(RESET_WAIT_MS);
     run(&bb, &platform, &alice, &["reset"]);
     run(&bb, &platform, &alice, &["reset"]);
     let islands = bb.islands.lock().unwrap();
@@ -475,7 +563,7 @@ fn a_team_forms_by_invitation_and_members_can_leave_or_be_kicked() {
     assert_eq!(bb.islands.lock().unwrap().len(), 1);
     assert_eq!(bob.at.borrow().as_ref().unwrap().1, [0.5, 121.0, 0.5], "bob is taken to the team island");
     assert!(alice.last_message().contains("bob joined your island"));
-    assert_eq!(bb.check("test_world", BlockPos::new(1, 120, 1), &bob_id, "en_us", false, Flag::BreakBlocks), Ok(()));
+    assert_eq!(block_on(bb.check("test_world", BlockPos::new(1, 120, 1), &bob_id, "en_us", &async |_| false, Flag::BreakBlocks)), Ok(()));
 
     // Team rules.
     run(&bb, &platform, &alice, &["team"]);
@@ -489,7 +577,7 @@ fn a_team_forms_by_invitation_and_members_can_leave_or_be_kicked() {
     platform.online.borrow_mut().retain(|p| p.id != "bob");
     run(&bb, &platform, &alice, &["team", "kick", "BOB"]);
     assert!(run(&bb, &platform, &alice, &["team", "kick", "BOB"]).contains("bob has been kicked"));
-    assert!(bb.check("test_world", BlockPos::new(1, 120, 1), &bob_id, "en_us", false, Flag::BreakBlocks).is_err());
+    assert!(block_on(bb.check("test_world", BlockPos::new(1, 120, 1), &bob_id, "en_us", &async |_| false, Flag::BreakBlocks)).is_err());
     assert!(bb.islands.lock().unwrap().island_of("Test", &bob_id).is_none());
 }
 
@@ -528,7 +616,7 @@ fn admins_can_inspect_resize_and_delete_islands_from_the_console() {
     assert!(admin(&bb, &platform, &console, &["setrange", "bob", "ten"]).contains("not a valid positive number"));
     assert!(admin(&bb, &platform, &console, &["setrange", "bob", "10"]).contains("range updated to 10"));
     let bob_id = PlayerId("bob".into());
-    assert!(bb.check("test_world", BlockPos::new(11, 120, 800), &bob_id, "en_us", false, Flag::PlaceBlocks).is_err());
+    assert!(block_on(bb.check("test_world", BlockPos::new(11, 120, 800), &bob_id, "en_us", &async |_| false, Flag::PlaceBlocks)).is_err());
 
     assert!(admin(&bb, &platform, &console, &["delete", "bob"]).contains("Type command again"));
     assert!(admin(&bb, &platform, &console, &["delete", "bob"]).contains("Island at 0,120,800 has been successfully deleted"));
@@ -828,7 +916,7 @@ fn the_settings_panel_shows_each_flag_and_a_click_changes_its_rank() {
     assert_eq!((at(7).icon.as_str(), text::to_plain(&at(7).name), at(7).id.as_str()), ("minecraft:iron_ingot", "Basic Settings".to_string(), "mode"));
     assert!(text::to_plain(at(7).lore.last().unwrap()).contains("Click to switch to the Advanced Settings"), "{:?}", at(7).lore);
     // Basic mode shows the basic flags, on one page.
-    let listed = || shown().items.iter().filter(|i| i.slot >= 9 && Flag::by_id(&i.id).is_some()).count();
+    let listed = || shown().items.iter().filter(|i| i.slot >= 9 && bb.flag(&i.id).is_some()).count();
     let of_mode = |mode: Mode| Flag::ALL.iter().filter(|f| f.kind() == FlagKind::Protection && f.mode() <= mode).count();
     assert_eq!(listed(), of_mode(Mode::Basic));
     assert!([46, 52].iter().all(|slot| at(*slot).id.is_empty() && at(*slot).icon.ends_with("glass_pane")));
@@ -853,7 +941,7 @@ fn the_settings_panel_shows_each_flag_and_a_click_changes_its_rank() {
     assert_eq!(rank(), Some(RanksManager::TRUSTED_RANK));
     // The flag now lets a trusted player break blocks.
     run(&bb, &platform, &alice, &["team", "trust", "bob"]);
-    assert!(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", false, Flag::BreakBlocks).is_ok());
+    assert!(block_on(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", &async |_| false, Flag::BreakBlocks)).is_ok());
 
     // Only the owner changes settings: Bob looking at Alice's panel cannot.
     let panel = shown();
@@ -924,7 +1012,10 @@ fn banned_and_expelled_players_are_sent_off_the_island() {
     platform.run_ticks();
     assert!(bob.heard().contains("You are banned from this island!"));
     assert!(at_home(&bob));
-    assert!(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", false, Flag::CraftingTable).is_err(), "not even what visitors may do");
+    assert!(
+        block_on(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", &async |_| false, Flag::CraftingTable)).is_err(),
+        "not even what visitors may do"
+    );
     // The team list does not show the banned.
     run(&bb, &platform, &alice, &["team"]);
     assert!(!alice.heard().contains("Banned"), "{}", alice.heard());
@@ -1081,7 +1172,7 @@ my_panel:
     let mut bb = Arc::try_unwrap(bentobox(Arc::new(MemoryStorage::default()))).ok().unwrap();
     let mut templates = Templates::default();
     templates.add(None, &[("my_panel", yaml)]);
-    bb.templates = templates;
+    bb.templates = crate::Reloadable::new(templates);
     let panel = bb.build_panel("my_panel", "mine", "ctx", "en_us", &[("page", "1")], |button, nth| match button.kind().as_str() {
         "THING" => (nth == 0).then(|| Button::new("minecraft:apple", "Apple").describe("Tasty").id("apple")),
         "SPECIAL" => Some(Button::new("minecraft:stone", "ignored").var("price", "5").id("buy")),
@@ -1121,7 +1212,7 @@ fn json_file_storage_round_trips_and_rejects_bad_keys() {
 fn every_shipped_language_loads_and_players_hear_their_own() {
     let (bb, platform, alice, _bob, _) = two_islands();
     let languages = bb.locales.languages();
-    assert!(languages.len() >= 20 && languages.contains(&"en-US") && languages.contains(&"fr"), "{languages:?}");
+    assert!(languages.len() >= 20 && languages.iter().any(|l| l == "en-US") && languages.iter().any(|l| l == "fr"), "{languages:?}");
     assert_eq!(bb.tr("en_us", "no.such.key", &[]), "no.such.key");
     assert_eq!(text::to_plain(&bb.tr("en_us", "general.errors.no-island", &[])), "You do not have an island!");
 
@@ -1138,8 +1229,8 @@ fn every_shipped_language_loads_and_players_hear_their_own() {
     let known_bad = ["pt"];
     let mut bad = Vec::new();
     for language in languages {
-        let hint = bb.tr(language, "protection.flags.BREAK_BLOCKS.hint", &[]);
-        let message = text::to_plain(&bb.tr(language, "protection.protected", &[("description", &hint)]));
+        let hint = bb.tr(&language, "protection.flags.BREAK_BLOCKS.hint", &[]);
+        let message = text::to_plain(&bb.tr(&language, "protection.protected", &[("description", &hint)]));
         if message.contains('[') || message.contains('<') || message.is_empty() {
             bad.push(language);
         }
@@ -1157,7 +1248,7 @@ fn the_settings_panel_has_modes_tabs_and_settings() {
         assert!(bb.panel_click(&platform, &alice.id(), slot, click));
         platform.run_ticks();
     };
-    let listed = || shown().items.iter().filter(|i| i.slot >= 9 && Flag::by_id(&i.id).is_some()).count();
+    let listed = || shown().items.iter().filter(|i| i.slot >= 9 && bb.flag(&i.id).is_some()).count();
     let has = |id: &str| shown().items.iter().any(|i| i.id == id);
     let protection = |mode: Mode| Flag::ALL.iter().filter(|f| f.kind() == FlagKind::Protection && f.mode() <= mode).count();
 
@@ -1184,28 +1275,232 @@ fn the_settings_panel_has_modes_tabs_and_settings() {
     assert!(lore().ends_with("Click to toggle.||Current setting: Disabled"), "{}", lore());
     // Fighting is off until the island turns it on, and everyone there is told.
     let on = BlockPos::new(1, 121, 0);
-    assert_eq!(bb.check_hurt("test_world", on, &bob.id(), "en_us", true, "minecraft:player").unwrap_err(), "<red>PVP disabled in the Overworld</red>");
+    assert_eq!(
+        block_on(bb.check_hurt("test_world", on, &bob.id(), "en_us", &async |_| true, "minecraft:player")).unwrap_err(),
+        "<red>PVP disabled in the Overworld</red>"
+    );
     *bob.at.borrow_mut() = Some(("test_world".into(), [3.5, 121.0, 0.5]));
     click("PVP_OVERWORLD", Click::Left);
     assert!(lore().ends_with("Current setting: Active"), "{}", lore());
     assert!(bob.heard().contains("The PVP in the Overworld has been enabled."), "{}", bob.heard());
-    assert_eq!(bb.check_hurt("test_world", on, &bob.id(), "en_us", false, "player"), Ok(()));
-    assert_eq!(bb.check_hurt("world", on, &bob.id(), "en_us", false, "player"), Ok(()), "other worlds are not our business");
+    assert_eq!(block_on(bb.check_hurt("test_world", on, &bob.id(), "en_us", &async |_| false, "player")), Ok(()));
+    assert_eq!(block_on(bb.check_hurt("world", on, &bob.id(), "en_us", &async |_| false, "player")), Ok(()), "other worlds are not our business");
     // It cannot be turned straight off again.
     click("PVP_OVERWORLD", Click::Left);
     assert_eq!(alice.last_message(), "Setting is on cooldown");
-    assert!(bb.check_hurt("test_world", on, &bob.id(), "en_us", false, "player").is_ok());
+    assert!(block_on(bb.check_hurt("test_world", on, &bob.id(), "en_us", &async |_| false, "player")).is_ok());
 
     // Mobs: visitors may fight monsters, and animals and villagers are the team's.
-    assert_eq!(bb.check_hurt("test_world", on, &bob.id(), "en_us", false, "minecraft:zombie"), Ok(()));
-    assert!(bb.check_hurt("test_world", on, &bob.id(), "en_us", false, "minecraft:cow").unwrap_err().contains("Island protected"));
-    assert_eq!(bb.check_hurt("test_world", on, &alice.id(), "en_us", false, "minecraft:cow"), Ok(()));
-    assert_eq!(bb.check_hurt("test_world", on, &bob.id(), "en_us", true, "minecraft:villager"), Ok(()), "operators may");
-    assert_eq!(bb.check("test_world", on, &bob.id(), "en_us", false, Flag::ItemDrop), Ok(()));
+    assert_eq!(block_on(bb.check_hurt("test_world", on, &bob.id(), "en_us", &async |_| false, "minecraft:zombie")), Ok(()));
+    assert!(block_on(bb.check_hurt("test_world", on, &bob.id(), "en_us", &async |_| false, "minecraft:cow")).unwrap_err().contains("Island protected"));
+    assert_eq!(block_on(bb.check_hurt("test_world", on, &alice.id(), "en_us", &async |_| false, "minecraft:cow")), Ok(()));
+    assert_eq!(block_on(bb.check_hurt("test_world", on, &bob.id(), "en_us", &async |_| true, "minecraft:villager")), Ok(()), "operators may");
+    assert_eq!(block_on(bb.check("test_world", on, &bob.id(), "en_us", &async |_| false, Flag::ItemDrop)), Ok(()));
 
     // The reset button puts everything back.
     click("reset", Click::Left);
     assert!(bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().flags.is_empty());
+}
+
+#[test]
+fn things_on_an_island_are_for_its_team() {
+    let (bb, _, alice, bob, _) = two_islands();
+    let at = BlockPos::new(3, 120, 0);
+    let all = |player: &FakePlayer, flags: &[Flag]| block_on(bb.check_all("test_world", at, &player.id(), "en_us", &async |_| false, flags.iter().copied()));
+    for used in ["item_frame", "minecraft:armor_stand", "chest_minecart", "furnace_minecart"] {
+        assert!(all(&bob, Flag::for_use_of_entity(used, false)).is_err(), "{used}");
+        assert_eq!(all(&alice, Flag::for_use_of_entity(used, false)), Ok(()), "{used}");
+    }
+    assert_eq!(all(&bob, Flag::for_use_of_entity("villager", false)), Ok(()), "visitors may trade, as in Java's config");
+    assert_eq!(all(&bob, Flag::for_use_of_entity("oak_chest_boat", false)), Ok(()), "a ride");
+    assert!(all(&bob, Flag::for_use_of_entity("oak_chest_boat", true)).is_err(), "its chest");
+    for broken in ["glow_item_frame", "painting", "end_crystal", "tnt_minecart", "cherry_boat"] {
+        assert!(block_on(bb.check_hurt("test_world", at, &bob.id(), "en_us", &async |_| false, broken)).is_err(), "{broken}");
+    }
+    for (item, block) in
+        [("flint_and_steel", "stone"), ("fire_charge", "tnt"), ("end_crystal", "obsidian"), ("minecart", "powered_rail"), ("bone_meal", "dirt")]
+            .into_iter()
+            .chain([("carrot", "farmland"), ("lava_bucket", "cauldron"), ("bucket", "water_cauldron"), ("glass_bottle", "water_cauldron")])
+    {
+        assert!(all(&bob, Flag::for_item_used_on(item, block)).is_err(), "{item} on {block}");
+    }
+    assert!(Flag::for_item_used_on("minecart", "stone").is_empty() && Flag::for_item_used_on("bread", "stone").is_empty());
+    assert!(Flag::for_item_used_on("carrot", "grass_block").is_empty(), "to eat");
+    assert_eq!((Flag::for_arrow_in("minecraft:oak_button"), Flag::for_arrow_in("stone_button")), (Some(Flag::Button), None));
+    // Off the islands, items may be picked up and nothing may be lit.
+    let sea = BlockPos::new(5000, 120, 0);
+    assert_eq!(block_on(bb.check("test_world", sea, &bob.id(), "en_us", &async |_| false, Flag::ItemPickup)), Ok(()));
+    assert!(block_on(bb.check("test_world", sea, &bob.id(), "en_us", &async |_| false, Flag::FlintAndSteel)).is_err());
+}
+
+#[test]
+fn settings_decide_what_fire_and_explosions_do() {
+    let (bb, _, alice, _, _) = two_islands();
+    let (w, on) = ("test_world", BlockPos::new(3, 120, 0));
+    let off = BlockPos::new(5000, 120, 0);
+    let set = |flag: Flag, value: i32| {
+        let mut island = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();
+        island.flags.insert(flag.id().into(), value);
+        bb.islands.lock().unwrap().save(island).unwrap();
+    };
+    let left = |kind: &str, at: BlockPos| {
+        let mut blocks = vec![on, off];
+        bb.spare_from_blast(w, kind, at, &mut blocks);
+        blocks
+    };
+    for kind in ["tnt", "creeper", "fireball"] {
+        assert_eq!(left(kind, off), [on, off], "{kind}: everything is on at first");
+    }
+    set(Flag::TntDamage, crate::flags::OFF);
+    assert_eq!(left("tnt", off), [off], "TNT outside spares the island");
+    assert!(left("tnt_minecart", on).is_empty(), "and on it does nothing at all");
+    assert!(!bb.blast_may_hurt(w, "tnt", on) && bb.blast_may_hurt(w, "tnt", off) && bb.blast_may_hurt(w, "creeper", on));
+    assert_eq!(left("creeper", on), [on, off], "creepers have a setting of their own");
+    set(Flag::CreeperBlockDamage, crate::flags::OFF);
+    assert_eq!(left("creeper", on), [off]);
+    assert_eq!(left("fireball", on), [on, off], "and neither is about fireballs");
+    bb.set_world_flag(Flag::CreeperDamage, false).unwrap();
+    assert!(left("creeper", off).is_empty());
+
+    assert!(bb.fire_may(w, on, Flag::FireSpread) && bb.fire_may(w, on, Flag::FireBurning));
+    set(Flag::FireSpread, crate::flags::OFF);
+    assert!(!bb.fire_may(w, on, Flag::FireSpread) && bb.fire_may(w, on, Flag::FireBurning));
+    assert!(bb.fire_may(w, off, Flag::FireSpread) && bb.fire_may("world", on, Flag::FireSpread));
+}
+
+#[test]
+fn players_are_told_whose_island_they_come_to_and_leave() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let (on, off) = ([3.5, 120.0, 0.5], [5000.5, 120.0, 0.5]);
+    let goes = |player: &FakePlayer, to: [f64; 3]| {
+        let before = player.heard().len();
+        assert!(block_on(bb.player_is_at(&platform, player, to)));
+        player.heard()[before..].to_string()
+    };
+    goes(&bob, off);
+    goes(&alice, off);
+    assert!(goes(&bob, on).contains("Now entering alice's island."));
+    assert_eq!(goes(&bob, on), "", "told once");
+    assert!(goes(&alice, on).contains("Now entering your island: alice's island"));
+    assert!(goes(&bob, off).contains("Now leaving alice's island."));
+    bb.set_world_flag(Flag::EnterExitMessages, false).unwrap();
+    assert_eq!(goes(&bob, on), "");
+}
+
+#[test]
+fn visitors_are_spared_the_damage_an_admin_chooses() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let (w, on, off) = ("test_world", [3.5, 120.0, 0.5], [5000.5, 120.0, 0.5]);
+    let spared = |player: &FakePlayer, at: [f64; 3], cause: &str| bb.visitor_is_spared(w, at, &player.id(), cause);
+    assert!(spared(&bob, on, "FALL") && spared(&bob, off, "FALL") && spared(&bob, on, "VOID"));
+    assert!(!spared(&alice, on, "FALL"), "not on an island of one's own");
+    assert!(!spared(&bob, on, "KILL"));
+    assert!(!bb.visitor_is_spared("world", on, &bob.id(), "FALL"));
+    // An admin changes it in the panel the flag opens.
+    let admin = FakePlayer { admin: true, ..platform.join("root") };
+    block_on(bb.open_invincible_visitors(&platform, &admin));
+    let state = |cause: &str| bb.panel_of(&admin.id()).unwrap().items.into_iter().find(|i| i.id == cause).unwrap().icon;
+    assert_eq!((state("FALL").as_str(), state("KILL").as_str()), ("minecraft:green_shulker_box", "minecraft:red_shulker_box"));
+    for cause in ["FALL", "KILL"] {
+        block_on(bb.invincible_visitors_click(&platform, &admin, cause));
+    }
+    assert_eq!((state("FALL").as_str(), state("KILL").as_str()), ("minecraft:red_shulker_box", "minecraft:green_shulker_box"));
+    assert!(!spared(&bob, on, "FALL") && spared(&bob, on, "KILL"));
+    block_on(bb.invincible_visitors_click(&platform, &bob, "FALL"));
+    assert!(!spared(&bob, on, "FALL"), "players cannot change it");
+    // Where players may fight, nobody is spared.
+    let mut island = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();
+    island.flags.insert(Flag::PvpOverworld.id().into(), crate::flags::ON);
+    bb.islands.lock().unwrap().save(island).unwrap();
+    assert!(!spared(&bob, on, "KILL") && spared(&bob, off, "KILL"));
+}
+
+#[test]
+fn monsters_are_thrown_back_from_a_player_who_comes_home() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let world = platform.world("test_world").unwrap();
+    let home = [0.5, 120.0, 0.5];
+    let put = |kind: &str, at: [f64; 3]| {
+        let spec = crate::MobSpec { kind: kind.into(), ..Default::default() };
+        block_on(world.spawn_mob(at, &spec, false)).unwrap()
+    };
+    let near = put("minecraft:zombie", [2.5, 120.0, 0.5]);
+    let far = put("minecraft:zombie", [9.5, 120.0, 0.5]);
+    let cow = put("minecraft:cow", [2.5, 120.0, 0.5]);
+    let spared = put("minecraft:enderman", [2.5, 120.0, 0.5]);
+    let x = |id| world.mobs.borrow()[id as usize].pos[0];
+    bb.clear_monsters(&world, "test_world", &bob.id(), home);
+    assert_eq!(x(near), 2.5, "not for a visitor");
+    bb.clear_monsters(&world, "test_world", &alice.id(), home);
+    assert_eq!((x(near), x(far), x(cow), x(spared)), (8.5, 9.5, 2.5, 2.5));
+    bb.set_world_flag(Flag::RemoveMobs, false).unwrap();
+    bb.clear_monsters(&world, "test_world", &alice.id(), [8.5, 120.0, 0.5]);
+    assert_eq!(x(near), 8.5);
+}
+
+#[test]
+fn visitors_keep_what_they_carry_if_the_world_says_so() {
+    let (bb, platform, alice, bob, storage) = two_islands();
+    let named = |id: &str| crate::Nbt::Compound([("id".to_string(), crate::Nbt::Text(id.into()))].into());
+    let at = |player: &FakePlayer, x: f64| *player.at.borrow_mut() = Some(("test_world".into(), [x, 120.0, 0.5]));
+    let kept = |player: &FakePlayer| block_on(bb.keeps_inventory(&platform, player));
+    at(&bob, 3.5);
+    at(&alice, 3.5);
+    bob.state.borrow_mut().inventory = Some([(0, named("sword")), (1, named("bread"))].into());
+    bob.state.borrow_mut().experience = Some((7, 3));
+    assert!(!kept(&bob), "off unless the world says so");
+    bb.set_world_flag(Flag::VisitorKeepInventory, true).unwrap();
+    assert!(!kept(&alice), "at home things are dropped");
+    bob.unsaveable.set(true);
+    assert!(!kept(&bob), "what cannot be kept is dropped");
+    bob.unsaveable.set(false);
+    assert!(kept(&bob));
+    // Dead, then back with nothing but what they have picked up.
+    *bob.dead.borrow_mut() = true;
+    bob.state.borrow_mut().inventory = Some([(0, named("dirt"))].into());
+    bob.state.borrow_mut().experience = Some((0, 0));
+    block_on(bb.player_is_at(&platform, &bob, [3.5, 120.0, 0.5]));
+    assert_eq!(bob.state.borrow().inventory.as_ref().unwrap().len(), 1, "not while dead");
+    *bob.dead.borrow_mut() = false;
+    // The server may have been restarted meanwhile.
+    let bb = bentobox(storage.clone());
+    bb.look_for_kept(&bob.id());
+    for _ in 0..2 {
+        block_on(bb.player_is_at(&platform, &bob, [3.5, 120.0, 0.5]));
+        let state = bob.state.borrow();
+        assert_eq!(state.inventory, Some([(0, named("dirt")), (1, named("bread")), (2, named("sword"))].into()), "once");
+        assert_eq!(state.experience, Some((7, 3)));
+    }
+}
+
+#[test]
+fn whoever_has_no_island_does_not_stay_where_there_is_nothing() {
+    let (bb, platform, alice, _, _) = two_islands();
+    let carol = platform.join("carol");
+    let (on, off) = ([3.5, 120.0, 0.5], [5000.5, 70.0, 0.5]);
+    assert!(bb.respawned_nowhere("test_world", off, &carol.id()));
+    assert!(!bb.respawned_nowhere("test_world", on, &carol.id()), "on an island");
+    assert!(!bb.respawned_nowhere("test_world", off, &alice.id()) && !bb.respawned_nowhere("world", off, &carol.id()));
+}
+
+#[test]
+fn a_locked_island_is_closed_at_its_edge() {
+    let (bb, _, alice, bob, _) = two_islands();
+    let island = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();
+    let edge = (0..).find(|x| !island.on_island(*x, 0)).unwrap();
+    let (outside, inside) = (BlockPos::new(edge, 120, 0), BlockPos::new(edge - 1, 120, 0));
+    let walks = |from, to| block_on(bb.may_walk(&bob, "test_world", from, to));
+    assert!(walks(outside, inside), "open to visitors");
+    let mut locked = island.clone();
+    locked.flags.insert(Flag::Lock.id().into(), RanksManager::MEMBER_RANK);
+    bb.islands.lock().unwrap().save(locked).unwrap();
+    assert!(!walks(outside, inside));
+    assert!(!walks(outside, inside));
+    assert_eq!(bob.heard().matches("This island is locked!").count(), 1, "told once: {}", bob.heard());
+    assert!(walks(inside, outside), "anyone may leave");
+    assert!(walks(inside, BlockPos::new(edge - 2, 120, 0)), "and move about until sent away");
+    assert!(block_on(bb.may_walk(&alice, "test_world", outside, inside)));
+    assert!(block_on(bb.may_walk(&bob, "world", outside, inside)), "another world");
 }
 
 #[test]
@@ -1279,7 +1574,7 @@ fn admins_hide_flags_and_set_the_worlds_settings() {
     run(&bb, &platform, &alice, &["settings"]);
     assert!(!has(&alice, "ANVIL") && has(&alice, "BREAK_BLOCKS"));
     // The flag still works, and what was hidden stays hidden after a restart.
-    assert!(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", false, Flag::Anvil).is_err());
+    assert!(block_on(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", &async |_| false, Flag::Anvil)).is_err());
     assert!(bentobox(storage.clone()).is_hidden(Flag::Anvil));
     click(&boss, "ANVIL", Click::ShiftLeft);
     assert!(!bb.is_hidden(Flag::Anvil));
@@ -1300,11 +1595,14 @@ fn admins_hide_flags_and_set_the_worlds_settings() {
 
     // Outside islands nothing is allowed until an admin says so.
     let outside = BlockPos::new(5000, 120, 0);
-    assert!(bb.check("test_world", outside, &bob.id(), "en_us", false, Flag::PlaceBlocks).is_err());
+    assert!(block_on(bb.check("test_world", outside, &bob.id(), "en_us", &async |_| false, Flag::PlaceBlocks)).is_err());
     click(&boss, "tab:WORLD_DEFAULTS", Click::Left);
     click(&boss, "PLACE_BLOCKS", Click::Left);
-    assert_eq!(bb.check("test_world", outside, &bob.id(), "en_us", false, Flag::PlaceBlocks), Ok(()));
-    assert!(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", false, Flag::PlaceBlocks).is_err(), "islands keep their own");
+    assert_eq!(block_on(bb.check("test_world", outside, &bob.id(), "en_us", &async |_| false, Flag::PlaceBlocks)), Ok(()));
+    assert!(
+        block_on(bb.check("test_world", BlockPos::new(1, 120, 0), &bob.id(), "en_us", &async |_| false, Flag::PlaceBlocks)).is_err(),
+        "islands keep their own"
+    );
 
     // The defaults are for islands that have not chosen: Alice has, Bob has not.
     run(&bb, &platform, &alice, &["settings"]);
@@ -1320,7 +1618,7 @@ fn admins_hide_flags_and_set_the_worlds_settings() {
     click(&boss, "DOOR", Click::Left);
     click(&boss, "PVP_OVERWORLD", Click::Left);
     assert_eq!((door(&alice), door(&bob)), (RanksManager::TRUSTED_RANK, RanksManager::SUB_OWNER_RANK));
-    assert!(bb.check_hurt("test_world", BlockPos::new(1, 121, 0), &bob.id(), "en_us", false, "player").is_ok());
+    assert!(block_on(bb.check_hurt("test_world", BlockPos::new(1, 121, 0), &bob.id(), "en_us", &async |_| false, "player")).is_ok());
     // Players cannot get at the world's settings.
     let panel = shown(&boss);
     block_on(bb.open_panel(&platform, &bob, panel));
@@ -1348,6 +1646,7 @@ fn dialogs_confirm_invite_and_pick_a_home_and_chat_is_the_fallback() {
     let plain = |lines: &[String]| lines.iter().map(|l| text::to_plain(l)).collect::<Vec<_>>();
 
     // Without dialogs a reset is confirmed by typing it again.
+    platform.advance(RESET_WAIT_MS);
     assert_eq!(run(&bb, &platform, &alice, &["reset"]), "Type command again within 10s to confirm.");
     assert!(alice.dialogs.borrow().is_empty());
     platform.advance(11_000); // too late to confirm
@@ -1574,24 +1873,854 @@ fn admins_register_islands_switch_their_bypass_and_ask_why() {
 
     // An admin bypasses protection until they switch that off.
     let pos = island_of(&bob).unwrap().center;
-    let check = |player: &FakePlayer, bypass: bool| bb.check("test_world", pos, &player.id(), "en_us", bypass, Flag::BreakBlocks);
-    assert_eq!(check(&admin_player, true), Ok(()));
+    let check_at = |player: &FakePlayer, pos: BlockPos, flag: Flag| {
+        block_on(bb.check("test_world", pos, &player.id(), "en_us", &async |node: &str| player.has_permission(node).await, flag))
+    };
+    let check = |player: &FakePlayer| check_at(player, pos, Flag::BreakBlocks);
+    assert_eq!(check(&admin_player), Ok(()));
     adm(&["switch"]);
     assert!(admin_player.heard().contains("Removing protection bypass"));
-    assert!(check(&admin_player, true).is_err());
+    assert!(check(&admin_player).is_err());
     adm(&["switch"]);
     assert!(admin_player.heard().contains("Adding protection bypass"));
-    assert_eq!(check(&admin_player, true), Ok(()));
+    assert_eq!(check(&admin_player), Ok(()));
 
     // Why: a player's checks are reported to the console.
     assert_eq!(adm(&["why", "carol"]), "Turning on console debug for carol.");
-    let _ = check(&carol, false);
-    let _ = check(&bob, false);
+    let _ = check(&carol);
+    let _ = check(&bob);
     block_on(bb.ambient(&platform));
     let logs = platform.commands.borrow().clone();
     assert_eq!(
         logs.iter().filter(|line| line.starts_with("LOG Why: ")).collect::<Vec<_>>(),
-        [&format!("LOG Why: carol BREAK_BLOCKS - NOT_ALLOWED in test_world at {},{},{}", pos.x, pos.y, pos.z)]
+        [&format!("LOG Why: carol BREAK_BLOCKS - NOT_ALLOWED_ON_ISLAND in test_world at {},{},{}", pos.x, pos.y, pos.z)]
     );
+    // Permissions let a moderator do all that is forbidden, or what one flag forbids,
+    // everywhere or on islands only. Where they may do it anyway, that is the reason.
+    let between = BlockPos::new(pos.x + 200, pos.y, pos.z);
+    assert!(bb.island_at("test_world", between).is_none_or(|island| !island.on_island(between.x, between.z)));
+    platform.commands.borrow_mut().clear();
+    let why = |flag: Flag, at: BlockPos| {
+        let result = check_at(&carol, at, flag);
+        block_on(bb.ambient(&platform));
+        let line = platform.commands.borrow_mut().drain(..).next_back().unwrap();
+        let reason = line.split(" - ").nth(1).unwrap().split(' ').next().unwrap().to_string();
+        assert_eq!(result.is_ok(), !reason.starts_with("NOT_"), "{line}");
+        reason
+    };
+    assert_eq!(why(Flag::BreakBlocks, between), "NOT_ALLOWED_IN_WORLD");
+    carol.grant("test.mod.bypass.BREAK_BLOCKS.island");
+    assert_eq!(why(Flag::BreakBlocks, pos), "BYPASS_ISLAND");
+    assert_eq!(why(Flag::BreakBlocks, between), "NOT_ALLOWED_IN_WORLD");
+    assert_eq!(why(Flag::PlaceBlocks, pos), "NOT_ALLOWED_ON_ISLAND");
+    carol.grant("test.mod.bypass.PLACE_BLOCKS.everywhere");
+    assert_eq!([why(Flag::PlaceBlocks, pos), why(Flag::PlaceBlocks, between)], ["BYPASS_EVERYWHERE"; 2]);
+    assert_eq!(why(Flag::Container, pos), "NOT_ALLOWED_ON_ISLAND");
+    carol.grant("test.mod.bypassprotect");
+    assert_eq!([why(Flag::Container, pos), why(Flag::BreakBlocks, between)], ["BYPASS_EVERYWHERE"; 2]);
+    assert_eq!(why(Flag::BreakBlocks, island_of(&carol).unwrap().center), "RANK_ALLOWED");
+    let registered: Vec<String> = bb.extra_permissions().into_iter().filter(|(.., everyone)| !everyone).map(|(node, ..)| node).collect();
+    for node in ["mod.bypassprotect", "mod.bypass.BREAK_BLOCKS.island", "mod.bypass.BREAK_BLOCKS.everywhere"] {
+        assert!(registered.iter().any(|other| other == node), "{node}");
+    }
     assert_eq!(adm(&["why", "carol"]), "Turning off console debug for carol.");
+}
+
+#[test]
+fn resets_are_limited_and_deaths_are_counted_and_admins_change_both() {
+    let storage = Arc::new(MemoryStorage::default());
+    let mut bb = bentobox(storage);
+    Arc::get_mut(&mut bb).unwrap().game_mode.0.reset_limit = 2;
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let (alice, admin_player) = (platform.join("alice"), platform.join_admin("admin"));
+    run(&bb, &platform, &alice, &[]);
+    let adm = |args: &[&str]| admin(&bb, &platform, &admin_player, args);
+    let id = alice.id();
+
+    // A reset uses one of the two up; the player is told how many are left.
+    platform.advance(RESET_WAIT_MS);
+    assert!(said(&bb, &platform, &alice, &["reset"]).contains("You have 2 resets left"));
+    run(&bb, &platform, &alice, &["reset"]);
+    assert_eq!((bb.resets(&id), bb.resets_left(&id)), (1, Some(1)));
+
+    // Admins set, add to, take from and clear the count.
+    assert_eq!(adm(&["resets", "set", "alice", "2"]), "alice's island reset count is now 2 .");
+    platform.advance(RESET_WAIT_MS);
+    assert_eq!(run(&bb, &platform, &alice, &["reset"]), "You have no more resets left!");
+    assert!(adm(&["resets", "remove", "alice", "5"]).contains("decreasing the total to 0"));
+    assert!(adm(&["resets", "add", "alice", "1"]).contains("increasing the total to 1"));
+    assert!(adm(&["resets", "set", "alice", "many"]).contains("positive number"));
+    assert!(adm(&["resets", "set", "nobody", "1"]).contains("nobody"));
+    assert_eq!(adm(&["resets", "reset", "alice"]), "Successfully reset alice's reset count to 0.");
+    adm(&["resets", "set", "alice", "2"]);
+    assert!(adm(&["resets", "reset", "@a"]).contains("again"), "asks first");
+    assert_eq!(adm(&["resets", "reset", "@a"]), "Successfully reset everyone's reset count to 0.");
+    assert_eq!(bb.resets(&id), 0);
+
+    // Deaths in the game world are counted, up to the most the settings allow.
+    bb.count_death("another_world", &id);
+    assert_eq!(bb.deaths(&id), 0);
+    for _ in 0..12 {
+        bb.count_death("test_world", &id);
+    }
+    assert_eq!(bb.deaths(&id), 10);
+    assert_eq!(adm(&["deaths", "set", "alice", "3"]), "Successfully set alice's deaths to 3.");
+    assert!(adm(&["deaths", "add", "alice", "2"]).contains("increasing the total to 5"));
+    assert!(adm(&["deaths", "remove", "alice", "1"]).contains("decreasing the total to 4"));
+    admin_player.messages.borrow_mut().clear();
+    adm(&["info", "alice"]);
+    assert!(admin_player.heard().contains("Deaths: 4"));
+    assert!(admin_player.heard().contains("Resets: 0 (Max: 2)"));
+    assert_eq!(adm(&["deaths", "reset", "alice"]), "Successfully reset alice's deaths to 0.");
+
+    // A new island starts the count of deaths again.
+    bb.count_death("test_world", &id);
+    platform.advance(RESET_WAIT_MS);
+    run(&bb, &platform, &alice, &["reset"]);
+    run(&bb, &platform, &alice, &["reset"]);
+    assert_eq!((bb.deaths(&id), bb.resets(&id)), (0, 1));
+}
+
+#[test]
+fn an_admin_makes_a_spawn_island_and_gives_islands_spawn_points() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let admin_player = platform.join_admin("admin");
+    let adm = |args: &[&str]| admin(&bb, &platform, &admin_player, args);
+    let island_of = |player: &FakePlayer| bb.islands.lock().unwrap().island_of("Test", &player.id()).cloned();
+    let center = island_of(&alice).unwrap().center;
+    assert_eq!(run(&bb, &platform, &bob, &["spawn"]), "There is no spawn in this gamemode.");
+
+    // The island the admin stands on becomes the spawn; its owner loses it.
+    *admin_player.at.borrow_mut() = Some(("test_world".into(), [0.5, 500.0, 99_999.5]));
+    assert_eq!(adm(&["setspawn"]), "There is no island here.");
+    let spot = [f64::from(center.x) + 3.5, 121.0, f64::from(center.z) + 0.5];
+    platform.world.as_ref().unwrap().blocks.borrow_mut().insert(BlockPos::new(center.x + 3, 120, center.z), "minecraft:stone".into());
+    *admin_player.at.borrow_mut() = Some(("test_world".into(), spot));
+    assert!(adm(&["setspawn"]).contains("again"), "asks first");
+    assert_eq!(adm(&["setspawn"]), "Successfully set this island as the spawn for this world.");
+    assert!(island_of(&alice).is_none());
+    let spawn = bb.spawn_island().unwrap();
+    assert_eq!((spawn.center, spawn.owner.clone(), spawn.protection_range), (center, None, spawn.range));
+    assert_eq!(said(&bb, &platform, &bob, &["spawn"]), "Teleporting you to the spawn.");
+    assert_eq!(*bob.at.borrow(), Some(("test_world".to_string(), spot)));
+
+    // A player with no island is sent there rather than to the server's spawn.
+    block_on(bb.send_away(&platform, &alice));
+    platform.run_ticks();
+    assert_eq!(*alice.at.borrow(), Some(("test_world".to_string(), spot)));
+
+    // Any island can be given a spawn point; the players on it are told.
+    let bobs = island_of(&bob).unwrap().center;
+    let point = [f64::from(bobs.x) + 0.5, 125.0, f64::from(bobs.z) + 2.5];
+    *admin_player.at.borrow_mut() = Some(("test_world".into(), point));
+    *bob.at.borrow_mut() = Some(("test_world".into(), [f64::from(bobs.x) + 0.5, 121.0, f64::from(bobs.z) + 0.5]));
+    adm(&["setspawnpoint"]);
+    adm(&["setspawnpoint"]);
+    assert!(admin_player.heard().contains("Successfully set this location as the spawn point for this island."));
+    assert_eq!(bob.last_message(), "admin changed the island spawn point.");
+    assert_eq!(island_of(&bob).unwrap().spawn_points.get("NORMAL"), Some(&point));
+}
+
+#[test]
+fn a_numbered_permission_gives_its_highest_number() {
+    let (bb, _platform, alice, _, _) = two_islands();
+    let value = |cap| block_on(bb.permission_value(&alice, "team.maxsize", 4, cap));
+    assert_eq!(value(100), 4, "no permission: the default");
+    alice.grant("test.team.maxsize.2");
+    assert_eq!(value(100), 2, "a permission may be lower than the default");
+    alice.grant("test.team.maxsize.7");
+    alice.grant("test.coop.maxsize.9");
+    assert_eq!(value(100), 7);
+    assert_eq!(value(5), 2, "numbers above the cap are not looked for");
+    // As in Java BentoBox, a star is no number.
+    alice.grant("test.team.maxsize.*");
+    assert_eq!(value(100), 4);
+    let console = FakePlayer { console: true, ..FakePlayer::named("console") };
+    console.grant("test.team.maxsize.7");
+    assert_eq!(block_on(bb.permission_value(&console, "team.maxsize", 4, 100)), 4);
+}
+
+#[test]
+fn the_owners_permission_sets_the_team_size_and_the_island_keeps_it() {
+    let (bb, platform, alice, _bob, _) = two_islands();
+    let island = || bb.own_island(&PlayerHandle::id(&alice)).unwrap();
+    alice.grant("test.team.maxsize.1");
+    assert!(run(&bb, &platform, &alice, &["team", "invite", "bob"]).contains("is full"));
+    assert_eq!(island().max_team_size, Some(1));
+    // The permission has gone, the number stays.
+    alice.revoke("test.team.maxsize.1");
+    assert!(run(&bb, &platform, &alice, &["team", "invite", "bob"]).contains("is full"));
+    alice.grant("test.team.maxsize.6");
+    assert!(said(&bb, &platform, &alice, &["team", "invite", "bob"]).contains("Invitation sent"));
+    assert_eq!((island().max_team_size, bb.max_team_size(&island())), (Some(6), 6));
+    assert!(said(&bb, &platform, &alice, &["team"]).contains('6'));
+    // The world's own number is not kept on the island.
+    alice.grant("test.team.maxsize.*");
+    alice.revoke("test.team.maxsize.6");
+    assert_eq!(island().max_team_size, Some(6));
+    alice.revoke("test.team.maxsize.*");
+    alice.grant("test.team.maxsize.4");
+    run(&bb, &platform, &alice, &["team"]);
+    assert_eq!(island().max_team_size, None);
+}
+
+#[test]
+fn coop_and_trusted_players_are_limited_by_setting_and_permission() {
+    let (bb, platform, alice, _bob, _) = two_islands();
+    let island = || bb.own_island(&PlayerHandle::id(&alice)).unwrap();
+    let (carol, dave) = (platform.join("carol"), platform.join("dave"));
+    bb.player_joined(&platform, &carol);
+    bb.player_joined(&platform, &dave);
+    assert_eq!((bb.max_members(&island(), RanksManager::COOP_RANK), bb.max_members(&island(), RanksManager::TRUSTED_RANK)), (4, 4));
+    alice.grant("test.coop.maxsize.1");
+    alice.grant("test.trust.maxsize.1");
+    assert!(run(&bb, &platform, &alice, &["team", "coop", "bob"]).contains("coop"));
+    assert_eq!(island().rank_of(&PlayerHandle::id(&_bob)), RanksManager::COOP_RANK);
+    assert_eq!(run(&bb, &platform, &alice, &["team", "coop", "carol"]), "You cannot coop anyone else.");
+    assert_eq!(island().max_coop_size, Some(1));
+    run(&bb, &platform, &alice, &["team", "trust", "carol"]);
+    assert_eq!(island().rank_of(&PlayerHandle::id(&carol)), RanksManager::TRUSTED_RANK);
+    assert_eq!(run(&bb, &platform, &alice, &["team", "trust", "dave"]), "You cannot trust anyone else. Watch your back!");
+    assert_eq!(island().max_trusted_size, Some(1));
+    // More room by permission.
+    alice.grant("test.trust.maxsize.2");
+    run(&bb, &platform, &alice, &["team", "trust", "dave"]);
+    assert_eq!(island().rank_of(&PlayerHandle::id(&dave)), RanksManager::TRUSTED_RANK);
+    // Taking a rank away is never refused.
+    run(&bb, &platform, &alice, &["team", "uncoop", "bob"]);
+    assert_eq!(island().rank_of(&PlayerHandle::id(&_bob)), RanksManager::VISITOR_RANK);
+}
+
+#[test]
+fn the_owners_permission_sets_the_number_of_homes() {
+    let (bb, platform, alice, _, _) = two_islands();
+    let island = || bb.own_island(&PlayerHandle::id(&alice)).unwrap();
+    *alice.at.borrow_mut() = Some(("test_world".into(), [1.5, 130.0, 1.5]));
+    // The test world allows three homes; the permission takes that down to one.
+    alice.grant("test.island.maxhomes.1");
+    assert!(said(&bb, &platform, &alice, &["sethome", "farm"]).contains("maximum"));
+    assert_eq!((island().max_homes, island().homes.contains_key("farm")), (Some(1), false));
+    alice.grant("test.island.maxhomes.5");
+    for home in ["farm", "mine", "tower", "dock"] {
+        assert!(said(&bb, &platform, &alice, &["sethome", home]).contains("home has been set"), "{home}");
+    }
+    assert!(said(&bb, &platform, &alice, &["sethome", "sky"]).contains("maximum"));
+    assert_eq!(island().max_homes, Some(5));
+}
+
+#[test]
+fn joining_reads_the_owners_limits_and_protection_range() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let island = |p: &FakePlayer| bb.own_island(&PlayerHandle::id(p)).unwrap();
+    let (before, distance) = (island(&alice).protection_range, island(&alice).range);
+    assert!(before > 30 && distance > before, "{before} {distance}");
+    bb.player_joined(&platform, &alice);
+    platform.run_ticks();
+    assert_eq!(island(&alice).protection_range, before);
+
+    for node in ["test.island.range.30", "test.team.maxsize.8", "test.coop.maxsize.2", "test.trust.maxsize.3", "test.island.maxhomes.9"] {
+        alice.grant(node);
+    }
+    alice.messages.borrow_mut().clear();
+    bb.player_joined(&platform, &alice);
+    bb.player_joined(&platform, &bob);
+    platform.run_ticks();
+    let now = island(&alice);
+    assert_eq!((now.protection_range, now.max_team_size, now.max_coop_size, now.max_trusted_size, now.max_homes), (30, Some(8), Some(2), Some(3), Some(9)));
+    assert!(alice.heard().contains("range updated to 30"), "{}", alice.heard());
+    let log = format!("LOG Island protection range changed from {before} to 30 for alice due to permission.");
+    assert!(platform.commands.borrow().contains(&log), "{:?}", platform.commands.borrow());
+    // Bob has no such permissions and his island is as it was.
+    let bobs = island(&bob);
+    assert_eq!((bobs.protection_range, bobs.max_team_size, bobs.max_homes), (before, None, None));
+
+    // The range goes up as well as down, but a permission for more than the island's
+    // distance is not looked for.
+    alice.grant(&format!("test.island.range.{distance}"));
+    alice.grant(&format!("test.island.range.{}", distance + 50));
+    bb.player_joined(&platform, &alice);
+    platform.run_ticks();
+    assert_eq!(island(&alice).protection_range, distance);
+}
+
+#[test]
+fn cooldowns_follow_leaving_a_team_losing_a_rank_and_being_unbanned() {
+    let (bb, platform, alice, bob, _storage) = two_islands();
+    let wait = |seconds: u32| format!("You must wait {seconds}s before you can do that command again.");
+
+    // A new island starts the reset cool down, which is in seconds.
+    assert_eq!(run(&bb, &platform, &alice, &["reset"]), wait(300));
+    platform.advance(299_000);
+    assert_eq!(run(&bb, &platform, &alice, &["reset"]), wait(1));
+
+    // Taking the coop rank away starts five minutes before it can be given back.
+    assert_eq!(run(&bb, &platform, &alice, &["team", "coop", "bob"]), "You cooped bob.");
+    run(&bb, &platform, &alice, &["team", "uncoop", "bob"]);
+    assert_eq!(run(&bb, &platform, &alice, &["team", "coop", "bob"]), wait(300));
+    // The cool down is the island's and the player's: bob's own island may coop alice.
+    assert_eq!(run(&bb, &platform, &bob, &["team", "coop", "alice"]), "You cooped alice.");
+    platform.advance(300_000);
+    assert_eq!(run(&bb, &platform, &alice, &["team", "coop", "bob"]), "You cooped bob.");
+    run(&bb, &platform, &alice, &["team", "uncoop", "bob"]);
+
+    // The same for trust.
+    run(&bb, &platform, &alice, &["team", "trust", "bob"]);
+    run(&bb, &platform, &alice, &["team", "untrust", "bob"]);
+    assert_eq!(run(&bb, &platform, &alice, &["team", "trust", "bob"]), wait(300));
+
+    // Unbanning starts ten minutes before the player can be banned again.
+    run(&bb, &platform, &alice, &["ban", "bob"]);
+    run(&bb, &platform, &alice, &["unban", "bob"]);
+    assert_eq!(run(&bb, &platform, &alice, &["ban", "bob"]), wait(600));
+    // Operators and those with the bypass permission do not wait.
+    let op = FakePlayer { admin: true, ..alice.clone() };
+    assert_eq!(run(&bb, &platform, &op, &["ban", "bob"]), "bob is now banned from your island.");
+    run(&bb, &platform, &alice, &["unban", "bob"]);
+
+    // A player who leaves a team cannot be invited back for an hour.
+    let join = || {
+        run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+        run(&bb, &platform, &bob, &["team", "accept"]);
+        run(&bb, &platform, &bob, &["team", "accept"]);
+        assert!(bb.own_island(&bob.id()).ok().unwrap().is_team_member(&alice.id()));
+    };
+    join();
+    run(&bb, &platform, &bob, &["team", "leave"]);
+    run(&bb, &platform, &bob, &["team", "leave"]);
+    assert_eq!(run(&bb, &platform, &alice, &["team", "invite", "bob"]), wait(3600));
+    platform.advance(3_600_000);
+    // Nor one who was kicked.
+    join();
+    run(&bb, &platform, &alice, &["team", "kick", "bob"]);
+    run(&bb, &platform, &alice, &["team", "kick", "bob"]);
+    assert_eq!(run(&bb, &platform, &alice, &["team", "invite", "bob"]), wait(3600));
+
+    // A cool down of nothing is no cool down.
+    bb.set_cooldown(platform.now_ms(), "test", "id", None, 0);
+    assert_eq!(bb.cooldown_left(platform.now_ms(), "test", "id", None), None);
+}
+
+#[test]
+fn a_reset_starts_the_reset_cooldown_even_when_making_an_island_does_not() {
+    let mut bb = bentobox(Arc::new(MemoryStorage::default()));
+    Arc::get_mut(&mut bb).unwrap().game_mode.0.reset_cooldown_on_create = false;
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let alice = platform.join("alice");
+    run(&bb, &platform, &alice, &[]);
+    run(&bb, &platform, &alice, &["reset"]);
+    run(&bb, &platform, &alice, &["reset"]);
+    assert_eq!(run(&bb, &platform, &alice, &["reset"]), "You must wait 300s before you can do that command again.");
+}
+
+#[test]
+fn teleports_wait_for_the_player_to_stand_still() {
+    let mut bb = bentobox(Arc::new(MemoryStorage::default()));
+    Arc::get_mut(&mut bb).unwrap().game_mode.0.delay_time = 3;
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let alice = platform.join("alice");
+    // Making an island is not a teleport to wait for.
+    run(&bb, &platform, &alice, &[]);
+    let home = alice.at.borrow().clone().expect("arrived on the new island");
+    let away = ("test_world".to_string(), [50.5, 120.0, 50.5]);
+    let ask = |words: &[&str]| {
+        alice.messages.borrow_mut().clear();
+        block_on(bb.command(&platform, &alice, Root::Player, words));
+        platform.tick();
+        alice.heard()
+    };
+
+    // The player is told to stand still, and goes when the time is up.
+    *alice.at.borrow_mut() = Some(away.clone());
+    assert_eq!(ask(&["go"]), "Do not move! Teleporting in 3 seconds");
+    platform.tick();
+    assert_eq!(alice.at.borrow().clone(), Some(away.clone()), "not yet");
+    platform.run_ticks();
+    assert_eq!(alice.at.borrow().clone(), Some(home.clone()));
+
+    // Moving to another block calls it off; looking around within the block does not.
+    *alice.at.borrow_mut() = Some(away.clone());
+    ask(&["go"]);
+    *alice.at.borrow_mut() = Some((away.0.clone(), [50.9, 120.0, 50.1]));
+    platform.tick();
+    *alice.at.borrow_mut() = Some((away.0.clone(), [51.5, 120.0, 50.5]));
+    platform.run_ticks();
+    assert_eq!(alice.last_message(), "You moved. Teleport cancelled!");
+    assert_eq!(alice.at.borrow().as_ref().map(|at| at.1), Some([51.5, 120.0, 50.5]));
+
+    // Asking again replaces the first request.
+    ask(&["go"]);
+    assert_eq!(ask(&["go"]), "Previous command cancelled\nDo not move! Teleporting in 3 seconds");
+    platform.run_ticks();
+    assert_eq!(alice.at.borrow().clone(), Some(home.clone()));
+
+    // A player who leaves is forgotten.
+    *alice.at.borrow_mut() = Some(away.clone());
+    ask(&["go"]);
+    bb.player_left(&platform, &alice);
+    platform.run_ticks();
+    assert_eq!(alice.at.borrow().clone(), Some(away.clone()));
+
+    // Those with either bypass permission, which operators have, do not wait.
+    alice.grant("test.mod.bypasscooldowns");
+    assert!(!ask(&["go"]).contains("Do not move"));
+    platform.run_ticks();
+    assert_eq!(alice.at.borrow().clone(), Some(home));
+    alice.revoke("test.mod.bypasscooldowns");
+    *alice.at.borrow_mut() = Some(away);
+    alice.grant("test.mod.bypassdelays");
+    assert!(!ask(&["go"]).contains("Do not move"));
+}
+
+#[test]
+fn a_lone_obsidian_block_is_scooped_back_into_lava_with_an_empty_bucket() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let world = platform.world.clone().unwrap();
+    let home = alice.at.borrow().clone().unwrap().1.map(|v| v.floor() as i32);
+    let (pos, above) = (BlockPos::new(home[0] + 2, home[1], home[2]), BlockPos::new(home[0] + 2, home[1] + 1, home[2]));
+    world.loaded.borrow_mut().push((pos.x >> 4, pos.z >> 4));
+    let obsidian = || world.blocks.borrow_mut().insert(pos, "minecraft:obsidian".into());
+    let scoop = |player: &FakePlayer| block_on(bb.scoop_obsidian(&platform, player, pos, above));
+    let lava = |player: &FakePlayer| player.items.borrow().get("minecraft:lava_bucket").copied().unwrap_or(0);
+    obsidian();
+    // Not without a bucket in the hand.
+    assert!(!scoop(&alice));
+    for player in [&alice, &bob] {
+        *player.held.borrow_mut() = Some("minecraft:bucket".into());
+        player.items.borrow_mut().insert("minecraft:bucket".into(), 2);
+    }
+    // Not on somebody else's island, and not in creative mode.
+    *bob.at.borrow_mut() = alice.at.borrow().clone();
+    assert!(!scoop(&bob));
+    *alice.game_mode.borrow_mut() = "CREATIVE".into();
+    assert!(!scoop(&alice));
+    *alice.game_mode.borrow_mut() = "SURVIVAL".into();
+    // Not with more obsidian close by: it may be a portal.
+    let near = BlockPos::new(pos.x + 2, pos.y - 1, pos.z);
+    world.blocks.borrow_mut().insert(near, "minecraft:obsidian".into());
+    assert!(!scoop(&alice) && alice.messages.borrow().last().unwrap().contains("2-block radius"));
+    world.blocks.borrow_mut().remove(&near);
+    // Alone, it becomes a bucket of lava.
+    assert!(scoop(&alice));
+    assert_eq!((lava(&alice), alice.items.borrow()["minecraft:bucket"]), (1, 1));
+    assert_eq!(world.blocks.borrow().get(&pos).map(String::as_str), Some("minecraft:air"));
+    assert!(alice.messages.borrow().last().unwrap().contains("Be careful next time"));
+    // Then the player waits a minute.
+    obsidian();
+    platform.advance(3_000);
+    assert!(!scoop(&alice) && alice.messages.borrow().last().unwrap().contains("must wait"));
+    // A second click right after is refused without saying so again.
+    let told = alice.messages.borrow().len();
+    assert!(!scoop(&alice) && alice.messages.borrow().len() == told);
+    platform.advance(61_000);
+    // The last bucket fills in the hand.
+    assert!(scoop(&alice) && lava(&alice) == 2);
+    assert_eq!(alice.held.borrow().as_deref(), Some("minecraft:lava_bucket"));
+    *alice.held.borrow_mut() = Some("minecraft:bucket".into());
+    alice.items.borrow_mut().insert("minecraft:bucket".into(), 1);
+    // Those who skip cool downs do not wait.
+    obsidian();
+    alice.grant("test.mod.bypasscooldowns");
+    assert!(scoop(&alice) && lava(&alice) == 3);
+    alice.items.borrow_mut().insert("minecraft:bucket".into(), 1);
+    *alice.held.borrow_mut() = Some("minecraft:bucket".into());
+    // The world setting turns it off.
+    platform.advance(61_000);
+    obsidian();
+    bb.set_world_flag(Flag::ObsidianScooping, false).unwrap();
+    assert!(!scoop(&alice));
+}
+
+#[test]
+fn joining_and_leaving_an_island_resets_players_and_runs_commands() {
+    let storage = Arc::new(MemoryStorage::default());
+    let load = |kicked_keep_inventory: bool| {
+        let mut bb: BentoBox<TestMode> = BentoBox::load(&env(storage.clone())).unwrap();
+        bb.game_mode.0 = WorldSettings {
+            kicked_keep_inventory,
+            on_join_reset: PlayerReset { experience: true, ..Default::default() },
+            on_leave_reset: PlayerReset { inventory: true, hunger: true, ..Default::default() },
+            on_join_commands: vec!["greet [player] of [owner]".into()],
+            on_leave_commands: vec!["[SUDO]wave".into(), "nonsense [player]".into()],
+            on_respawn_commands: vec!["heal [player]".into()],
+            ..bb.game_mode.0.clone()
+        };
+        Arc::new(bb)
+    };
+    let bb = load(false);
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let (alice, bob) = (platform.join("alice"), platform.join("bob"));
+    let commands = || std::mem::take(&mut *platform.commands.borrow_mut());
+    let full = || PlayerState {
+        inventory: Some([(0, Nbt::Compound(Default::default()))].into()),
+        food: Some(3),
+        experience: Some((7, 0)),
+        health: Some(4.0),
+        ..Default::default()
+    };
+    for player in [&alice, &bob] {
+        *player.state.borrow_mut() = full();
+    }
+    let has = |player: &FakePlayer| {
+        let state = player.state.borrow();
+        (state.inventory.as_ref().is_some_and(|items| !items.is_empty()), state.food, state.experience.is_some(), state.health)
+    };
+
+    // A new island: what is reset on joining goes, and nothing else does.
+    run(&bb, &platform, &alice, &[]);
+    platform.run_ticks();
+    assert_eq!((has(&alice), commands()), ((true, Some(3), false, Some(4.0)), vec!["console: greet alice of alice".to_string()]));
+    // So it is for one who joins a team.
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    platform.run_ticks();
+    assert_eq!((has(&bob), commands()), ((true, Some(3), false, Some(4.0)), vec!["console: greet bob of alice".to_string()]));
+
+    // Leaving takes the inventory. A command that fails is logged.
+    run(&bb, &platform, &bob, &["team", "leave"]);
+    run(&bb, &platform, &bob, &["team", "leave"]);
+    assert_eq!(has(&bob), (false, None, false, Some(4.0)));
+    let ran = commands();
+    assert_eq!(ran[..2], ["bob: wave", "console: nonsense bob"]);
+    assert!(ran[2].starts_with("ERROR Could not execute leave command for bob"), "{ran:?}");
+
+    // One who is kicked while away loses it when they are next in the game, once.
+    let back_on_team = |bb: &Arc<BentoBox<TestMode>>| {
+        let mut island = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();
+        island.members.insert(bob.id(), RanksManager::MEMBER_RANK);
+        bb.islands.lock().unwrap().save(island).unwrap();
+        *bob.state.borrow_mut() = full();
+    };
+    let kick = |bb: &Arc<BentoBox<TestMode>>| {
+        back_on_team(bb);
+        platform.online.borrow_mut().retain(|p| p.id != "bob");
+        run(bb, &platform, &alice, &["team", "kick", "bob"]);
+        run(bb, &platform, &alice, &["team", "kick", "bob"]);
+        platform.online.borrow_mut().push(bob.clone());
+    };
+    kick(&bb);
+    let bb = load(false);
+    *bob.at.borrow_mut() = Some(("world".into(), [0.0, 64.0, 0.0]));
+    block_on(bb.player_is_at(&platform, &bob, [0.0, 64.0, 0.0]));
+    assert!(has(&bob).0, "not in another world");
+    *bob.at.borrow_mut() = Some(("test_world".into(), [0.0, 121.0, 0.0]));
+    block_on(bb.player_is_at(&platform, &bob, [0.0, 121.0, 0.0]));
+    assert_eq!(has(&bob), (false, Some(3), true, Some(4.0)), "only the inventory is owed");
+    *bob.state.borrow_mut() = full();
+    block_on(bb.player_is_at(&platform, &bob, [0.0, 121.0, 0.0]));
+    assert!(has(&bob).0, "and only once");
+
+    // Unless the kicked keep theirs.
+    let bb = load(true);
+    kick(&bb);
+    block_on(bb.player_is_at(&platform, &bob, [0.0, 121.0, 0.0]));
+    assert!(has(&bob).0);
+
+    // Commands at a respawn, in this game's worlds only.
+    commands();
+    block_on(bb.respawned(&platform, &alice.id(), "world"));
+    assert!(commands().is_empty());
+    block_on(bb.respawned(&platform, &alice.id(), "test_world"));
+    assert_eq!(commands(), ["console: heal alice"]);
+    // A second respawn for the same death does not count; one for a later death does.
+    block_on(bb.respawned(&platform, &alice.id(), "test_world"));
+    assert!(commands().is_empty());
+    platform.advance(5000);
+    block_on(bb.respawned(&platform, &alice.id(), "test_world"));
+    assert_eq!(commands(), ["console: heal alice"]);
+}
+
+#[test]
+fn some_commands_are_not_for_visitors_or_the_falling() {
+    let (bb, _, alice, bob, _) = two_islands();
+    for player in [&alice, &bob] {
+        *player.at.borrow_mut() = Some(("test_world".into(), [0.5, 121.0, 0.5]));
+    }
+    let refused = |player: &FakePlayer, command: &str| block_on(bb.command_refused(player, command)).map(|why| text::to_plain(&why));
+    // Alice's island: she may, and Bob may not.
+    assert_eq!(refused(&alice, "/spawner pig"), None);
+    assert_eq!(refused(&bob, "/Spawner pig").as_deref(), Some("Island protected: Command is banned for visitors."));
+    assert_eq!((refused(&bob, "/spawners"), refused(&bob, "/")), (None, None));
+    bob.grant("test.mod.bypassprotect");
+    assert_eq!(refused(&bob, "/spawner"), None, "those who bypass protection may");
+    bob.revoke("test.mod.bypassprotect");
+    // Falling counts once the world setting is on.
+    bob.falling.set(true);
+    assert_eq!(refused(&bob, "/warp alice"), None);
+    bb.set_world_flag(Flag::PreventTeleportWhenFalling, true).unwrap();
+    assert!(refused(&bob, "warp alice").is_some_and(|why| why.contains("fall")));
+    assert_eq!(refused(&alice, "/warp bob"), None, "she is not falling");
+    // Elsewhere none of it matters.
+    *bob.at.borrow_mut() = Some(("world".into(), [0.5, 121.0, 0.5]));
+    assert_eq!((refused(&bob, "/spawner"), refused(&bob, "/warp alice")), (None, None));
+}
+
+#[test]
+fn the_frameworks_own_command_says_what_is_running() {
+    let bb: Arc<BentoBox<ModeWithAddon>> = Arc::new(BentoBox::load(&env(Arc::new(MemoryStorage::default()))).unwrap());
+    let admin = FakePlayer::named("admin");
+    let other = GameInfo {
+        name: "Sky".into(),
+        world: "a_world".into(),
+        worlds: vec![(Environment::Normal, true), (Environment::Nether, false)],
+        addons: vec!["Things"],
+    };
+    let games = [bb.game_info(), other];
+    bb.about_command(&admin, &["VER"], ("Pumpkin", "26.4"), &games);
+    let heard: Vec<String> = admin.messages.borrow().iter().map(|line| text::to_plain(line)).collect();
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(
+        heard,
+        [
+            "Running Pumpkin 26.4.".to_string(),
+            format!("BentoBox version: {version}"),
+            "Database: JSON".into(),
+            "Loaded Game Worlds:".into(),
+            "a_world (Sky): Overworld, Nether*".into(),
+            "test_world (Test): Overworld".into(),
+            "Loaded Addons:".into(),
+            format!("Sky {version} (ENABLED)"),
+            format!("Test {version} (ENABLED)"),
+            format!("Things {version} (ENABLED)"),
+        ]
+    );
+    admin.messages.borrow_mut().clear();
+    bb.about_command(&admin, &[], ("Pumpkin", "26.4"), &games);
+    assert!(admin.heard().contains("/bentobox version"), "{}", admin.heard());
+}
+
+#[test]
+fn invitations_are_saved_run_out_and_are_made_once() {
+    let storage = Arc::new(MemoryStorage::default());
+    let load = |invite_confirmation: bool| {
+        let mut bb: BentoBox<TestMode> = BentoBox::load(&env(storage.clone())).unwrap();
+        bb.game_mode.0.invite_confirmation = invite_confirmation;
+        Arc::new(bb)
+    };
+    let bb = load(false);
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let (alice, bob, carol) = (platform.join("alice"), platform.join("bob"), platform.join("carol"));
+    for owner in [&alice, &carol] {
+        run(&bb, &platform, owner, &[]);
+        platform.run_ticks();
+    }
+    let rank = |bb: &Arc<BentoBox<TestMode>>| bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().rank_of(&bob.id());
+    assert!(run(&bb, &platform, &alice, &["team", "invite", "bob"]).contains("Invitation sent"));
+    assert!(run(&bb, &platform, &alice, &["team", "invite", "bob"]).contains("already invited"));
+    // After a restart it is still there. Another's takes its place.
+    let bb = load(false);
+    assert!(run(&bb, &platform, &carol, &["team", "invite", "bob"]).contains("Invitation sent"));
+    assert!(carol.heard().contains("Removing invite"));
+    let bb = load(false);
+    assert!(run(&bb, &platform, &alice, &["team", "uninvite", "bob"]).contains("bob"));
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+    // A day later it has run out, for good.
+    platform.advance(24 * 60 * 60 * 1000 + 1);
+    assert!(run(&bb, &platform, &bob, &["team", "accept"]).contains("No one invited you"));
+    assert!(run(&load(false), &platform, &bob, &["team", "accept"]).contains("No one invited you"));
+
+    // With the setting on, the trusted and the cooped are asked as well.
+    let bb = load(true);
+    run(&bb, &platform, &alice, &["team", "coop", "bob"]);
+    assert_eq!(rank(&bb), RanksManager::VISITOR_RANK);
+    assert!(bob.heard().contains("as a coop member"));
+    assert!(run(&bb, &platform, &alice, &["team", "coop", "bob"]).contains("already invited"));
+    assert!(run(&bb, &platform, &bob, &["team", "accept"]).contains("You were cooped by alice"));
+    assert_eq!((rank(&bb), alice.last_message().contains("You cooped bob")), (RanksManager::COOP_RANK, true));
+    run(&bb, &platform, &alice, &["team", "trust", "bob"]);
+    assert!(run(&bb, &platform, &bob, &["team", "accept"]).contains("You are trusted by alice"));
+    assert_eq!(rank(&bb), RanksManager::TRUSTED_RANK);
+}
+
+#[test]
+fn teams_can_be_turned_off_and_confirmations_too() {
+    let storage = Arc::new(MemoryStorage::default());
+    let load = |change: &dyn Fn(&mut WorldSettings)| {
+        let mut bb: BentoBox<TestMode> = BentoBox::load(&env(storage.clone())).unwrap();
+        change(&mut bb.game_mode.0);
+        Arc::new(bb)
+    };
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let (alice, bob) = (platform.join("alice"), platform.join("bob"));
+    let bb = load(&|settings| settings.leave_confirmation = false);
+    run(&bb, &platform, &alice, &[]);
+    platform.run_ticks();
+    alice.messages.borrow_mut().clear();
+    run(&bb, &platform, &alice, &["team"]);
+    assert!(alice.heard().contains("You can invite 3 more players"), "{}", alice.heard());
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+
+    // Off: no new members, and an invitation does not help.
+    let off = load(&|settings| settings.teams_disabled = true);
+    assert!(run(&off, &platform, &alice, &["team", "invite", "bob"]).contains("Teams are disabled"));
+    assert!(run(&off, &platform, &bob, &["team", "accept"]).contains("Teams are disabled"));
+    assert!(run(&off, &platform, &bob, &["team", "accept"]).contains("No one invited you"));
+
+    let bb = load(&|settings| settings.leave_confirmation = false);
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    platform.run_ticks();
+    // Away for three hours, as the others can see.
+    platform.online.borrow_mut().retain(|p| p.id != "bob");
+    bb.change_player(&bob.id(), |record| record.last_seen = platform.now_ms());
+    platform.advance(3 * 60 * 60 * 1000);
+    run(&bb, &platform, &alice, &["team"]);
+    assert!(alice.heard().contains("bob (3 hours ago)"), "{}", alice.heard());
+    // Leaving takes one command.
+    assert!(run(&bb, &platform, &bob, &["team", "leave"]).contains("You left this island"));
+}
+
+#[test]
+fn going_home_forgives_how_a_name_is_typed() {
+    let names = [("Home", "1"), ("Iron Farm", "2"), ("iron_mine", "3"), ("<red>Tower</red>", "4"), ("home", "5")];
+    let go = |typed: &str| text::best_match(typed, names.into_iter());
+    assert_eq!((go("Home"), go("home")), (Some("1"), Some("5")), "as it is written, first");
+    assert_eq!(go("HOME"), None, "either of two");
+    assert_eq!((go("iron  farm"), go("IRON_FARM"), go("tower")), (Some("2"), Some("2"), Some("4")));
+    assert_eq!((go("iron f"), go("iron"), go("tow"), go("cave"), go(" ")), (Some("2"), None, Some("4"), None, None));
+}
+
+#[test]
+fn players_are_put_somewhere_safe_if_their_home_is_not() {
+    use crate::safety::nearest_safe_spot;
+    let world = FakeWorld::default();
+    let put = |x: i32, y: i32, z: i32, block: &str| world.blocks.borrow_mut().insert(BlockPos::new(x, y, z), format!("minecraft:{block}"));
+    let find = |water_unsafe: bool| nearest_safe_spot(&world, BlockPos::new(0, 100, 0), (16, 400), water_unsafe, |x, _| x < 10);
+    assert_eq!(find(false), None, "nothing in the void");
+    put(12, 99, 0, "stone");
+    assert_eq!(find(false), None, "not past the island's edge");
+    put(9, 80, 0, "stone");
+    assert_eq!(find(false), Some([9.5, 81.0, 0.5]), "far below, if there is nothing nearer");
+    put(5, 99, 0, "lava");
+    put(4, 99, 0, "cactus");
+    put(3, 99, 0, "oak_fence[north=true]");
+    put(0, 110, 3, "stone");
+    put(0, 112, 3, "stone");
+    assert_eq!(find(false), Some([0.5, 113.0, 3.5]), "where there is room to stand");
+    put(2, 99, 0, "sand");
+    put(2, 100, 0, "water");
+    assert_eq!((find(false), find(true)), (Some([2.5, 100.0, 0.5]), Some([0.5, 113.0, 3.5])), "water, unless it is acid");
+
+    // A player whose home has been dug away.
+    let (bb, platform, alice, _, _) = two_islands();
+    let world = platform.world.clone().unwrap();
+    let go = |home: [f64; 3]| {
+        let mut island = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();
+        island.set_home("", home, Environment::Normal);
+        bb.islands.lock().unwrap().save(island).unwrap();
+        run(&bb, &platform, &alice, &["go"]);
+        for _ in 0..4 {
+            let asked: Vec<_> = world.requested.borrow().clone();
+            world.loaded.borrow_mut().extend(asked);
+            platform.tick();
+        }
+        alice.at.borrow().clone().unwrap().1
+    };
+    assert_eq!(go([0.2, 121.0, 0.7]), [0.2, 121.0, 0.7], "a safe home is where it was set");
+    assert_eq!(go([4.5, 121.0, 0.5]), [0.5, 121.0, 0.5], "the block of the island is the nearest");
+    // With nothing at all near, there is a place made to stand.
+    assert_eq!(go([40.2, 121.0, 40.2]), [40.5, 121.0, 40.5]);
+    assert_eq!(world.get_block(BlockPos::new(40, 120, 40)), "minecraft:cobblestone");
+}
+
+#[test]
+fn a_new_config_names_every_flag_with_its_default() {
+    let settings = WorldSettings::default();
+    for flag in Flag::ALL {
+        let (id, default) = (flag.id(), flag.default_rank());
+        match flag.kind() {
+            crate::flags::FlagKind::Protection => {
+                assert_eq!(settings.default_island_flags.get(id), Some(&default), "{id}");
+                assert_eq!(settings.flags.contains_key(id), flag.allowed_outside_islands(), "{id}");
+            }
+            crate::flags::FlagKind::Setting => assert_eq!(settings.default_island_settings.get(id), Some(&(default >= flags::ON)), "{id}"),
+            // These open a panel, and have a list of their own in the config.
+            _ if flag == Flag::InvincibleVisitors => assert!(!settings.flags.contains_key(id) && settings.invincible_visitors.contains(&"FALL".into())),
+            _ if flag == Flag::GeoLimitMobs => assert!(!settings.flags.contains_key(id) && settings.geo_limit_settings == ["ghast", "bat", "blaze"]),
+            crate::flags::FlagKind::WorldSetting => assert_eq!(settings.flags.get(id), Some(&(default >= flags::ON)), "{id}"),
+        }
+    }
+}
+
+#[test]
+fn settings_are_of_the_island_the_player_is_on_or_of_the_world_outside() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let carol = platform.join("carol");
+    let panel = |player: &FakePlayer| bb.panel_of(&player.id()).unwrap();
+    // With no island to look at: what the world allows, and nothing to change.
+    run(&bb, &platform, &carol, &["settings"]);
+    let shown = panel(&carol);
+    assert!(shown.context.contains("WORLD_PROTECTION"), "{}", shown.context);
+    assert!(shown.items.iter().any(|item| text::to_plain(&item.name).contains("Break")), "{:?}", shown.items);
+    assert!(shown.items.iter().all(|item| !item.id.chars().any(|c| c.is_ascii_uppercase()) || item.id.starts_with("tab:")), "no flag can be clicked");
+    // On Alice's island Bob sees hers, and may not change them.
+    *bob.at.borrow_mut() = Some(("test_world".into(), [0.5, 121.0, 0.5]));
+    run(&bb, &platform, &bob, &["settings"]);
+    let hers = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().unique_id.clone();
+    assert!(panel(&bob).context.starts_with(&hers));
+    let slot = panel(&bob).items.iter().find(|item| item.id == "BREAK_BLOCKS").unwrap().slot;
+    assert!(bb.panel_click(&platform, &bob.id(), slot, Click::Left));
+    platform.run_ticks();
+    assert!(bob.heard().contains("rank is not high enough"), "{}", bob.heard());
+}
+
+#[test]
+fn an_owner_without_a_settings_permission_cannot_change_it() {
+    let (bb, platform, alice, _, _) = two_islands();
+    run(&bb, &platform, &alice, &["settings"]);
+    let slot = |id: &str| bb.panel_of(&alice.id()).unwrap().items.iter().find(|item| item.id == id).unwrap().slot;
+    let changed = |id: &str| bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().flags.contains_key(id);
+    let node = bb.permission_node("settings.BREAK_BLOCKS");
+    assert!(bb.extra_permissions().contains(&("settings.BREAK_BLOCKS".into(), "may change the island setting BREAK_BLOCKS".into(), true)));
+    alice.revoked.borrow_mut().insert(node.clone());
+    for (flag, allowed) in [("BREAK_BLOCKS", false), ("PLACE_BLOCKS", true)] {
+        assert!(bb.panel_click(&platform, &alice.id(), slot(flag), Click::Left));
+        platform.run_ticks();
+        assert_eq!(changed(flag), allowed, "{flag}");
+    }
+    assert!(alice.heard().contains(&node), "{}", alice.heard());
+}
+
+#[test]
+fn limited_mobs_are_removed_when_they_leave_their_island() {
+    let (bb, platform, alice, _, _) = two_islands();
+    let world = platform.world("test_world").unwrap();
+    let put = |kind: &str, at: [f64; 3]| {
+        let spec = crate::MobSpec { kind: format!("minecraft:{kind}"), ..Default::default() };
+        let id = block_on(world.spawn_mob(at, &spec, false)).unwrap();
+        bb.mob_spawned("test_world", id, &spec.kind, at);
+        id
+    };
+    let island = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();
+    let range = f64::from(island.protection_range);
+    let (home, outside) = ([0.5, 120.0, 0.5], [range + 5.5, 120.0, 0.5]);
+    let alive = |id: crate::MobId| world.mobs.borrow()[id as usize].alive;
+    let (stays, leaves, cow) = (put("ghast", home), put("bat", home), put("cow", home));
+    block_on(world.move_mob(leaves, outside));
+    block_on(world.move_mob(cow, outside));
+    bb.keep_mobs_home(&platform);
+    assert_eq!((alive(stays), alive(leaves), alive(cow)), (true, false, true), "only a limited kind that left is removed");
+    // One that stayed is still watched.
+    block_on(world.move_mob(stays, outside));
+    bb.keep_mobs_home(&platform);
+    assert!(!alive(stays));
+
+    // An admin chooses the kinds in the panel the flag opens.
+    let admin = FakePlayer { admin: true, ..platform.join("root") };
+    block_on(bb.open_limited_mobs(&platform, &admin, 0));
+    let icon = |kind: &str| bb.panel_of(&admin.id()).unwrap().items.into_iter().find(|i| i.id.ends_with(&format!(":{kind}"))).unwrap().icon;
+    assert_eq!((icon("bat").as_str(), icon("cow").as_str()), ("minecraft:green_shulker_box", "minecraft:red_shulker_box"));
+    for kind in ["0:bat", "0:cow"] {
+        block_on(bb.limited_mobs_click(&platform, &admin, kind));
+    }
+    assert_eq!((icon("bat").as_str(), icon("cow").as_str()), ("minecraft:red_shulker_box", "minecraft:green_shulker_box"));
+    block_on(bb.limited_mobs_click(&platform, &alice, "0:bat"));
+    let (bat, cow) = (put("bat", home), put("cow", home));
+    for mob in [bat, cow] {
+        block_on(world.move_mob(mob, outside));
+    }
+    bb.keep_mobs_home(&platform);
+    assert_eq!((alive(bat), alive(cow)), (true, false), "players cannot change it, and the admin's choice counts");
+    // The second page has the rest.
+    block_on(bb.limited_mobs_click(&platform, &admin, "1:"));
+    assert_eq!(icon("zombie"), "minecraft:red_shulker_box");
 }
