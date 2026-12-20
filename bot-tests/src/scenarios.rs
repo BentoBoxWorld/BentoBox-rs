@@ -52,6 +52,7 @@ scenarios!(
     an_island_comes_with_its_crafter_and_pot_filled,
     visitors_potions_touch_nobody_else,
     a_bat_is_gone_once_it_leaves_its_island,
+    levels_menus_show_values_and_the_islands_blocks,
 );
 
 /// A new island for the bot, standing on it.
@@ -1552,5 +1553,48 @@ async fn a_bat_is_gone_once_it_leaves_its_island() {
     assert!(there("chicken").await, "other mobs may go where they like");
     assert!(!there("bat").await, "the bat is removed");
     console("kill @e[tag=strays]");
+    bot.leave();
+}
+
+async fn levels_menus_show_values_and_the_islands_blocks() {
+    let bot = island("Vally").await;
+    // Named: a block with a value, one only the server's own list has, an item, and nothing.
+    bot.command_says("ob value diamond_block", "The value of 'Diamond Block' is: 300").await;
+    bot.command_says("ob value poplar_planks", "The value of 'Poplar Planks' is: 1").await;
+    bot.command_says("ob value stick", "That item has no value").await;
+    bot.command_says("ob value nonsense", "The 'nonsense' does not exist in game").await;
+
+    bot.command("ob value");
+    let panel = bot.panel("Block Values").await;
+    assert!(panel.has("Acacia Button") && !panel.has("Previous Page"), "the first page, by name");
+    panel.click("Next Page");
+    bot.pause(1000).await;
+    assert!(bot.panel("Block Values").await.has("Previous Page"), "the second page");
+    bot.panel("Block Values").await.click("Search");
+    bot.expect_chat("Please enter a search value").await;
+    bot.say("wall_torch");
+    bot.expect_chat("Search value updated").await;
+    let panel = bot.panel("Block Values").await;
+    for torch in ["Redstone Wall Torch", "Copper Wall Torch"] {
+        assert!(panel.has(torch), "{torch} is found");
+    }
+    assert!(!panel.has("Acacia Button"), "and nothing else");
+    panel.close();
+    bot.pause(500).await;
+
+    console("execute at Vally run fill ~3 ~ ~3 ~4 ~ ~3 minecraft:diamond_block");
+    console("execute at Vally run setblock ~3 ~1 ~3 minecraft:wall_torch");
+    bot.pause(500).await;
+    bot.command("ob level");
+    bot.expect_chat("Island level is").await;
+    bot.command("ob detail");
+    let panel = bot.panel("Vally's island").await;
+    let diamonds = panel.item("2 x Diamond Block");
+    assert!(diamonds.lore.iter().any(|line| line.contains("Calculated value: 600")), "{:?}", diamonds.lore);
+    panel.click("All Blocks");
+    bot.pause(1000).await;
+    bot.panel("Vally's island").await.click("Sort by Name");
+    bot.pause(1000).await;
+    assert!(bot.panel("Vally's island").await.has("Sort by Value"), "the next order");
     bot.leave();
 }

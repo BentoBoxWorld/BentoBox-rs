@@ -66,8 +66,8 @@ meet them.
 
 ### Add-ons
 
-- **Level:** top tens by day, week and month; the detail, donation and value menus; donated
-  blocks; chest contents; block values for each world; `level setvalue`.
+- **Level:** top tens by day, week and month; donated blocks; chest contents; a value for
+  each kind of spawner (all count as a plain spawner); `level setvalue`.
 - **Warps:** letting team members place the sign.
 - **Challenges:** team challenges (the five that ship are left out), menus for editing,
   rewards of money, challenges that need money, a biome or an advancement, statistics about

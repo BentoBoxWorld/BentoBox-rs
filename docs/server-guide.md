@@ -294,11 +294,18 @@ Add-ons work with every game.
 | --- | --- |
 | `level [player]` | Count the blocks on your island, or show another player's level |
 | `top` | The top ten |
-| `value [hand\|<block>]` | What a block is worth |
+| `value` | A menu of what every block is worth, to sort and search |
+| `value <hand\|block>` | What one block is worth, how many your island has and how many count |
+| `detail` | A menu of the blocks found on your island at the last count |
 | admin `level <player>`, `level sethandicap` | Count an island, or set where its level starts |
 | admin `levelstatus`, `stats`, `top`, `top remove` | What is being counted, totals, and the top ten |
 
-`level/blockconfig.yml` holds the value and limit of each block. In `level/config.yml`:
+`level/blockconfig.yml` holds the value and limit of each block. A world can have values of
+its own under `worlds:`; a game's nether and end go by its overworld's values unless they
+have theirs. Blocks under `hidden-blocks` are left out of the menus. Blocks of your server
+that the file does not list are added to it with a value of 1.
+
+In `level/config.yml`:
 `levelcost` is the points in a level, `level-calc` the formula, `levelwait` the wait
 between counts, `deathpenalty` the points each death takes, `underwater` what blocks below
 the sea are worth, and `nether` and `end` whether those parts count.
