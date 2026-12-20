@@ -38,6 +38,8 @@ impl Default for Config {
                 admin_command_aliases: ["acid"].map(String::from).to_vec(),
                 max_team_size: 4,
                 max_homes: 1,
+                // Java AcidIsland allows these on islands only.
+                flags: ["ITEM_DROP", "ITEM_PICKUP", "HURT_MONSTERS", "ENDER_PEARL"].map(|flag| (flag.to_string(), false)).into(),
                 nether_generate: true,
                 nether_islands: true,
                 end_generate: true,

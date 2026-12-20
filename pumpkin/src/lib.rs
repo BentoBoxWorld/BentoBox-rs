@@ -20,16 +20,16 @@ use pumpkin_plugin_api::command::{
 };
 use pumpkin_plugin_api::commands::{CommandHandler, CommandSuggestionHandler};
 use pumpkin_plugin_api::events::{
-    BlockBreakEvent, BlockDamageEvent, BlockExplodeEvent, BlockFormEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent, BlockPlaceEvent,
-    DialogClickActionEvent, EntityChangeBlockEvent, EntityCombustEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, EntityExplodeEvent,
-    EntityPortalEvent, EventHandler, EventPriority, EventRef, InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent,
-    PlayerChangedWorldEvent, PlayerChatEvent, PlayerDeathEvent, PlayerDropItemEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
-    PlayerSpawnLocationEvent, SignChangeEvent,
+    BlockBreakEvent, BlockBurnEvent, BlockDamageEvent, BlockExplodeEvent, BlockFormEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent,
+    BlockPlaceEvent, BlockSpreadEvent, DialogClickActionEvent, EntityChangeBlockEvent, EntityCombustEvent, EntityDamageByEntityEvent, EntityDamageEvent,
+    EntityDeathEvent, EntityExplodeEvent, EntityPickupItemEvent, EntityPortalEvent, EventHandler, EventPriority, EventRef, InventoryClickEvent,
+    InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerChatEvent, PlayerDeathEvent, PlayerDropItemEvent,
+    PlayerInteractEntityEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerSpawnLocationEvent, PlayerTeleportEvent, SignChangeEvent,
 };
 use pumpkin_plugin_api::host::boss_bar::{BossBar, BossBarColor, BossBarDivision};
 use pumpkin_plugin_api::host::common::ClickType;
 use pumpkin_plugin_api::host::common::{BlockPos as HostPos, GameMode as GameModeKind, Hand, NbtEntry, NbtTag, NbtTree};
-use pumpkin_plugin_api::host::event::InteractAction;
+use pumpkin_plugin_api::host::event::{EntityInteractionAction, InteractAction};
 use pumpkin_plugin_api::host::gui::Gui;
 use pumpkin_plugin_api::host::inventory::Inventory;
 use pumpkin_plugin_api::host::permission::PermissionLevel;
@@ -427,6 +427,11 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
         PlayerBucketEmptyEvent,
         PlayerBucketFillEvent,
         PlayerInteractEvent,
+        PlayerInteractEntityEvent,
+        EntityPickupItemEvent,
+        PlayerTeleportEvent,
+        BlockSpreadEvent,
+        BlockBurnEvent,
         BlockExplodeEvent,
         EntityExplodeEvent,
         BlockPistonExtendEvent,
@@ -2038,6 +2043,22 @@ fn drop_a_tick_later(world_name: String, pos: HostPos, drops: Vec<pumpkin_plugin
     });
 }
 
+/// The block a position is in.
+fn block_at((x, y, z): (f64, f64, f64)) -> BlockPos {
+    BlockPos::new(x.floor() as i32, y.floor() as i32, z.floor() as i32)
+}
+
+/// What kind of entity this is, as in `ender_pearl`.
+fn kind_of(entity: &pumpkin_plugin_api::host::world::Entity) -> String {
+    snake_case(&format!("{:?}", entity.get_type()))
+}
+
+/// What kind of entity exploded. Lit TNT has been taken out of the world by the time its
+/// explosion is told of, and is the only thing that has.
+fn exploder(world: &World, id: i32) -> String {
+    world.get_entity_by_id(id).map_or_else(|| "tnt".to_string(), |entity| kind_of(&entity))
+}
+
 fn pos_of(p: HostPos) -> BlockPos {
     BlockPos::new(p.x, p.y, p.z)
 }
@@ -2142,6 +2163,18 @@ impl<G: GameMode> EventHandler<PlayerInteractEvent> for Protection<G> {
     async fn handle(&self, server: Server, event: EventRef<'_, PlayerInteractEvent>) {
         let Ok(data) = event.get() else { return };
         let (Some(pos), InteractAction::RightClickBlock) = (data.clicked_pos, data.action) else { return };
+        let world = data.player.get_world().get_name();
+        // Lighting fires, and putting down what is not a block.
+        if !data.cancelled && self.bentobox.game_mode.settings().has_world(&world) {
+            let held = match data.player.get_item_in_hand(data.hand) {
+                Some(item) => item.get_registry_key().await,
+                None => String::new(),
+            };
+            if Flag::for_item_used_on(&held, &data.block).iter().any(|flag| self.refused(&data.player, &world, pos, *flag)) {
+                let _ = event.update(|e| e.cancelled = true);
+                return;
+            }
+        }
         // A bucket on obsidian may scoop it back up as lava.
         if !data.cancelled && data.block.strip_prefix("minecraft:").unwrap_or(&data.block) == "obsidian" && matches!(data.hand, Hand::Right) {
             let at = pos_of(pos);
@@ -2160,7 +2193,6 @@ impl<G: GameMode> EventHandler<PlayerInteractEvent> for Protection<G> {
             return;
         }
         let Some(flag) = Flag::for_use_of(&data.block) else { return };
-        let world = data.player.get_world().get_name();
         if !data.cancelled && self.refused(&data.player, &world, pos, flag) {
             let _ = event.update(|e| e.cancelled = true);
         }
@@ -2178,6 +2210,79 @@ impl<G: GameMode> EventHandler<PlayerDropItemEvent> for Protection<G> {
     }
 }
 
+/// Item frames, armour stands, villagers and vehicles.
+impl<G: GameMode> EventHandler<PlayerInteractEntityEvent> for Protection<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerInteractEntityEvent>) {
+        let Ok(data) = event.get() else { return };
+        let world = data.player.get_world();
+        if data.cancelled || !self.bentobox.game_mode.settings().has_world(&world.get_name()) {
+            return;
+        }
+        let Some(entity) = world.get_entity_by_id(data.entity_id) else { return };
+        let kind = kind_of(&entity);
+        let flags = match data.action {
+            EntityInteractionAction::Attack => Flag::for_breaking_entity(&kind),
+            _ => Flag::for_use_of_entity(&kind, data.sneaking),
+        };
+        let at = host_pos(block_at(entity.get_position()));
+        if flags.iter().any(|flag| self.refused(&data.player, &world.get_name(), at, *flag)) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<EntityPickupItemEvent> for Protection<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, EntityPickupItemEvent>) {
+        let Ok(data) = event.get() else { return };
+        // Mobs may pick up what they like.
+        let Some(player) = server.get_all_players().into_iter().find(|p| i32::try_from(p.as_entity().get_id()) == Ok(data.entity_id)) else { return };
+        let at = host_pos(block_at(player.get_position()));
+        if !data.cancelled && self.refused(&player, &player.get_world().get_name(), at, Flag::ItemPickup) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+/// How far from where a player is going an ender pearl may be to have sent them there.
+const PEARL_REACH: f64 = 3.0;
+
+impl<G: GameMode> EventHandler<PlayerTeleportEvent> for Protection<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerTeleportEvent>) {
+        let Ok(data) = event.get() else { return };
+        let world = data.player.get_world();
+        if data.cancelled || !self.bentobox.game_mode.settings().has_world(&world.get_name()) {
+            return;
+        }
+        // The event does not say what sent the player, but a pearl is still there then.
+        let to = data.to_position;
+        let (min, max) = ((to.0 - PEARL_REACH, to.1 - PEARL_REACH, to.2 - PEARL_REACH), (to.0 + PEARL_REACH, to.1 + PEARL_REACH, to.2 + PEARL_REACH));
+        let by_pearl = world.get_entities_in_box(min, max).iter().any(|entity| kind_of(entity) == "ender_pearl");
+        if by_pearl && self.refused(&data.player, &world.get_name(), host_pos(block_at(to)), Flag::EnderPearl) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<BlockSpreadEvent> for Protection<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, BlockSpreadEvent>) {
+        let Ok(data) = event.get() else { return };
+        // Fire is all the server tells of, but grass and mushrooms spread too.
+        let is_fire = data.target_world.get_block(data.source_pos).name.ends_with("fire");
+        if !data.cancelled && is_fire && !self.bentobox.fire_may(&data.target_world.get_name(), pos_of(data.target_pos), Flag::FireSpread) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<BlockBurnEvent> for Protection<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, BlockBurnEvent>) {
+        let Ok(data) = event.get() else { return };
+        if !data.cancelled && !self.bentobox.fire_may(&data.target_world.get_name(), pos_of(data.block_pos), Flag::FireBurning) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
 /// Hurting mobs is for the ranks the island allows, and hurting players for islands with
 /// PVP on. Bosses look after themselves.
 impl<G: GameMode> EventHandler<EntityDamageByEntityEvent> for Protection<G> {
@@ -2185,6 +2290,15 @@ impl<G: GameMode> EventHandler<EntityDamageByEntityEvent> for Protection<G> {
         let Ok(data) = event.get() else { return };
         if data.cancelled || self.bentobox.is_boss(data.entity_id) {
             return;
+        }
+        if data.cause.to_lowercase().contains("explosion")
+            && let Some(target) = data.target_world.get_entity_by_id(data.entity_id)
+        {
+            let kind = exploder(&data.target_world, data.damager_id);
+            if !self.bentobox.blast_may_hurt(&data.target_world.get_name(), &kind, block_at(target.get_position())) {
+                let _ = event.update(|e| e.cancelled = true);
+                return;
+            }
         }
         // A player, or what a player shot or threw.
         let uuid = data.shooter_uuid.or_else(|| data.target_world.get_entity_by_id(data.damager_id).map(|e| e.get_uuid()));
@@ -2227,13 +2341,13 @@ impl<G: GameMode> EventHandler<EntityExplodeEvent> for Protection<G> {
             return;
         }
         let world = data.target_world.get_name();
-        let kind = data.target_world.get_entity_by_id(data.entity_id).map(|e| snake_case(&format!("{:?}", e.get_type()))).unwrap_or_default();
+        let kind = exploder(&data.target_world, data.entity_id);
         let at = [data.position.0, data.position.1, data.position.2];
         let mut blocks: Vec<BlockPos> = data.affected_blocks.iter().copied().map(pos_of).collect();
         // What a boss fight blows up hurts players, not islands.
         if self.bentobox.is_fight_blast(&world, data.entity_id, &kind, at) {
             blocks.clear();
-        } else if !self.bentobox.remove_fixed_blocks(&world, &mut blocks) {
+        } else if !self.bentobox.spare_from_blast(&world, &kind, block_at(data.position), &mut blocks) {
             return;
         }
         let keep: Vec<HostPos> = blocks.into_iter().map(host_pos).collect();

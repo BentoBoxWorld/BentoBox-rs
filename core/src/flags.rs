@@ -51,6 +51,11 @@ impl Mode {
 pub const ON: i32 = 0;
 pub const OFF: i32 = -1;
 
+/// The flags Java OneBlock and BSkyBlock hide from players: they are for admins to decide
+/// about. Some are not in [`Flag`] yet.
+pub const HIDDEN: [&str; 8] =
+    ["TNT_DAMAGE", "BLOCK_EXPLODE_DAMAGE", "FIRE_BURNING", "FIRE_IGNITE", "FIRE_SPREAD", "LEAF_DECAY", "ENDERMAN_TELEPORT", "SHULKER_TELEPORT"];
+
 /// A flag. Ids match Java BentoBox's flag ids.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Flag {
@@ -100,10 +105,22 @@ pub enum Flag {
     IslandRespawn,
     ObsidianScooping,
     PreventTeleportWhenFalling,
+    ItemFrame,
+    ArmorStand,
+    Trading,
+    EnderPearl,
+    FlintAndSteel,
+    TntPriming,
+    ItemPickup,
+    FireBurning,
+    FireSpread,
+    TntDamage,
+    CreeperBlockDamage,
+    CreeperDamage,
 }
 
 impl Flag {
-    pub const ALL: [Flag; 46] = [
+    pub const ALL: [Flag; 58] = [
         Flag::BreakBlocks,
         Flag::PlaceBlocks,
         Flag::Bucket,
@@ -150,6 +167,18 @@ impl Flag {
         Flag::IslandRespawn,
         Flag::ObsidianScooping,
         Flag::PreventTeleportWhenFalling,
+        Flag::ItemFrame,
+        Flag::ArmorStand,
+        Flag::Trading,
+        Flag::EnderPearl,
+        Flag::FlintAndSteel,
+        Flag::TntPriming,
+        Flag::ItemPickup,
+        Flag::FireBurning,
+        Flag::FireSpread,
+        Flag::TntDamage,
+        Flag::CreeperBlockDamage,
+        Flag::CreeperDamage,
     ];
 
     /// The id used in saved islands, in config and in locale keys.
@@ -201,13 +230,27 @@ impl Flag {
             Flag::IslandRespawn => "ISLAND_RESPAWN",
             Flag::ObsidianScooping => "OBSIDIAN_SCOOPING",
             Flag::PreventTeleportWhenFalling => "PREVENT_TELEPORT_WHEN_FALLING",
+            Flag::ItemFrame => "ITEM_FRAME",
+            Flag::ArmorStand => "ARMOR_STAND",
+            Flag::Trading => "TRADING",
+            Flag::EnderPearl => "ENDER_PEARL",
+            Flag::FlintAndSteel => "FLINT_AND_STEEL",
+            Flag::TntPriming => "TNT_PRIMING",
+            Flag::ItemPickup => "ITEM_PICKUP",
+            Flag::FireBurning => "FIRE_BURNING",
+            Flag::FireSpread => "FIRE_SPREAD",
+            Flag::TntDamage => "TNT_DAMAGE",
+            Flag::CreeperBlockDamage => "CREEPER_BLOCK_DAMAGE",
+            Flag::CreeperDamage => "CREEPER_DAMAGE",
         }
     }
 
     pub fn kind(self) -> FlagKind {
         match self {
-            Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd => FlagKind::Setting,
-            Flag::IslandRespawn | Flag::ObsidianScooping | Flag::PreventTeleportWhenFalling => FlagKind::WorldSetting,
+            Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd | Flag::FireBurning | Flag::FireSpread | Flag::TntDamage | Flag::CreeperBlockDamage => {
+                FlagKind::Setting
+            }
+            Flag::IslandRespawn | Flag::ObsidianScooping | Flag::PreventTeleportWhenFalling | Flag::CreeperDamage => FlagKind::WorldSetting,
             _ => FlagKind::Protection,
         }
     }
@@ -228,6 +271,8 @@ impl Flag {
             | Flag::SignEditing
             | Flag::HurtMonsters
             | Flag::ItemDrop
+            | Flag::ItemPickup
+            | Flag::Trading
             | Flag::PvpOverworld
             | Flag::PvpNether
             | Flag::PvpEnd => Mode::Basic,
@@ -240,7 +285,13 @@ impl Flag {
             | Flag::FlowerPot
             | Flag::Bookshelf
             | Flag::HurtAnimals
-            | Flag::HurtVillagers => Mode::Advanced,
+            | Flag::HurtVillagers
+            | Flag::ItemFrame
+            | Flag::ArmorStand
+            | Flag::FlintAndSteel
+            | Flag::FireBurning
+            | Flag::FireSpread
+            | Flag::TntDamage => Mode::Advanced,
             Flag::Lock | Flag::ChangeSettings => Mode::TopRow,
             _ => Mode::Expert,
         }
@@ -295,6 +346,18 @@ impl Flag {
             Flag::IslandRespawn => "minecraft:torch",
             Flag::ObsidianScooping => "minecraft:obsidian",
             Flag::PreventTeleportWhenFalling => "minecraft:feather",
+            Flag::ItemFrame => "minecraft:item_frame",
+            Flag::ArmorStand => "minecraft:armor_stand",
+            Flag::Trading => "minecraft:emerald",
+            Flag::EnderPearl => "minecraft:ender_pearl",
+            Flag::FlintAndSteel => "minecraft:flint_and_steel",
+            Flag::TntPriming => "minecraft:tnt",
+            Flag::ItemPickup => "minecraft:sugar_cane",
+            Flag::FireBurning => "minecraft:charcoal",
+            Flag::FireSpread => "minecraft:firework_star",
+            Flag::TntDamage => "minecraft:tnt",
+            Flag::CreeperBlockDamage => "minecraft:gunpowder",
+            Flag::CreeperDamage => "minecraft:green_shulker_box",
         }
     }
 
@@ -303,14 +366,32 @@ impl Flag {
     /// [`OFF`]. These are the values of Java OneBlock's config.
     pub fn default_rank(self) -> i32 {
         match self {
-            Flag::Gate | Flag::NoteBlock | Flag::CraftingTable | Flag::Enchanting | Flag::HurtMonsters | Flag::ItemDrop | Flag::Lock => {
-                RanksManager::VISITOR_RANK
-            }
+            Flag::Gate
+            | Flag::NoteBlock
+            | Flag::CraftingTable
+            | Flag::Enchanting
+            | Flag::HurtMonsters
+            | Flag::ItemDrop
+            | Flag::ItemPickup
+            | Flag::Trading
+            | Flag::Lock => RanksManager::VISITOR_RANK,
             Flag::ChangeSettings => RanksManager::OWNER_RANK,
             Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd | Flag::PreventTeleportWhenFalling => OFF,
-            Flag::IslandRespawn | Flag::ObsidianScooping => ON,
+            Flag::IslandRespawn | Flag::ObsidianScooping | Flag::CreeperDamage => ON,
+            Flag::FireBurning | Flag::FireSpread | Flag::TntDamage | Flag::CreeperBlockDamage => ON,
             _ => RanksManager::MEMBER_RANK,
         }
+    }
+
+    /// Whether a protection flag lets players do what it guards outside islands, unless the
+    /// world's config says otherwise.
+    pub fn allowed_outside_islands(self) -> bool {
+        matches!(self, Flag::ItemDrop | Flag::ItemPickup | Flag::HurtMonsters | Flag::EnderPearl)
+    }
+
+    /// True if Java BentoBox hides the flag from players until an admin shows it.
+    pub fn hidden_by_default(self) -> bool {
+        self == Flag::CreeperBlockDamage
     }
 
     /// The lowest and highest rank a click can set a protection flag to.
@@ -396,6 +477,49 @@ impl Flag {
             _ if name.starts_with("potted_") => Flag::FlowerPot,
             _ => return None,
         })
+    }
+
+    /// The flags that guard using an item on this block, all of which must allow it.
+    pub fn for_item_used_on(item: &str, block: &str) -> &'static [Flag] {
+        let bare = |name: &str| name.strip_prefix("minecraft:").unwrap_or(name).to_string();
+        let (item, block) = (bare(item), bare(block));
+        match item.as_str() {
+            "flint_and_steel" | "fire_charge" if block == "tnt" => &[Flag::FlintAndSteel, Flag::TntPriming],
+            "flint_and_steel" | "fire_charge" => &[Flag::FlintAndSteel],
+            "armor_stand" | "end_crystal" | "item_frame" | "glow_item_frame" | "painting" | "firework_rocket" | "bone_meal" => &[Flag::PlaceBlocks],
+            "ender_eye" if block == "end_portal_frame" => &[Flag::PlaceBlocks],
+            "glowstone" if block == "respawn_anchor" => &[Flag::PlaceBlocks],
+            _ if item.ends_with("minecart") && block.ends_with("rail") => &[Flag::PlaceBlocks],
+            _ if item.ends_with("_boat") || item.ends_with("_raft") => &[Flag::PlaceBlocks],
+            _ => &[],
+        }
+    }
+
+    /// The flags that guard using (right-clicking) an entity, all of which must allow it.
+    pub fn for_use_of_entity(entity: &str, sneaking: bool) -> &'static [Flag] {
+        match entity.strip_prefix("minecraft:").unwrap_or(entity) {
+            "item_frame" | "glow_item_frame" => &[Flag::PlaceBlocks, Flag::ItemFrame],
+            "armor_stand" => &[Flag::ArmorStand],
+            "villager" => &[Flag::Trading],
+            "chest_minecart" | "hopper_minecart" => &[Flag::Container],
+            "furnace_minecart" => &[Flag::Furnace],
+            // Without sneaking it is for riding.
+            name if sneaking && (name.ends_with("chest_boat") || name.ends_with("chest_raft")) => &[Flag::Container],
+            _ => &[],
+        }
+    }
+
+    /// The flags that guard breaking an entity that is a thing and not a mob, all of which
+    /// must allow it.
+    pub fn for_breaking_entity(entity: &str) -> &'static [Flag] {
+        match entity.strip_prefix("minecraft:").unwrap_or(entity) {
+            "item_frame" | "glow_item_frame" => &[Flag::BreakBlocks, Flag::ItemFrame],
+            "armor_stand" => &[Flag::BreakBlocks, Flag::ArmorStand],
+            "painting" | "end_crystal" | "leash_knot" => &[Flag::BreakBlocks],
+            // Java has flags of their own for these two, which are not here yet.
+            name if name.ends_with("minecart") || name.ends_with("_boat") || name.ends_with("_raft") => &[Flag::BreakBlocks],
+            _ => &[],
+        }
     }
 
     /// The flag that guards a player hurting this kind of mob, if any. Players are not

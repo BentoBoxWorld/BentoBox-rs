@@ -45,6 +45,7 @@ scenarios!(
     a_challenge_takes_blocks_and_mobs,
     magic_blocks_of_every_kind,
     a_nether_without_islands_and_one_with_a_roof,
+    flags_guard_things_fire_and_blasts,
 );
 
 /// A new island for the bot, standing on it.
@@ -1074,4 +1075,83 @@ async fn a_nether_without_islands_and_one_with_a_roof() {
     let back = bot.position();
     assert!(near_home(&back), "a portal leads home: {back:?}, not {home:?}");
     bot.leave();
+}
+
+async fn flags_guard_things_fire_and_blasts() {
+    // The tests' config has TNT damage off, and picking up items for the team only.
+    let owner = island("Percy").await;
+    let magic = owner.block_below();
+    let set = |dx: i32, dy: i32, dz: i32, block: &str| {
+        console(&format!("execute at Percy run setblock {} {} {} minecraft:{block}", magic.x + dx, magic.y + dy, magic.z + dz));
+        BlockPos::new(magic.x + dx, magic.y + dy, magic.z + dz)
+    };
+    for (dx, dz) in [(2, 0), (3, 0), (4, 0), (2, 1), (3, 1), (4, 1)] {
+        set(dx, 0, dz, "bedrock");
+    }
+    let visitor = Bot::join("Vera").await;
+    console(&format!("execute at Percy run tp Vera {}.5 {} {}.5", magic.x + 3, magic.y + 1, magic.z));
+    visitor.pause(2500).await;
+
+    // Fire.
+    let stone = set(4, 1, 0, "stone");
+    visitor.give("flint_and_steel", 1).await;
+    visitor.hold(0).await;
+    assert_eq!(visitor.held(), "FlintAndSteel");
+    visitor.forget();
+    visitor.place_against(stone, Direction::Up).await;
+    visitor.expect_action_bar("protected").await;
+    assert_eq!(visitor.block_at(BlockPos::new(stone.x, stone.y + 1, stone.z)), "Air", "nothing burns");
+
+    // Armour stands.
+    console(&format!("execute at Percy run summon minecraft:armor_stand {}.5 {} {}.5", magic.x + 2, magic.y + 1, magic.z + 1));
+    visitor.pause(1500).await;
+    visitor.forget();
+    visitor.attack_nearest("ArmorStand");
+    visitor.expect_action_bar("protected").await;
+    visitor.attack_nearest("ArmorStand");
+    visitor.pause(1000).await;
+    assert_eq!(visitor.mobs("ArmorStand").len(), 1, "the armour stand is still there");
+
+    // Items on the ground.
+    let pick_up = format!("summon minecraft:item ~ ~ ~ {{Item:{{id:\"minecraft:apple\",count:1}}}}");
+    console(&format!("execute at Vera run {pick_up}"));
+    visitor.pause(3000).await;
+    assert_eq!(visitor.count_of("Apple"), 0, "the visitor leaves the apple");
+    console(&format!("execute at Percy run {pick_up}"));
+    owner.pause(3000).await;
+    assert!(owner.count_of("Apple") >= 1, "the owner may have it");
+
+    // Ender pearls.
+    visitor.give("ender_pearl", 1).await;
+    for slot in 0..9 {
+        if visitor.held() == "EnderPearl" {
+            break;
+        }
+        visitor.hold(slot).await;
+    }
+    let before = visitor.position();
+    visitor.forget();
+    // Out of reach, or the client would click the block and keep the pearl.
+    let wall = set(10, 2, 0, "bedrock");
+    visitor.pause(1000).await;
+    visitor.use_on_fluid(wall).await;
+    visitor.expect_action_bar("Enderpearl use disabled").await;
+    assert_eq!(visitor.count_of("EnderPearl"), 0, "it was thrown");
+    visitor.pause(1000).await;
+    let after = visitor.position();
+    assert!((after.x - before.x).abs() < 0.5 && (after.z - before.z).abs() < 0.5, "the pearl takes nobody anywhere: {before:?}, {after:?}");
+    visitor.leave();
+
+    // TNT does nothing here, and a creeper takes blocks, but never the magic block.
+    console(&format!("execute at Percy run tp Percy {}.5 {} {}.5", magic.x, magic.y + 30, magic.z));
+    console("gamemode creative Percy");
+    let glass = set(0, 1, 1, "glass");
+    console(&format!("execute at Percy run summon minecraft:tnt {}.5 {} {}.5 {{fuse:20}}", magic.x, magic.y + 1, magic.z));
+    owner.pause(6000).await;
+    assert_eq!((owner.block_at(glass), owner.block_at(magic)), ("Glass".into(), "GrassBlock".into()), "TNT damage is off");
+    console(&format!("execute at Percy run summon minecraft:creeper {}.5 {} {}.5 {{ignited:1b}}", magic.x, magic.y + 1, magic.z));
+    owner.pause(5000).await;
+    assert_eq!((owner.block_at(glass), owner.block_at(magic)), ("Air".into(), "GrassBlock".into()), "creeper damage is on");
+    console("gamemode survival Percy");
+    owner.leave();
 }

@@ -261,6 +261,19 @@ impl<G: GameMode> BentoBox<G> {
         result
     }
 
+    /// [`check`](Self::check) for several flags, all of which must allow it.
+    pub fn check_all(
+        &self,
+        world: &str,
+        pos: BlockPos,
+        player: &PlayerId,
+        language: &str,
+        bypass: bool,
+        flags: impl IntoIterator<Item = Flag>,
+    ) -> Result<(), String> {
+        flags.into_iter().try_for_each(|flag| self.check(world, pos, player, language, bypass, flag))
+    }
+
     /// Whether `player` may hurt a `kind` of mob, or another player, at `pos`: `Ok`, or
     /// the message to show them. Mobs are guarded by the `HURT_` protection flags;
     /// players by the island's PVP setting, which nobody bypasses.
@@ -269,7 +282,8 @@ impl<G: GameMode> BentoBox<G> {
             return Ok(());
         }
         if kind.strip_prefix("minecraft:").unwrap_or(kind) != "player" {
-            return Flag::for_hurting(kind).map_or(Ok(()), |flag| self.check(world, pos, player, language, bypass, flag));
+            let flags = Flag::for_breaking_entity(kind).iter().copied().chain(Flag::for_hurting(kind));
+            return self.check_all(world, pos, player, language, bypass, flags);
         }
         let flag = Flag::pvp_in(self.game_mode.settings().environment_of(world).unwrap_or(crate::Environment::Normal));
         let on = match self.island_at(world, pos) {

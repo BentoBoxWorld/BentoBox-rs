@@ -1211,6 +1211,68 @@ fn the_settings_panel_has_modes_tabs_and_settings() {
 }
 
 #[test]
+fn things_on_an_island_are_for_its_team() {
+    let (bb, _, alice, bob, _) = two_islands();
+    let at = BlockPos::new(3, 120, 0);
+    let all = |player: &FakePlayer, flags: &[Flag]| bb.check_all("test_world", at, &player.id(), "en_us", false, flags.iter().copied());
+    for used in ["item_frame", "minecraft:armor_stand", "chest_minecart", "furnace_minecart"] {
+        assert!(all(&bob, Flag::for_use_of_entity(used, false)).is_err(), "{used}");
+        assert_eq!(all(&alice, Flag::for_use_of_entity(used, false)), Ok(()), "{used}");
+    }
+    assert_eq!(all(&bob, Flag::for_use_of_entity("villager", false)), Ok(()), "visitors may trade, as in Java's config");
+    assert_eq!(all(&bob, Flag::for_use_of_entity("oak_chest_boat", false)), Ok(()), "a ride");
+    assert!(all(&bob, Flag::for_use_of_entity("oak_chest_boat", true)).is_err(), "its chest");
+    for broken in ["glow_item_frame", "painting", "end_crystal", "tnt_minecart", "cherry_boat"] {
+        assert!(bb.check_hurt("test_world", at, &bob.id(), "en_us", false, broken).is_err(), "{broken}");
+    }
+    for (item, block) in
+        [("flint_and_steel", "stone"), ("fire_charge", "tnt"), ("end_crystal", "obsidian"), ("minecart", "powered_rail"), ("bone_meal", "dirt")]
+    {
+        assert!(all(&bob, Flag::for_item_used_on(item, block)).is_err(), "{item} on {block}");
+    }
+    assert!(Flag::for_item_used_on("minecart", "stone").is_empty() && Flag::for_item_used_on("bread", "stone").is_empty());
+    // Off the islands, items may be picked up and nothing may be lit.
+    let sea = BlockPos::new(5000, 120, 0);
+    assert_eq!(bb.check("test_world", sea, &bob.id(), "en_us", false, Flag::ItemPickup), Ok(()));
+    assert!(bb.check("test_world", sea, &bob.id(), "en_us", false, Flag::FlintAndSteel).is_err());
+}
+
+#[test]
+fn settings_decide_what_fire_and_explosions_do() {
+    let (bb, _, alice, _, _) = two_islands();
+    let (w, on) = ("test_world", BlockPos::new(3, 120, 0));
+    let off = BlockPos::new(5000, 120, 0);
+    let set = |flag: Flag, value: i32| {
+        let mut island = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();
+        island.flags.insert(flag.id().into(), value);
+        bb.islands.lock().unwrap().save(island).unwrap();
+    };
+    let left = |kind: &str, at: BlockPos| {
+        let mut blocks = vec![on, off];
+        bb.spare_from_blast(w, kind, at, &mut blocks);
+        blocks
+    };
+    for kind in ["tnt", "creeper", "fireball"] {
+        assert_eq!(left(kind, off), [on, off], "{kind}: everything is on at first");
+    }
+    set(Flag::TntDamage, crate::flags::OFF);
+    assert_eq!(left("tnt", off), [off], "TNT outside spares the island");
+    assert!(left("tnt_minecart", on).is_empty(), "and on it does nothing at all");
+    assert!(!bb.blast_may_hurt(w, "tnt", on) && bb.blast_may_hurt(w, "tnt", off) && bb.blast_may_hurt(w, "creeper", on));
+    assert_eq!(left("creeper", on), [on, off], "creepers have a setting of their own");
+    set(Flag::CreeperBlockDamage, crate::flags::OFF);
+    assert_eq!(left("creeper", on), [off]);
+    assert_eq!(left("fireball", on), [on, off], "and neither is about fireballs");
+    bb.set_world_flag(Flag::CreeperDamage, false).unwrap();
+    assert!(left("creeper", off).is_empty());
+
+    assert!(bb.fire_may(w, on, Flag::FireSpread) && bb.fire_may(w, on, Flag::FireBurning));
+    set(Flag::FireSpread, crate::flags::OFF);
+    assert!(!bb.fire_may(w, on, Flag::FireSpread) && bb.fire_may(w, on, Flag::FireBurning));
+    assert!(bb.fire_may(w, off, Flag::FireSpread) && bb.fire_may("world", on, Flag::FireSpread));
+}
+
+#[test]
 fn a_locked_island_sends_visitors_away() {
     let (bb, platform, alice, bob, _) = two_islands();
     let visit = |player: &FakePlayer| *player.at.borrow_mut() = Some(("test_world".into(), [3.5, 121.0, 0.5]));

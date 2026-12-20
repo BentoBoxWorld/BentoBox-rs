@@ -34,6 +34,7 @@ impl Default for Config {
                 end_generate: true,
                 end_islands: true,
                 default_game_mode: "SURVIVAL".into(),
+                hidden_flags: bentobox_core::flags::HIDDEN.map(String::from).to_vec(),
                 ..Default::default()
             },
         }

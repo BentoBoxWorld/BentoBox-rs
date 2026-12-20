@@ -48,7 +48,7 @@ impl<G: GameMode> BentoBox<G> {
         let saved = self.world_flags.read().unwrap().flags.get(flag.id()).copied();
         saved.or_else(|| self.game_mode.settings().flags.get(flag.id()).copied()).unwrap_or(match flag.kind() {
             FlagKind::WorldSetting => flag.default_rank() == ON,
-            _ => false,
+            _ => flag.allowed_outside_islands(),
         })
     }
 
@@ -135,7 +135,7 @@ impl<G: GameMode> BentoBox<G> {
     /// True if admins have hidden the flag from players, in the panel or the config.
     pub fn is_hidden(&self, flag: Flag) -> bool {
         let saved = self.world_flags.read().unwrap().hidden.get(flag.id()).copied();
-        saved.unwrap_or_else(|| self.game_mode.settings().hidden_flags.iter().any(|h| h.eq_ignore_ascii_case(flag.id())))
+        saved.unwrap_or_else(|| flag.hidden_by_default() || self.game_mode.settings().hidden_flags.iter().any(|h| h.eq_ignore_ascii_case(flag.id())))
     }
 
     pub fn set_hidden(&self, flag: Flag, hidden: bool) -> std::io::Result<()> {

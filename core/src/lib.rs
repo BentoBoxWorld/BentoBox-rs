@@ -35,6 +35,7 @@ pub mod placing;
 pub mod platform;
 pub mod player_state;
 pub mod prompts;
+mod protection;
 pub mod ranks;
 pub mod reload;
 pub mod resets;

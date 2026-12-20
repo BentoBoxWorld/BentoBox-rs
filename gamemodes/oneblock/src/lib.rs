@@ -91,6 +91,7 @@ impl Default for Config {
                 name_max_length: 20,
                 name_uniqueness: false,
                 default_game_mode: "SURVIVAL".into(),
+                hidden_flags: bentobox_core::flags::HIDDEN.map(String::from).to_vec(),
                 ..Default::default()
             },
         }

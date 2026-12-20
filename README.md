@@ -26,7 +26,7 @@ roadmap for what is still to come.
   `resetflags`, `resetname`, `version`, `team add|kick|setowner|disband`, `help`. All but `tp` and
   `settings` also work from the console.
 - OneBlock commands: `/ob count`, `/ob phases`, `/oba setcount`.
-- Protection: 40 of Java BentoBox's protection flags by rank inside the island's
+- Protection: 47 of Java BentoBox's protection flags by rank inside the island's
   protected area (breaking, placing, buckets, containers and work blocks, doors, redstone,
   hurting animals, monsters and villagers, dropping items), PVP as an island setting,
   and island locking; the magic block cannot fall, be pushed by pistons or be blown up.
@@ -248,6 +248,12 @@ roadmap for what is still to come.
     server's own terrain, which all players share. A portal there leads home.
   - A nether with islands has a roof of bedrock, netherrack and glowstone, unless
     `nether-roof` is false.
+- Fire and explosions: an island's settings say whether fire spreads (`FIRE_SPREAD`) and
+  burns blocks (`FIRE_BURNING`), and whether TNT (`TNT_DAMAGE`) and creepers
+  (`CREEPER_BLOCK_DAMAGE`) break its blocks; `CREEPER_DAMAGE` is for the whole world. As in
+  Java OneBlock and BSkyBlock, these are hidden from players (all but the last) until an
+  admin shows them. Not offered, as the server does not tell plugins: `CROP_TRAMPLE`, and
+  `FIRE_IGNITE` (lava and lightning).
 - `reload` (admin) reads the game mode's config, the addons' configs, OneBlock's phase
   files, blueprints, panel templates and locale files again without a restart. A file
   with a mistake is reported and what was loaded stays in use. The world name, the
@@ -261,7 +267,7 @@ roadmap for what is still to come.
 The [roadmap](ROADMAP.md) has the order things will be done in. In short:
 
 - **Framework**
-  - Most of Java's 150 flags (44 are in), command ranks, typing "confirm" before a reset.
+  - Most of Java's 150 flags (58 are in), command ranks, typing "confirm" before a reset.
   - The `language` command; the team, invite and homes panels.
   - Admin `purge`, `team fix`, `setprotectionlocation`, `range display` and bonus ranges.
   - Team invitations and pending confirmations do not outlast a restart.
@@ -513,7 +519,8 @@ cd bot-tests
   commands; player counts and the spawn island; a BSkyBlock island and its End; a reset
   refused by its cool down and a teleport that waits for the player to stand still; an
   AcidIsland island, its sea and the burn of its water; an inventory for each game; a challenge
-  that takes blocks and a mob; magic blocks of every kind (plant, water, mob); the nether
+  that takes blocks and a mob; a visitor who may not light fires, take an armour stand or
+  an item, or arrive by ender pearl, and TNT and a creeper beside a magic block; magic blocks of every kind (plant, water, mob); the nether
   roof and an ordinary nether; the
   admin blueprint commands: a box with a chest, a coloured sign, a torch, a nether portal
   and a named baby sheep copied and pasted, saved to a file, listed, loaded, made into an
