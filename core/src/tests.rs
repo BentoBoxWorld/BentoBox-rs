@@ -1273,6 +1273,45 @@ fn settings_decide_what_fire_and_explosions_do() {
 }
 
 #[test]
+fn players_are_told_whose_island_they_come_to_and_leave() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let (on, off) = ([3.5, 120.0, 0.5], [5000.5, 120.0, 0.5]);
+    let goes = |player: &FakePlayer, to: [f64; 3]| {
+        let before = player.heard().len();
+        assert!(block_on(bb.player_is_at(&platform, player, to)));
+        player.heard()[before..].to_string()
+    };
+    goes(&bob, off);
+    goes(&alice, off);
+    assert!(goes(&bob, on).contains("Now entering alice's island."));
+    assert_eq!(goes(&bob, on), "", "told once");
+    assert!(goes(&alice, on).contains("Now entering your island: alice's island"));
+    assert!(goes(&bob, off).contains("Now leaving alice's island."));
+    bb.set_world_flag(Flag::EnterExitMessages, false).unwrap();
+    assert_eq!(goes(&bob, on), "");
+}
+
+#[test]
+fn a_locked_island_is_closed_at_its_edge() {
+    let (bb, _, alice, bob, _) = two_islands();
+    let island = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();
+    let edge = (0..).find(|x| !island.on_island(*x, 0)).unwrap();
+    let (outside, inside) = (BlockPos::new(edge, 120, 0), BlockPos::new(edge - 1, 120, 0));
+    let walks = |from, to| block_on(bb.may_walk(&bob, "test_world", from, to));
+    assert!(walks(outside, inside), "open to visitors");
+    let mut locked = island.clone();
+    locked.flags.insert(Flag::Lock.id().into(), RanksManager::MEMBER_RANK);
+    bb.islands.lock().unwrap().save(locked).unwrap();
+    assert!(!walks(outside, inside));
+    assert!(!walks(outside, inside));
+    assert_eq!(bob.heard().matches("This island is locked!").count(), 1, "told once: {}", bob.heard());
+    assert!(walks(inside, outside), "anyone may leave");
+    assert!(walks(inside, BlockPos::new(edge - 2, 120, 0)), "and move about until sent away");
+    assert!(block_on(bb.may_walk(&alice, "test_world", outside, inside)));
+    assert!(block_on(bb.may_walk(&bob, "world", outside, inside)), "another world");
+}
+
+#[test]
 fn a_locked_island_sends_visitors_away() {
     let (bb, platform, alice, bob, _) = two_islands();
     let visit = |player: &FakePlayer| *player.at.borrow_mut() = Some(("test_world".into(), [3.5, 121.0, 0.5]));

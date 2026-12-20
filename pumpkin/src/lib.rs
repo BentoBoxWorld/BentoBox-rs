@@ -24,7 +24,8 @@ use pumpkin_plugin_api::events::{
     BlockPlaceEvent, BlockSpreadEvent, DialogClickActionEvent, EntityChangeBlockEvent, EntityCombustEvent, EntityDamageByEntityEvent, EntityDamageEvent,
     EntityDeathEvent, EntityExplodeEvent, EntityPickupItemEvent, EntityPortalEvent, EventHandler, EventPriority, EventRef, InventoryClickEvent,
     InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerChatEvent, PlayerDeathEvent, PlayerDropItemEvent,
-    PlayerInteractEntityEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerSpawnLocationEvent, PlayerTeleportEvent, SignChangeEvent,
+    PlayerInteractEntityEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerMoveEvent, PlayerSpawnLocationEvent, PlayerTeleportEvent,
+    SignChangeEvent,
 };
 use pumpkin_plugin_api::host::boss_bar::{BossBar, BossBarColor, BossBarDivision};
 use pumpkin_plugin_api::host::common::ClickType;
@@ -430,6 +431,7 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
         PlayerInteractEntityEvent,
         EntityPickupItemEvent,
         PlayerTeleportEvent,
+        PlayerMoveEvent,
         BlockSpreadEvent,
         BlockBurnEvent,
         BlockExplodeEvent,
@@ -2260,6 +2262,28 @@ impl<G: GameMode> EventHandler<PlayerTeleportEvent> for Protection<G> {
         if by_pearl && self.refused(&data.player, &world.get_name(), host_pos(block_at(to)), Flag::EnderPearl) {
             let _ = event.update(|e| e.cancelled = true);
         }
+    }
+}
+
+impl<G: GameMode> EventHandler<PlayerMoveEvent> for Protection<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerMoveEvent>) {
+        let Ok(data) = event.get() else { return };
+        let (from, to) = (block_at(data.from_position), block_at(data.to_position));
+        // Islands end at a column of blocks, and this is told of every step.
+        if data.cancelled || (from.x == to.x && from.z == to.z) {
+            return;
+        }
+        let world = data.player.get_world().get_name();
+        if !self.bentobox.game_mode.settings().has_world(&world) {
+            return;
+        }
+        let player = PumpkinPlayer { player: data.player };
+        if !self.bentobox.may_walk(&player, &world, from, to).await {
+            let _ = event.update(|e| e.cancelled = true);
+            return;
+        }
+        let at = data.to_position;
+        self.bentobox.player_is_at(&PumpkinPlatform { server }, &player, [at.0, at.1, at.2]).await;
     }
 }
 

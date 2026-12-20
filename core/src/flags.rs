@@ -117,10 +117,11 @@ pub enum Flag {
     TntDamage,
     CreeperBlockDamage,
     CreeperDamage,
+    EnterExitMessages,
 }
 
 impl Flag {
-    pub const ALL: [Flag; 58] = [
+    pub const ALL: [Flag; 59] = [
         Flag::BreakBlocks,
         Flag::PlaceBlocks,
         Flag::Bucket,
@@ -179,6 +180,7 @@ impl Flag {
         Flag::TntDamage,
         Flag::CreeperBlockDamage,
         Flag::CreeperDamage,
+        Flag::EnterExitMessages,
     ];
 
     /// The id used in saved islands, in config and in locale keys.
@@ -242,6 +244,7 @@ impl Flag {
             Flag::TntDamage => "TNT_DAMAGE",
             Flag::CreeperBlockDamage => "CREEPER_BLOCK_DAMAGE",
             Flag::CreeperDamage => "CREEPER_DAMAGE",
+            Flag::EnterExitMessages => "ENTER_EXIT_MESSAGES",
         }
     }
 
@@ -250,7 +253,9 @@ impl Flag {
             Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd | Flag::FireBurning | Flag::FireSpread | Flag::TntDamage | Flag::CreeperBlockDamage => {
                 FlagKind::Setting
             }
-            Flag::IslandRespawn | Flag::ObsidianScooping | Flag::PreventTeleportWhenFalling | Flag::CreeperDamage => FlagKind::WorldSetting,
+            Flag::IslandRespawn | Flag::ObsidianScooping | Flag::PreventTeleportWhenFalling | Flag::CreeperDamage | Flag::EnterExitMessages => {
+                FlagKind::WorldSetting
+            }
             _ => FlagKind::Protection,
         }
     }
@@ -358,6 +363,7 @@ impl Flag {
             Flag::TntDamage => "minecraft:tnt",
             Flag::CreeperBlockDamage => "minecraft:gunpowder",
             Flag::CreeperDamage => "minecraft:green_shulker_box",
+            Flag::EnterExitMessages => "minecraft:dirt",
         }
     }
 
@@ -377,7 +383,7 @@ impl Flag {
             | Flag::Lock => RanksManager::VISITOR_RANK,
             Flag::ChangeSettings => RanksManager::OWNER_RANK,
             Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd | Flag::PreventTeleportWhenFalling => OFF,
-            Flag::IslandRespawn | Flag::ObsidianScooping | Flag::CreeperDamage => ON,
+            Flag::IslandRespawn | Flag::ObsidianScooping | Flag::CreeperDamage | Flag::EnterExitMessages => ON,
             Flag::FireBurning | Flag::FireSpread | Flag::TntDamage | Flag::CreeperBlockDamage => ON,
             _ => RanksManager::MEMBER_RANK,
         }

@@ -800,6 +800,7 @@ impl<G: GameMode> BentoBox<G> {
         self.panel_closed(&player.id());
         self.clipboards.lock().unwrap().remove(&player.id());
         self.stop_waiting(&player.id());
+        self.stop_visiting(&player.id());
         self.drop_coops_if_team_gone(platform, &player.id());
         let settings = self.game_mode.settings();
         let world = Some(player.world()).filter(|world| settings.has_world(world));
