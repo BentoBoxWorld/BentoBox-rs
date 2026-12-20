@@ -233,6 +233,7 @@ pub enum Flag {
     InvincibleVisitors,
     RemoveMobs,
     VisitorKeepInventory,
+    GeoLimitMobs,
     /// One that an addon or the game mode brings.
     Own(&'static OwnFlag),
 }
@@ -240,7 +241,7 @@ pub enum Flag {
 impl Flag {
     /// BentoBox's own flags. [`BentoBox::flags`](crate::BentoBox::flags) has those of the
     /// game mode and its addons too.
-    pub const ALL: [Flag; 62] = [
+    pub const ALL: [Flag; 63] = [
         Flag::BreakBlocks,
         Flag::PlaceBlocks,
         Flag::Bucket,
@@ -303,6 +304,7 @@ impl Flag {
         Flag::InvincibleVisitors,
         Flag::RemoveMobs,
         Flag::VisitorKeepInventory,
+        Flag::GeoLimitMobs,
     ];
 
     /// The id used in saved islands, in config and in locale keys.
@@ -371,6 +373,7 @@ impl Flag {
             Flag::InvincibleVisitors => "INVINCIBLE_VISITORS",
             Flag::RemoveMobs => "REMOVE_MOBS",
             Flag::VisitorKeepInventory => "VISITOR_KEEP_INVENTORY",
+            Flag::GeoLimitMobs => "GEO_LIMIT_MOBS",
         }
     }
 
@@ -387,7 +390,8 @@ impl Flag {
             | Flag::EnterExitMessages
             | Flag::InvincibleVisitors
             | Flag::RemoveMobs
-            | Flag::VisitorKeepInventory => FlagKind::WorldSetting,
+            | Flag::VisitorKeepInventory
+            | Flag::GeoLimitMobs => FlagKind::WorldSetting,
             _ => FlagKind::Protection,
         }
     }
@@ -501,6 +505,7 @@ impl Flag {
             Flag::InvincibleVisitors => "minecraft:diamond_chestplate",
             Flag::RemoveMobs => "minecraft:glowstone_dust",
             Flag::VisitorKeepInventory => "minecraft:totem_of_undying",
+            Flag::GeoLimitMobs => "minecraft:lead",
         }
     }
 
@@ -520,7 +525,7 @@ impl Flag {
             | Flag::Trading
             | Flag::Lock => RanksManager::VISITOR_RANK,
             Flag::ChangeSettings => RanksManager::OWNER_RANK,
-            Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd | Flag::PreventTeleportWhenFalling | Flag::InvincibleVisitors | Flag::VisitorKeepInventory => {
+            Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd | Flag::PreventTeleportWhenFalling | Flag::InvincibleVisitors | Flag::VisitorKeepInventory | Flag::GeoLimitMobs => {
                 OFF
             }
             Flag::IslandRespawn | Flag::ObsidianScooping | Flag::CreeperDamage | Flag::EnterExitMessages | Flag::RemoveMobs => ON,

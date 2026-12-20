@@ -11,7 +11,7 @@ use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
     AddonSet, BentoBox, BlockPos, BlockSpec, BossSpec, BreakOutcome, Button, ButtonTemplate, Click, CommandCall, CommandSpec, Completes, Effect, Env, Fail,
     GameMode, HIDE_ACTION_BAR, HIDE_BAR, Island, IslandStatus, MobSpec, Panel, Platform, PlatformError, PlayerHandle, PlayerId, PlayerReset, Reloadable,
-    Replacement, Root, StatusBar, WorldAccess, WorldSettings,
+    Replacement, Root, StatusBar, WorldAccess, WorldSettings, flags::OwnFlag, ranks::RanksManager,
 };
 use phases::{Entry, Finale, Phase, Phases, Requirement};
 use serde::{Deserialize, Serialize};
@@ -95,6 +95,10 @@ impl Default for Config {
                 default_game_mode: "SURVIVAL".into(),
                 hidden_flags: bentobox_core::flags::HIDDEN.map(String::from).to_vec(),
                 flags: bentobox_core::flags::world_defaults().into_iter().map(|(id, on)| (id.clone(), on && id != "OBSIDIAN_SCOOPING")).collect(),
+                nether_generate: true,
+                nether_islands: false,
+                end_generate: true,
+                end_islands: false,
                 ..Default::default()
             },
         }
@@ -105,6 +109,35 @@ impl Default for Config {
 const DEFAULT_HOLOGRAM_OFFSET: [f64; 3] = [0.5, 1.1, 0.5];
 /// How far from the magic block a phase's biome reaches, as in Java AOneBlock.
 const BIOME_RADIUS: i32 = 4;
+
+/// Sets the persistent property on leaves blocks so they don't decay.
+fn make_persistent(block: String) -> String {
+    if block.contains("leaves") {
+        // Check if the block already has properties
+        if let Some(bracket_pos) = block.find('[') {
+            // Insert persistent=true before the closing bracket
+            format!("{}persistent=true,{}", &block[..bracket_pos + 1], &block[bracket_pos + 1..])
+        } else {
+            // No properties yet, add them
+            format!("{}[persistent=true]", block)
+        }
+    } else {
+        block
+    }
+}
+
+/// OneBlock's MAGIC_BLOCK protection flag: who may break the magic block.
+/// Default is coop rank, separate from BREAK_BLOCKS.
+static MAGIC_BLOCK_FLAG: OwnFlag = OwnFlag {
+    id: "MAGIC_BLOCK",
+    icon: "minecraft:oak_log",
+    kind: bentobox_core::flags::FlagKind::Protection,
+    mode: bentobox_core::flags::Mode::Basic,
+    default: RanksManager::COOP_RANK,
+    ranks: (RanksManager::VISITOR_RANK, RanksManager::OWNER_RANK),
+    outside_islands: false,
+    game_modes: &["OneBlock"],
+};
 
 fn biome(center: BlockPos, biome: Option<&String>) -> Option<Effect> {
     biome.map(|biome| Effect::Biome { center, radius: BIOME_RADIUS, biome: biome.clone() })
@@ -645,11 +678,11 @@ impl<A: AddonSet> OneBlockWith<A> {
         }
         let mut counts = true;
         match selection.entry {
-            Entry::Block(block) => out.block = block,
+            Entry::Block(block) => out.block = make_persistent(block),
             Entry::Chest | Entry::ChestWith(_) => out.block = "minecraft:chest".into(),
             Entry::Mob { entity, underlying } => {
                 counts = underlying.is_some() || selection.fixed;
-                out.block = underlying.unwrap_or_default();
+                out.block = make_persistent(underlying.unwrap_or_default());
                 let (clear_blocks, water) = (self.config.mobs_clear_blocks, self.config.water_mob_protection);
                 out.effects.push(Effect::Mob { at: [block[0], block[1] + 0.5, block[2]], kind: entity, clear_blocks, water });
                 // The sound Java AOneBlock plays when a mob appears.
@@ -840,6 +873,10 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
 
     fn panels(&self) -> Vec<(&'static str, &'static str)> {
         vec![("phases_panel", include_str!("../panels/phases_panel.yml"))]
+    }
+
+    fn flags(&self) -> Vec<&'static OwnFlag> {
+        vec![&MAGIC_BLOCK_FLAG]
     }
 
     fn mobs_named(&self) -> Vec<(String, String)> {
