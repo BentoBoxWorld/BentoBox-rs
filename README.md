@@ -38,7 +38,7 @@ roadmap for what is still to come.
   player who turned their lava into obsidian clicks it with an empty bucket, on their own
   island, and gets a bucket of lava back. Not if there is more obsidian within
   `obsidian-scooping-radius` blocks (2), and once every `obsidian-scooping-cooldown`
-  minutes (1). These two are under `[world]` for each game mode, where Java has them
+  minutes (1; operators and `mod.bypasscooldowns` do not wait). These two are under `[world]` for each game mode, where Java has them
   once in BentoBox's own config. The floating tip over new obsidian is not done yet.
 - Locales: Java BentoBox's and AOneBlock's YAML locale files, in MiniMessage, for every
   language they ship. Each player gets their client's language, falling back to en-US.

@@ -1989,6 +1989,12 @@ fn a_lone_obsidian_block_is_scooped_back_into_lava_with_an_empty_bucket() {
     assert_eq!(alice.held.borrow().as_deref(), Some("minecraft:lava_bucket"));
     *alice.held.borrow_mut() = Some("minecraft:bucket".into());
     alice.items.borrow_mut().insert("minecraft:bucket".into(), 1);
+    // Those who skip cool downs do not wait.
+    obsidian();
+    alice.grant("test.mod.bypasscooldowns");
+    assert!(scoop(&alice) && lava(&alice) == 3);
+    alice.items.borrow_mut().insert("minecraft:bucket".into(), 1);
+    *alice.held.borrow_mut() = Some("minecraft:bucket".into());
     // The world setting turns it off.
     platform.advance(61_000);
     obsidian();

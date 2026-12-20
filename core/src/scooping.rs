@@ -44,9 +44,10 @@ impl<G: GameMode> BentoBox<G> {
         if !self.island_at(&world_name, pos).is_some_and(|island| island.rank_of(&id) >= RanksManager::MEMBER_RANK) {
             return false;
         }
-        // The wait stops lava being made from nothing over and over.
+        // The wait stops lava being made from nothing over and over. Operators and those
+        // with `mod.bypasscooldowns` do not wait.
         let now = platform.now_ms();
-        if self.cooldown_left(now, COOLDOWN, &id.to_string(), None).is_some() {
+        if !self.skips_cooldowns(player).await && self.cooldown_left(now, COOLDOWN, &id.to_string(), None).is_some() {
             self.refuse_scoop(player, now, "protection.flags.OBSIDIAN_SCOOPING.cooldown", &[]);
             return false;
         }
