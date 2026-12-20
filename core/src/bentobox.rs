@@ -240,64 +240,95 @@ impl<G: GameMode> BentoBox<G> {
         user.send_message(&self.replace_placeholders(user, &self.tr(&user.locale(), key, vars)));
     }
 
+    /// Why `player` may do what `flag` guards at `pos` although they are not allowed to, if
+    /// a permission lets them, as in Java BentoBox's `FlagListener`. `holds` says whether
+    /// they have a permission. An admin who has switched the bypass off has none.
+    async fn bypass(&self, player: &PlayerId, holds: &impl AsyncFn(&str) -> bool, flag: Flag, on_island: bool) -> Option<&'static str> {
+        if self.no_bypass.lock().unwrap().contains(player) {
+            return None;
+        }
+        // Operators hold this one.
+        if holds(&self.permission_node("mod.bypassprotect")).await || holds(&self.permission_node(&format!("mod.bypass.{}.everywhere", flag.id()))).await {
+            return Some("BYPASS_EVERYWHERE");
+        }
+        let here = on_island && holds(&self.permission_node(&format!("mod.bypass.{}.island", flag.id()))).await;
+        here.then_some("BYPASS_ISLAND")
+    }
+
     /// Checks whether `player` may do what `flag` guards at `pos`. On refusal the error is
-    /// the message to show them, in `language`. `bypass` is for operators.
+    /// the message to show them, in `language`. `holds` says whether they have a
+    /// permission; it is only asked about those who would be refused.
     ///
     /// Outside the game world everything is allowed. Inside it, players may only act within
     /// the protected area of an island where their rank is high enough.
-    pub fn check(&self, world: &str, pos: BlockPos, player: &PlayerId, language: &str, bypass: bool, flag: Flag) -> Result<(), String> {
-        if !self.game_mode.settings().has_world(world) {
-            return Ok(());
-        }
-        let refusal = |key: &str| {
-            let hint = self.tr(language, &format!("protection.flags.{}.hint", flag.id()), &[]);
-            Err(self.tr(language, key, &[("description", &hint)]))
-        };
-        let (result, why) = if bypass && !self.no_bypass.lock().unwrap().contains(player) {
-            (Ok(()), "BYPASS_EVERYWHERE")
-        } else {
-            match self.island_at(world, pos) {
-                Some(island) if island.on_island(pos.x, pos.z) => {
-                    if self.allowed(&island, player, flag) {
-                        (Ok(()), "RANK_ALLOWED")
-                    } else {
-                        (refusal("protection.protected"), "NOT_ALLOWED")
-                    }
-                }
-                _ if self.world_flag(flag) => (Ok(()), "SETTING_ALLOWED_IN_WORLD"),
-                _ => (refusal("protection.world-protected"), "SETTING_NOT_ALLOWED_IN_WORLD"),
-            }
-        };
-        if self.why.lock().unwrap().contains(player) {
-            let report = format!("Why: {} {} - {why} in {world} at {},{},{}", self.name_of(player), flag.id(), pos.x, pos.y, pos.z);
-            self.why_reports.lock().unwrap().push(report);
-        }
-        result
-    }
-
-    /// [`check`](Self::check) for several flags, all of which must allow it.
-    pub fn check_all(
+    pub async fn check(
         &self,
         world: &str,
         pos: BlockPos,
         player: &PlayerId,
         language: &str,
-        bypass: bool,
+        holds: &impl AsyncFn(&str) -> bool,
+        flag: Flag,
+    ) -> Result<(), String> {
+        if !self.game_mode.settings().has_world(world) {
+            return Ok(());
+        }
+        let island = self.island_at(world, pos).filter(|island| island.on_island(pos.x, pos.z));
+        let allowed = match &island {
+            Some(island) if self.allowed(island, player, flag) => Some("RANK_ALLOWED"),
+            None if self.world_flag(flag) => Some("ALLOWED_IN_WORLD"),
+            _ => self.bypass(player, holds, flag, island.is_some()).await,
+        };
+        let (refusal, refused) = match island {
+            Some(_) => ("protection.protected", "NOT_ALLOWED_ON_ISLAND"),
+            None => ("protection.world-protected", "NOT_ALLOWED_IN_WORLD"),
+        };
+        if self.why.lock().unwrap().contains(player) {
+            let why = allowed.unwrap_or(refused);
+            let report = format!("Why: {} {} - {why} in {world} at {},{},{}", self.name_of(player), flag.id(), pos.x, pos.y, pos.z);
+            self.why_reports.lock().unwrap().push(report);
+        }
+        if allowed.is_some() {
+            return Ok(());
+        }
+        let hint = self.tr(language, &format!("protection.flags.{}.hint", flag.id()), &[]);
+        Err(self.tr(language, refusal, &[("description", &hint)]))
+    }
+
+    /// [`check`](Self::check) for several flags, all of which must allow it.
+    pub async fn check_all(
+        &self,
+        world: &str,
+        pos: BlockPos,
+        player: &PlayerId,
+        language: &str,
+        holds: &impl AsyncFn(&str) -> bool,
         flags: impl IntoIterator<Item = Flag>,
     ) -> Result<(), String> {
-        flags.into_iter().try_for_each(|flag| self.check(world, pos, player, language, bypass, flag))
+        for flag in flags {
+            self.check(world, pos, player, language, holds, flag).await?;
+        }
+        Ok(())
     }
 
     /// Whether `player` may hurt a `kind` of mob, or another player, at `pos`: `Ok`, or
     /// the message to show them. Mobs are guarded by the `HURT_` protection flags;
     /// players by the island's PVP setting, which nobody bypasses.
-    pub fn check_hurt(&self, world: &str, pos: BlockPos, player: &PlayerId, language: &str, bypass: bool, kind: &str) -> Result<(), String> {
+    pub async fn check_hurt(
+        &self,
+        world: &str,
+        pos: BlockPos,
+        player: &PlayerId,
+        language: &str,
+        holds: &impl AsyncFn(&str) -> bool,
+        kind: &str,
+    ) -> Result<(), String> {
         if !self.game_mode.settings().has_world(world) {
             return Ok(());
         }
         if kind.strip_prefix("minecraft:").unwrap_or(kind) != "player" {
             let flags = Flag::for_breaking_entity(kind).iter().copied().chain(Flag::for_hurting(kind));
-            return self.check_all(world, pos, player, language, bypass, flags);
+            return self.check_all(world, pos, player, language, holds, flags).await;
         }
         let flag = Flag::pvp_in(self.game_mode.settings().environment_of(world).unwrap_or(crate::Environment::Normal));
         let on = match self.island_at(world, pos) {

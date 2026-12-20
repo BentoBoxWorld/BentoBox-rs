@@ -515,6 +515,12 @@ impl<G: GameMode> BentoBox<G> {
         let mut all: Vec<_> = all.map(|(node, description, everyone)| (node.to_string(), description.to_string(), everyone)).collect();
         let of_islands = self.flags().into_iter().filter(|flag| flag.kind() != crate::flags::FlagKind::WorldSetting);
         all.extend(of_islands.map(|flag| (format!("settings.{}", flag.id()), format!("may change the island setting {}", flag.id()), true)));
+        // One flag at a time, where `mod.bypassprotect` is all of them.
+        for flag in self.flags().into_iter().filter(|flag| flag.kind() == crate::flags::FlagKind::Protection) {
+            for (place, where_to) in [("island", "on islands"), ("everywhere", "on islands and between them")] {
+                all.push((format!("mod.bypass.{}.{place}", flag.id()), format!("may do what {} forbids {where_to}", flag.id()), false));
+            }
+        }
         all
     }
 

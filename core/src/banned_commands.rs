@@ -15,11 +15,15 @@ fn is_banned(banned: &str, typed: &[&str]) -> bool {
 
 impl<G: GameMode> BentoBox<G> {
     /// Why a player may not use a command where they are, if they may not: the message to
-    /// show them. `command` is what they typed, with its slash or without. `bypass` is for
-    /// operators.
-    pub fn command_refused<U: PlayerHandle>(&self, player: &U, command: &str, bypass: bool) -> Option<String> {
+    /// show them. `command` is what they typed, with its slash or without.
+    /// Operators and holders of `mod.bypassprotect` may use any.
+    pub async fn command_refused<U: PlayerHandle>(&self, player: &U, command: &str) -> Option<String> {
         let (settings, world, id) = (self.game_mode.settings(), player.world(), player.id());
-        if !settings.has_world(&world) || (bypass && !self.no_bypass.lock().unwrap().contains(&id)) {
+        if !settings.has_world(&world) {
+            return None;
+        }
+        let switched_off = self.no_bypass.lock().unwrap().contains(&id);
+        if !switched_off && (player.is_op() || player.has_permission(&self.permission_node("mod.bypassprotect")).await) {
             return None;
         }
         let typed: Vec<&str> = command.trim_start().trim_start_matches('/').split_whitespace().collect();
