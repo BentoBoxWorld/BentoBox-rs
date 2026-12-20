@@ -484,8 +484,11 @@ async fn warp_sign_is_written_warped_to_and_broken() {
 
     // A sign that goes without being broken takes its warp with it, and one that another
     // sign replaces turns red.
-    owner.give("oak_sign", 2).await;
-    owner.hold(1).await;
+    // Broken signs may or may not have been picked up, so the hand is emptied first.
+    console("clear Wendy");
+    owner.pause(500).await;
+    owner.give("oak_sign", 3).await;
+    owner.hold(0).await;
     owner.place_sign(stand, ["[Welcome]", "one", "", ""]).await;
     owner.expect_chat("Success!").await;
     console(&format!("execute at Wendy run setblock {} {} {} minecraft:air", sign.x, sign.y, sign.z));
@@ -496,7 +499,6 @@ async fn warp_sign_is_written_warped_to_and_broken() {
     owner.expect_chat("Success!").await;
     let second = BlockPos::new(stand.x, stand.y, stand.z + 1);
     console(&format!("execute at Wendy run setblock {} {} {} minecraft:stone", second.x, second.y, second.z));
-    owner.give("oak_sign", 1).await;
     owner.forget();
     owner.place_sign(second, ["[Welcome]", "three", "", ""]).await;
     owner.expect_chat("Old warp sign deactivated").await;
