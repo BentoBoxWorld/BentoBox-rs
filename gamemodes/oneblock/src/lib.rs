@@ -1294,7 +1294,10 @@ mod tests {
         // Plains ends with a boss, which is another test's business.
         let config = Config { phase_finales: false, ..Default::default() };
         let ob = OneBlock::new(config, Phases { phases, ..(*ob.phases).clone() }, storage.clone(), 1).unwrap();
-        let (bentobox, platform, _alice, _) = loaded("requirements");
+        let (bentobox, platform, _alice, mut made) = loaded("requirements");
+        // The testers are strangers here, and the phase is what is asked about.
+        made.flags.insert("MAGIC_BLOCK".into(), RanksManager::VISITOR_RANK);
+        bentobox.islands.lock().unwrap().save(made).unwrap();
         let island = island();
         let last_of_first = ob.phases.phases[1].start - 1;
         let may = |ob: &OneBlock, player: Option<&Tester>| {
