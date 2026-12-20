@@ -1152,8 +1152,20 @@ async fn flags_guard_things_fire_and_blasts() {
     visitor.forget();
     // Out of reach, or the client would click the block and keep the pearl.
     let wall = set(10, 2, 0, "bedrock");
+    // Pearls do not fly straight, so there is a wall to hit all round it.
+    console(&format!(
+        "execute at Percy run fill {} {} {} {} {} {} minecraft:bedrock",
+        wall.x,
+        wall.y - 2,
+        wall.z - 2,
+        wall.x,
+        wall.y + 2,
+        wall.z + 2
+    ));
     visitor.pause(1000).await;
     visitor.use_on_fluid(wall).await;
+    visitor.pause(1000).await;
+    println!("  {} pearls left, thrown from {before:?}, now at {:?}", visitor.count_of("EnderPearl"), visitor.position());
     visitor.expect_action_bar("Enderpearl use disabled").await;
     assert_eq!(visitor.count_of("EnderPearl"), 0, "it was thrown");
     visitor.pause(1000).await;
