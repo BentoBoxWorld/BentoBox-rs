@@ -652,11 +652,12 @@ mod tests {
         // A wall sign that faces north, on a wall: in front of it, looking south.
         put(0, 65, 0, "minecraft:oak_wall_sign[facing=north,waterlogged=false]");
         assert_eq!(arrival(&world, BlockPos::new(0, 65, 0)), Some(([0.5, 64.0, -0.5], Some(0.0))), "a block lower, where the ground is");
-        // With something in the way in front, beside the sign, looking as before.
+        // With something in the way in front: at the sign itself, which there is room in,
+        // looking as before.
         put(-1, 64, 0, "minecraft:stone");
         put(-1, 65, 0, "minecraft:stone");
         let (spot, yaw) = arrival(&world, sign).unwrap();
-        assert_eq!((spot, yaw), ([1.5, 64.0, 0.5], None));
+        assert_eq!((spot, yaw), ([0.5, 64.0, 0.5], None));
         // A hanging sign: under it.
         put(2, 66, 2, "minecraft:oak_hanging_sign[rotation=0]");
         assert_eq!(arrival(&world, BlockPos::new(2, 66, 2)), Some(([2.5, 64.0, 2.5], Some(0.0))));
