@@ -156,7 +156,8 @@ impl Definitions {
         let root: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
         let mut out = Self::default();
         let mut unread = 0;
-        let mut team = 0;
+        // Nothing here knows about teams yet, and one player could do these alone.
+        let mut team: Vec<String> = Vec::new();
         let mut read_items = |v: &Value, key: &str| -> Vec<(ChestItem, bool)> {
             let mut list = Vec::new();
             for text in texts(v, key) {
@@ -174,6 +175,10 @@ impl Definitions {
         let icon = |v: &Value| bukkit_item_text(&text(v, "icon")).map_or_else(|| "minecraft:paper".to_string(), |(item, _)| item.item);
         for c in root.get("challengeList").and_then(Value::as_array).into_iter().flatten() {
             let id = text(c, "uniqueId");
+            if flag(c, "teamChallenge") {
+                team.push(id);
+                continue;
+            }
             let parameters = c.get("requirements").and_then(|r| r.get("parameters")).cloned().unwrap_or(Value::Null);
             let p = &parameters;
             // Java writes `INVENTORY_TYPE` now, and wrote `INVENTORY` before.
@@ -214,7 +219,6 @@ impl Definitions {
                     continue;
                 }
             };
-            team += usize::from(flag(c, "teamChallenge"));
             out.challenges.push(Challenge {
                 friendly_name: text(c, "friendlyName"),
                 deployed: flag(c, "deployed"),
@@ -252,11 +256,11 @@ impl Definitions {
                 reward_items: plain(read_items(l, "rewardItems")),
                 reward_experience: i32::try_from(number(l, "rewardExperience")).unwrap_or(0),
                 reward_commands: texts(l, "rewardCommands"),
-                challenges: texts(l, "challenges"),
+                challenges: texts(l, "challenges").into_iter().filter(|id| !team.contains(id)).collect(),
             });
         }
-        if team > 0 {
-            out.warnings.push(format!("{team} team challenges are done by one player: team challenges are not supported yet"));
+        if !team.is_empty() {
+            out.warnings.push(format!("{} team challenges are left out, as they are not supported yet: {}", team.len(), team.join(", ")));
         }
         if unread > 0 {
             out.warnings.push(format!("{unread} items have extra data that is not applied yet"));

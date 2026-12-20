@@ -1257,7 +1257,10 @@ mod tests {
     #[test]
     fn javas_default_challenges_load() {
         let definitions = Definitions::parse(DEFAULTS).unwrap();
-        assert_eq!((definitions.challenges.len(), definitions.levels.len()), (62, 5));
+        // 62, of which five are for teams.
+        assert_eq!((definitions.challenges.len(), definitions.levels.len()), (57, 5));
+        assert!(definitions.challenge("allhandsondeck").is_none());
+        assert!(definitions.warnings.iter().any(|warning| warning.contains("5 team challenges are left out") && warning.contains("allhandsondeck")));
         let cobble = definitions.challenge("cobblecollector").unwrap();
         assert_eq!(
             (cobble.friendly_name.as_str(), cobble.icon.as_str(), cobble.repeatable, cobble.reward_experience),
@@ -1273,7 +1276,7 @@ mod tests {
         let order: Vec<&str> = definitions.levels.iter().map(|l| l.id.as_str()).collect();
         assert_eq!(order, ["novice", "competent", "expert", "advanced", "elite"]);
         assert_eq!(definitions.challenges_of("novice").len(), 14);
-        assert_eq!(definitions.challenges_of("").len(), 9);
+        assert_eq!(definitions.challenges_of("").len(), 4);
         assert_eq!(Config::parse(CONFIG).unwrap(), Config::default());
         // Java's own exports name the types in another way.
         let mut exported = DEFAULTS.to_string();
@@ -1282,7 +1285,7 @@ mod tests {
         }
         assert!(exported.contains("ISLAND_TYPE") && !exported.contains("\"ISLAND\""));
         let exported = Definitions::parse(&exported).unwrap();
-        assert_eq!((exported.challenges.len(), exported.warnings), (62, definitions.warnings));
+        assert_eq!((exported.challenges.len(), exported.warnings), (57, definitions.warnings));
     }
 
     #[test]
@@ -1475,7 +1478,7 @@ mod tests {
         let bentobox = Arc::new(BentoBox::<Mode>::load(&env).unwrap());
         let platform = FakePlatform::with_world(FakeWorld::default());
         let admin = platform.join_admin("admin");
-        assert_eq!(ids(&bentobox).len(), 62);
+        assert_eq!(ids(&bentobox).len(), 57);
         assert!(dir.join("challenges/default.json").exists() && !dir.join("challenges/oneblock.json").exists());
         std::fs::write(dir.join("challenges/oneblock.json"), one("added")).unwrap();
         run(&bentobox, &platform, &admin, Root::Admin, &["challenges", "reload"]);
@@ -1646,11 +1649,12 @@ mod tests {
         assert!(heard.contains("You completed the"), "{heard}");
 
         // 1000 mob kills.
+        only(&bentobox, "STATISTIC", serde_json::json!({"statisticList": [{"statistic": "MOB_KILLS", "amount": 1000}]}));
         alice.stats.borrow_mut().insert("MOB_KILLS".into(), 12);
-        let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "combinedeffort"]);
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "only"]);
         assert!(heard.contains("This challenge requires Mob Kills of 1000. You only have 12."), "{heard}");
         alice.stats.borrow_mut().insert("MOB_KILLS".into(), 1000);
-        let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "combinedeffort"]);
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "only"]);
         assert!(heard.contains("You completed the"), "{heard}");
     }
 

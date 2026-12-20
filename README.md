@@ -184,7 +184,8 @@ roadmap for what is still to come.
   break a warp sign. With Level, `warplevelrestriction` in `warps/config.yml` sets the
   island level needed, and the top ten's heads warp to their owners' signs.
 - **Challenges** addon: reads Java Challenges' `default.json` (62 challenges in five
-  levels) from `plugins/data/bentobox/challenges/`, where it can be edited. All game
+  levels; the five for teams are left out until team challenges are supported) from
+  `plugins/data/bentobox/challenges/`, where it can be edited. All game
   modes share that file, unless one has a file of its own beside it, named after it:
   `oneblock.json`, `bskyblock.json`, `acidisland.json`. To give a game mode its own, copy
   `default.json` to that name, edit it and use the admin command `challenges reload`.
