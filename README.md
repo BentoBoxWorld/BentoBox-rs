@@ -175,6 +175,14 @@ roadmap for what is still to come.
     in the nether and end, `nether-sea-height` and `end-sea-height`), of `water-block`,
     over a rolling floor of sand and sandstone on bedrock (`ocean-floor`). Islands are
     built at `island-height` 60. Any game mode gets a sea by giving these under `[world]`.
+  - The sea has a biome: `default-biome`, `default-nether-biome`, `default-end-biome`
+    (AcidIsland: SULFUR_CAVES in the overworld with its acid-green water and particles).
+  - Sulfur vents are placed deterministically 3 blocks below the sea surface in the overworld
+    with `sulfur-vent-chance` percent per chunk (AcidIsland: 10%). Each vent is a potent
+    sulfur cap (dormant state, waiting for block entity creation) over magma over sulfur,
+    in one of four shapes: chimney (slim with one shoulder), mound (rounded), twin (two caps),
+    crag (craggy with spikes). The vents are made from the hash of chunk coordinates, so
+    they never change.
   - Water burns. A player with water at their feet or over their head takes
     `acid.damage.acid.player` health points (10) each second after `acid.damage.delay`
     seconds (2), gets the `acid.damage.effects` (nausea and blindness, for
@@ -242,8 +250,9 @@ The [roadmap](ROADMAP.md) has the order things will be done in. In short:
     spawn protection; making a portal where a player arrives (`create-and-link-portals`,
     `make-nether-portals`, `make-end-portals`); block values of their own for a world
     in Level's `blockconfig.yml`.
-- **AcidIsland**: purified water (`acid.purified-water`); sulfur vents, geysers and the
-  sea's own biomes; the nether roof; rain that does not burn in cold and dry biomes (it
+- **AcidIsland**: purified water (`acid.purified-water`); geyser offerings (vents are
+  placed and their block entities are woken near players, but offerings are not
+  implemented); the nether roof; rain that does not burn in cold and dry biomes (it
   burns in every biome);
   throwing a player who fell under the world back up; armour taking some of a mob's
   burn. The sea floor's shape is not Java's Perlin noise, and has no sulfur or cinnabar.
