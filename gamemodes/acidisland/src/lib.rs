@@ -117,6 +117,14 @@ impl<A: AddonSet> GameMode for AcidIslandWith<A> {
         vec![("mod.noburn", "are not burned by acid, unless they are operators", false)]
     }
 
+    /// Lava running down into the acid sea makes no stone, as in Java AcidIsland: the
+    /// sea could otherwise be paved over. Only in the overworld, and only while the acid
+    /// hurts.
+    fn refuses_block_forming(&self, world: &str, replaced: &str, above: &str) -> Option<&'static str> {
+        let acid = self.config.acid.damage.acid.player > 0.0 && world == self.config.world.world_name;
+        (acid && replaced == "minecraft:water" && above == "minecraft:lava").then_some("minecraft:entity.creeper.primed")
+    }
+
     async fn every_second<P: Platform>(&self, bentobox: &Arc<BentoBox<Self>>, platform: &P) {
         self.acid.burn(&self.config.acid, bentobox, platform).await;
     }

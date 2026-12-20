@@ -333,6 +333,13 @@ pub trait GameMode: Send + Sync + Sized + 'static {
     /// game mode's own data for it. Chunks that are not loaded are left as they are.
     async fn remove_island<W: WorldAccess>(&self, _world: &W, _island: &Island) {}
 
+    /// Asked when fluids meeting are about to make a block, as lava running down into
+    /// water makes stone. `replaced` is the block there now and `above` the one over it.
+    /// To stop it, return the sound to play there (it may be empty).
+    fn refuses_block_forming(&self, _world: &str, _replaced: &str, _above: &str) -> Option<&'static str> {
+        None
+    }
+
     /// True if the block at `pos` must never move or change by itself: it must not fall,
     /// be pushed by a piston or be blown up.
     fn is_fixed_block(&self, _island: &Island, _pos: BlockPos) -> bool {

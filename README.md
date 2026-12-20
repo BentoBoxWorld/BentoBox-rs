@@ -181,6 +181,9 @@ roadmap for what is still to come.
     `acid-effect-duration` seconds) and hears the hiss. Armour takes 4% of the damage
     for each armour point and is worn by it. With `acid.damage.snow` a layer of snow
     burns as water does.
+  - Lava running down into the sea makes no stone, so the sea cannot be paved over: the
+    water stays and hisses. Cobblestone and obsidian are still made, and nothing changes
+    in the nether or the end, as in Java.
   - Safe from acid: in a boat or on a raft, with water breathing or conduit power, in
     creative or spectator mode, with a full set of armour if
     `acid.damage.protection.full-armor` is on, with `acidisland.mod.noburn` (not for
@@ -241,7 +244,7 @@ The [roadmap](ROADMAP.md) has the order things will be done in. In short:
     in Level's `blockconfig.yml`.
 - **AcidIsland**: purified water (`acid.purified-water`); sulfur vents, geysers and the
   sea's own biomes; the nether roof; rain that does not burn in cold and dry biomes (it
-  burns in every biome); lava that makes stone in acid being turned back to water;
+  burns in every biome);
   throwing a player who fell under the world back up; armour taking some of a mob's
   burn. The sea floor's shape is not Java's Perlin noise, and has no sulfur or cinnabar.
 - **Game modes**: CaveBlock, SkyGrid and Boxed.

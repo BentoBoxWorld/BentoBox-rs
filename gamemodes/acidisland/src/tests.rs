@@ -388,3 +388,17 @@ fn level_counts_what_is_under_the_sea_apart() {
     assert_eq!((record.uw_count.get("diamond_block"), record.md_count.get("diamond_block")), (Some(&2), Some(&1)));
     let _ = std::fs::remove_dir_all(&data_dir);
 }
+
+#[test]
+fn lava_running_into_the_acid_sea_makes_no_stone() {
+    use bentobox_core::GameMode;
+    let game = AcidIsland::new(Config::default());
+    let world = game.settings().world_name.clone();
+    // Lava from above onto the sea is refused, with the hiss.
+    assert_eq!(game.refuses_block_forming(&world, "minecraft:water", "minecraft:lava"), Some("minecraft:entity.creeper.primed"));
+    // Cobblestone and obsidian (the lava is what is replaced), and ice, still form.
+    assert_eq!(game.refuses_block_forming(&world, "minecraft:lava", "minecraft:air"), None);
+    assert_eq!(game.refuses_block_forming(&world, "minecraft:water", "minecraft:air"), None);
+    // Only in the overworld.
+    assert_eq!(game.refuses_block_forming(&format!("{world}_nether"), "minecraft:water", "minecraft:lava"), None);
+}

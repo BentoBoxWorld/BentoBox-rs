@@ -322,6 +322,24 @@ impl<G: GameMode> BentoBox<G> {
     }
 
     /// True if the block at `pos` must not fall, be pushed or be destroyed by the world.
+    /// Whether fluids may make a block at `pos`: the game mode may refuse, with a sound.
+    pub fn block_may_form<W: crate::WorldAccess>(&self, world_name: &str, world: &W, pos: BlockPos) -> bool {
+        if !self.game_mode.settings().has_world(world_name) {
+            return true;
+        }
+        let (replaced, above) = (world.get_block(pos), world.get_block(BlockPos::new(pos.x, pos.y + 1, pos.z)));
+        let name = |block: &str| crate::BlockSpec::parse(block).name;
+        match self.game_mode.refuses_block_forming(world_name, &name(&replaced), &name(&above)) {
+            None => true,
+            Some(sound) => {
+                if !sound.is_empty() {
+                    world.play_sound([f64::from(pos.x) + 0.5, f64::from(pos.y) + 0.5, f64::from(pos.z) + 0.5], sound, 1.0, 2.0);
+                }
+                false
+            }
+        }
+    }
+
     pub fn is_fixed_block(&self, world: &str, pos: BlockPos) -> bool {
         self.island_at(world, pos).is_some_and(|island| island.world == world && self.game_mode.is_fixed_block(&island, pos))
     }

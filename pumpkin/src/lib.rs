@@ -20,7 +20,7 @@ use pumpkin_plugin_api::command::{
 };
 use pumpkin_plugin_api::commands::{CommandHandler, CommandSuggestionHandler};
 use pumpkin_plugin_api::events::{
-    BlockBreakEvent, BlockDamageEvent, BlockExplodeEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent, BlockPlaceEvent,
+    BlockBreakEvent, BlockDamageEvent, BlockExplodeEvent, BlockFormEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent, BlockPlaceEvent,
     DialogClickActionEvent, EntityChangeBlockEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, EntityExplodeEvent, EntityPortalEvent,
     EventHandler, EventPriority, EventRef, InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChatEvent,
     PlayerDeathEvent, PlayerDropItemEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerSpawnLocationEvent, SignChangeEvent,
@@ -311,6 +311,7 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
 
     context.register_event_handler(BreakHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(PhysicsHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler(FormHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(ChangeBlockHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(DamageHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(SignHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
@@ -1959,6 +1960,26 @@ impl<G: GameMode> EventHandler<BlockPhysicsEvent> for PhysicsHandler<G> {
         let Ok(data) = event.get() else { return };
         let pos = BlockPos::new(data.block_pos.x, data.block_pos.y, data.block_pos.z);
         if !data.cancelled && self.bentobox.is_fixed_block(&data.target_world.get_name(), pos) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+/// Lets the game mode stop fluids making a block, e.g. lava making stone of an acid sea.
+struct FormHandler<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+}
+
+impl<G: GameMode> EventHandler<BlockFormEvent> for FormHandler<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, BlockFormEvent>) {
+        let Ok(data) = event.get() else { return };
+        if data.cancelled {
+            return;
+        }
+        let name = data.target_world.get_name();
+        let pos = BlockPos::new(data.block_pos.x, data.block_pos.y, data.block_pos.z);
+        let Some(world) = (PumpkinPlatform { server }).world(&name) else { return };
+        if !self.bentobox.block_may_form(&name, &world, pos) {
             let _ = event.update(|e| e.cancelled = true);
         }
     }

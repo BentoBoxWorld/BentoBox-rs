@@ -341,6 +341,18 @@ async fn acidisland_water_burns() {
     // In it, after two seconds of grace, the acid burns every second.
     bot.pause(5000).await;
     assert!(bot.health() < 20.0 || bot.deaths() > 0, "the acid burns: health {} at {:?}", bot.health(), bot.position());
+    // Lava running down into the acid makes no stone: the sea cannot be paved.
+    // Watched from a dry perch over the water.
+    console(&format!("execute at Acie run setblock {} 68 {} minecraft:glass", sea.x, sea.z));
+    console(&format!("execute at Acie run tp Acie {} 69 {}", sea.x, sea.z));
+    bot.pause(1500).await;
+    let top = BlockPos::new(sea.x + 3, 64, sea.z);
+    assert_eq!(bot.block_at(top), "Water", "the top of the sea at {top:?}");
+    console(&format!("execute at Acie run setblock {} 66 {} minecraft:lava", top.x, top.z));
+    bot.pause(6000).await;
+    assert_eq!(bot.block_at(BlockPos::new(top.x, 65, top.z)), "Lava", "the lava ran down to the sea");
+    assert_eq!(bot.block_at(top), "Water", "lava made no stone of the acid at {top:?}");
+    console(&format!("execute at Acie run setblock {} 66 {} minecraft:air", top.x, top.z));
     // Home is dry again.
     bot.command("ai");
     bot.expect_chat("Teleporting you to your island").await;
