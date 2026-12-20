@@ -853,13 +853,38 @@ impl Level {
         lines
     }
 
+    /// The place an island's level gives it among all islands, from 1.
+    fn rank<G: GameMode>(&self, bentobox: &BentoBox<G>, level: i64) -> usize {
+        self.top(bentobox, usize::MAX).iter().filter(|(_, other)| *other > level).count() + 1
+    }
+
     /// The top ten panel, laid out by the `top_panel` template. Its button types are
-    /// `TOP` (the island at the place `index` names) and `PERIOD` (only the all-time view
-    /// exists so far).
-    fn top_panel<G: GameMode>(&self, bentobox: &BentoBox<G>, language: &str) -> Panel {
+    /// `TOP` (the island at the place `index` names), `VIEW` (the viewer's own island) and
+    /// `PERIOD` (only the all-time view exists so far).
+    fn top_panel<G: GameMode>(&self, bentobox: &BentoBox<G>, language: &str, viewer: &PlayerId) -> Panel {
         let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(language, &format!("level.gui.{key}"), vars);
         let top = self.top(bentobox, 10);
         let view = tr("views.all-time", &[]);
+        // An island's head, with its place and level.
+        let head = |island: &Island, place: usize, level: i64| {
+            let owner = island.owner.as_ref().map(|o| bentobox.name_of(o)).unwrap_or_else(|| tr("buttons.island.unknown", &[]));
+            let name = island.name.clone().unwrap_or_else(|| tr("buttons.island.owners-island", &[("player", &owner)]));
+            let mut members = String::new();
+            let others: Vec<&PlayerId> = island.team().filter(|m| island.owner.as_ref() != Some(*m)).collect();
+            if !others.is_empty() {
+                members = tr("buttons.island.members-title", &[]);
+                for member in others {
+                    members.push('\n');
+                    members.push_str(&tr("buttons.island.member", &[("player", &bentobox.name_of(member))]));
+                }
+            }
+            Button::new("minecraft:player_head", &tr("buttons.island.name", &[("name", &name)]))
+                .var("name", &name)
+                .var("owner", &tr("buttons.island.owner", &[("player", &owner)]))
+                .var("members", &members)
+                .var("place", &tr("buttons.island.place", &[("number", &place.to_string())]))
+                .var("level", &tr("buttons.island.level", &[("number", &self.format(level))]))
+        };
         // The place of the last TOP button asked for, for the fallback shown in its stead.
         let mut place = 0;
         bentobox.build_panel("top_panel", &Self::panel_name("top"), "", language, &[("view", &view)], |button, nth| match button.kind().as_str() {
@@ -869,26 +894,20 @@ impl Level {
             "TOP" => {
                 place = button.data("index").and_then(|i| i.parse().ok()).unwrap_or(nth + 1);
                 let (island, level) = top.get(place.checked_sub(1)?)?;
-                let owner = island.owner.as_ref().map(|o| bentobox.name_of(o)).unwrap_or_else(|| tr("buttons.island.unknown", &[]));
-                let name = island.name.clone().unwrap_or_else(|| tr("buttons.island.owners-island", &[("player", &owner)]));
-                let mut members = String::new();
-                let others: Vec<&PlayerId> = island.team().filter(|m| island.owner.as_ref() != Some(*m)).collect();
-                if !others.is_empty() {
-                    members = tr("buttons.island.members-title", &[]);
-                    for member in others {
-                        members.push('\n');
-                        members.push_str(&tr("buttons.island.member", &[("player", &bentobox.name_of(member))]));
-                    }
-                }
-                let head = Button::new("minecraft:player_head", &tr("buttons.island.name", &[("name", &name)]))
-                    .var("name", &name)
-                    .var("owner", &tr("buttons.island.owner", &[("player", &owner)]))
-                    .var("members", &members)
-                    .var("place", &tr("buttons.island.place", &[("number", &place.to_string())]))
-                    .var("level", &tr("buttons.island.level", &[("number", &self.format(*level))]));
+                let head = head(island, place, *level);
                 // With the Warps addon, a click goes to the owner's warp sign.
                 let has_warp = bentobox.request("has-warp", island).as_deref() == Some("true");
-                Some(if has_warp { head.id(&format!("warp:{owner}")) } else { head })
+                let owner = island.owner.as_ref().filter(|_| has_warp).map(|owner| bentobox.name_of(owner));
+                Some(match owner {
+                    Some(owner) => head.without("VISIT").id(&format!("warp:{owner}")),
+                    None => head,
+                })
+            }
+            // The viewer's own island, whatever its place: a click shows its blocks.
+            "VIEW" => {
+                let island = bentobox.own_island(viewer).ok().filter(|island| island.owner.is_some())?;
+                let level = self.level_of(&island.unique_id);
+                Some(head(&island, self.rank(bentobox, level), level).id("detail"))
             }
             // The fallback of a place nobody holds.
             "" => Some(Button::new("minecraft:lime_stained_glass_pane", " ").var("name", &place.to_string())),
@@ -1038,7 +1057,7 @@ impl Addon for Level {
             }
             ("top", []) => {
                 if let Some(player) = call.platform.player(&call.user.id()) {
-                    let panel = self.top_panel(bentobox, &player.locale());
+                    let panel = self.top_panel(bentobox, &player.locale(), &player.id());
                     bentobox.open_panel(call.platform, &player, panel).await;
                 }
                 Ok(())
@@ -1208,6 +1227,13 @@ impl Addon for Level {
         click: Click,
     ) {
         if self.blocks_panel_click(bentobox, platform, player, panel, id, click).await {
+            return;
+        }
+        if id == "detail" {
+            if let Err(Fail::Key(key, _)) = self.open_detail(bentobox, platform, player, "").await {
+                platform.close_panel(player).await;
+                bentobox.tell(player, &key, &[]);
+            }
             return;
         }
         // The top ten's heads: the Warps addon's warp command does the work.
@@ -1821,11 +1847,23 @@ mod tests {
         let panel = platform.panels.borrow().get(&alice.id()).cloned().expect("top ten opened");
         assert_eq!(panel.name, "Level:top");
         let heads: Vec<String> = panel.items.iter().filter(|i| i.icon == "minecraft:player_head").map(|i| to_plain(&i.name)).collect();
-        assert_eq!(heads, vec!["bob's Island", "alice's Island"]);
+        assert_eq!(heads, vec!["bob's Island", "alice's Island", "alice's Island"], "the last is the viewer's own");
         let first = panel.items.iter().find(|i| i.icon == "minecraft:player_head").unwrap();
         let lore = first.lore.iter().map(|l| to_plain(l)).collect::<Vec<_>>().join("|");
         assert!(lore.contains("Owner: bob") && lore.contains("1. place") && lore.contains("Level: 15"), "{lore}");
         assert_eq!(panel.items.iter().filter(|i| i.icon == "minecraft:lime_stained_glass_pane").count(), 8);
+
+        // The viewer's own island is at the bottom, and a click shows its blocks.
+        let own = panel.items.iter().rfind(|i| i.icon == "minecraft:player_head").unwrap();
+        let lore = own.lore.iter().map(|l| to_plain(l)).collect::<Vec<_>>().join("|");
+        assert!(own.slot == 49 && lore.contains("2. place") && lore.contains("Level: 6") && lore.contains("Click to view."), "{own:?}");
+        bentobox.panel_click(&platform, &alice.id(), own.slot, Click::Left);
+        platform.run_ticks();
+        assert_eq!(bentobox.panel_of(&alice.id()).unwrap().name, "Level:detail");
+        // Without an island there is no such button.
+        let carol = platform.join("carol");
+        block_on(bentobox.command(&platform, &carol, Root::Player, &["top"]));
+        assert_eq!(bentobox.panel_of(&carol.id()).unwrap().items.iter().filter(|i| i.icon == "minecraft:player_head").count(), 2);
 
         // A handicap takes levels off; removing from the top ten hides until the next count.
         let admin = platform.join_admin("admin");

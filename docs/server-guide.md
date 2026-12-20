@@ -293,7 +293,7 @@ Add-ons work with every game.
 | Command | |
 | --- | --- |
 | `level [player]` | Count the blocks on your island, or show another player's level |
-| `top` | The top ten |
+| `top` | The top ten, with a button for your own island that opens `detail` |
 | `value` | A menu of what every block is worth, to sort and search |
 | `value <hand\|block>` | What one block is worth, how many your island has and how many count |
 | `detail` | A menu of the blocks found on your island at the last count |

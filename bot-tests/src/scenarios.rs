@@ -133,7 +133,7 @@ async fn level_and_top_ten() {
     bot.command("ob level");
     bot.expect_chat("Calculating level").await;
     bot.expect_chat("Island level is 0").await;
-    bot.command_says("ob value", "no blocks in your hand").await;
+    bot.command_says("ob value hand", "no blocks in your hand").await;
     bot.command("ob top");
     let panel = bot.panel("Top Islands").await;
     assert!(panel.has("1. place"));
@@ -1587,11 +1587,18 @@ async fn levels_menus_show_values_and_the_islands_blocks() {
     bot.pause(500).await;
     bot.command("ob level");
     bot.expect_chat("Island level is").await;
-    bot.command("ob detail");
+    // From the top ten, the button of the player's own island leads to its blocks.
+    bot.command("ob top");
+    let top = bot.panel("Top Islands").await;
+    let own = top.items.iter().rfind(|item| item.name.contains("Vally's Island")).expect("a button for Vally's own island");
+    top.click_item(own);
     let panel = bot.panel("Vally's island").await;
     let diamonds = panel.item("2 x Diamond Block");
     assert!(diamonds.lore.iter().any(|line| line.contains("Calculated value: 600")), "{:?}", diamonds.lore);
-    panel.click("All Blocks");
+    panel.close();
+    bot.pause(500).await;
+    bot.command("ob detail");
+    bot.panel("Vally's island").await.click("All Blocks");
     bot.pause(1000).await;
     bot.panel("Vally's island").await.click("Sort by Name");
     bot.pause(1000).await;
