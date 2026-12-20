@@ -15,7 +15,7 @@ mod acid;
 pub use acid::{AcidDamage, AcidSettings, Protection, WaterDamage};
 
 /// `acidisland/config.toml` in the plugin data folder.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, bentobox_core::config::ConfigComments)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Config {
     pub acid: AcidSettings,

@@ -21,33 +21,35 @@ const TABLE: &str = "OneBlockIslands";
 const SET_COUNT_COOLDOWN: &str = "OneBlock:setcount";
 
 /// `oneblock/config.toml` in the plugin data folder.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, bentobox_core::config::ConfigComments)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Config {
-    /// Display holograms.
+    /// Display holograms
     pub holograms: bool,
-    /// Where holograms appear, as an offset from the magic block: `x, y, z`.
+    /// Hologram position - the offset to the magic block where holograms will appear
     pub hologram_offset: String,
-    /// Seconds a phase hologram stays after being shown. 0 keeps it until it is replaced.
+    /// Duration in seconds that phase holograms will exist after being displayed, if used.
+    /// If set to 0, then holograms will persist until cleared some other way.
     pub hologram_duration: u64,
-    /// Players hear hostile mobs that are up to this many blocks away from appearing.
-    /// 0 gives no warning; the most is 5.
+    /// Magic block mob warning
+    /// Players might be able to hear hostile mobs up to this many blocks away
+    /// Minimum is 0 (no warning), max is 5
     pub mob_warning: usize,
     /// Particles that drift into the magic block all the time, so that it can be told
     /// apart from other blocks. Empty for none.
     pub magic_block_particle: String,
     /// Particles that fly off the magic block when a player hits it. Empty for none.
     pub magic_block_hit_particle: String,
-    /// A phase whose file has a finale ends with a boss that must be defeated before the
-    /// magic block moves on. False turns all finales off.
+    /// Phase finales
+    /// A phase whose file has a finale section ends with a boss that must be defeated
+    /// before the magic block moves on to the next phase. Set to false to turn all finales off.
     pub phase_finales: bool,
-    /// Show progress through the phase in a bar across the top of the screen. Players
-    /// turn it off for themselves with the bossbar command.
+    /// Enables the bossbar and its command to show progress.
     pub bossbar: bool,
-    /// Show progress above the hotbar when the magic block is mined. Players turn it off
-    /// for themselves with the actionbar command.
+    /// Enables the action bar and its command to show progress.
     pub actionbar: bool,
-    /// Minutes a player must wait before using the setcount command again. 0 for none.
+    /// How long a player must wait until they can use the setCount command again. In minutes.
+    /// This is the command that is run from the phases panel.
     pub set_count_cooldown: u64,
     pub world: WorldSettings,
 }
@@ -1466,7 +1468,9 @@ mod tests {
 
     #[test]
     fn default_config_survives_a_toml_round_trip() {
-        let text = toml::to_string_pretty(&Config::default()).unwrap();
+        // As the file is written: with a comment over the settings.
+        let text = bentobox_core::config::to_commented_toml(&Config::default()).unwrap();
+        assert!(text.contains("\n# Friendly name for this world."), "{text}");
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), Config::default());
         // A partial file keeps OneBlock's own defaults for everything it leaves out.
         let partial: Config = bentobox_core::gamemode::parse_config("[world]\nisland-height = 80\n").unwrap();

@@ -58,15 +58,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bentobox-config-derive"
+version = "0.1.0"
+
+[[package]]
 name = "bentobox-core"
 version = "0.1.0"
 dependencies = [
+ "bentobox-config-derive",
  "include_dir",
  "miniz_oxide",
  "serde",
  "serde_json",
  "serde_yaml_ng",
  "toml",
+ "toml_edit",
 ]
 
 [[package]]

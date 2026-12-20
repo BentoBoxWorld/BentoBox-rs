@@ -8,7 +8,7 @@ use bentobox_core::{AddonSet, Env, GameMode, Island, PlatformError, Reloadable, 
 use serde::{Deserialize, Serialize};
 
 /// `bskyblock/config.toml` in the plugin data folder.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, bentobox_core::config::ConfigComments)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Config {
     pub world: WorldSettings,
@@ -111,7 +111,9 @@ mod tests {
     const NETHER: &str = "bskyblock_world_nether";
 
     fn setup() -> (Arc<BentoBox<BSkyBlock>>, FakePlatform, FakeWorld, FakeWorld) {
-        let env = Env { data_dir: "unused".into(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        // Loading writes the config, blueprints and locales: not into the source tree.
+        let data_dir = std::env::temp_dir().join(format!("bentobox-bskyblock-test-{}", std::process::id()));
+        let env = Env { data_dir, storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
         let bentobox = Arc::new(BentoBox::<BSkyBlock>::load(&env).unwrap());
         let (world, nether) = (FakeWorld::default(), FakeWorld::default());
         let platform = FakePlatform::with_world(world.clone());
@@ -127,7 +129,9 @@ mod tests {
 
     #[test]
     fn default_config_survives_a_toml_round_trip() {
-        let text = toml::to_string_pretty(&Config::default()).unwrap();
+        // As the file is written: with a comment over the settings.
+        let text = bentobox_core::config::to_commented_toml(&Config::default()).unwrap();
+        assert!(text.contains("\n# Friendly name for this world."), "{text}");
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), Config::default());
     }
 

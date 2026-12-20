@@ -3,6 +3,9 @@
 //! This crate knows nothing about Pumpkin. The server is reached only through the traits
 //! in [`platform`], which the adapter crate implements and tests replace with fakes.
 
+// So that what `#[derive(ConfigComments)]` writes also works inside this crate.
+extern crate self as bentobox_core;
+
 pub mod addons;
 mod admin_commands;
 pub mod bentobox;
@@ -10,6 +13,7 @@ pub mod blueprint_admin;
 pub mod blueprints;
 pub mod bosses;
 pub mod commands;
+pub mod config;
 pub mod cooldowns;
 mod counts;
 mod creation;

@@ -17,16 +17,17 @@ use crate::platform::{Platform, PlayerHandle};
 use crate::types::PlayerId;
 
 /// Which dialogs are shown. The names are those of Java BentoBox's `island.dialogs`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, crate::config::ConfigComments)]
 #[serde(rename_all = "kebab-case", default)]
 pub struct DialogSettings {
-    /// Ask for confirmation of a command with Confirm and Cancel buttons instead of
-    /// asking the player to type the command again.
+    /// Show sensitive-command confirmations as a modal [Confirm]/[Cancel] dialog
+    /// instead of asking the player to type the command again.
     pub confirmations: bool,
-    /// Show Accept and Decline buttons to a player who is invited to a team.
+    /// Auto-open an [Accept]/[Decline] dialog when a player receives a team invite,
+    /// instead of relying on them to type the accept/reject command.
     pub team_invites: bool,
-    /// Show a button for each home when a player with several uses the go command
-    /// without naming one.
+    /// Show a button-per-destination picker when a player runs the island go/home
+    /// command with no name and has more than one island or home to choose from.
     pub go_picker: bool,
 }
 

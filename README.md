@@ -375,6 +375,9 @@ What it needs is offered by the framework, the same way for every game mode:
   players that remember what was done to them, so a game mode can be tested natively.
 - **Storage**: `storage::save/load` keep any serde type as JSON by table and id.
 - **Config**: `load_config` reads a TOML file over the type's defaults.
+  It writes the file back with a comment over each setting: the doc comments of the
+  struct's fields, through `#[derive(ConfigComments)]`. An older file gains new settings and
+  comments and keeps its values; comments an admin added are not kept.
 
 New abilities belong in `core` behind the `Platform` and `WorldAccess` traits, with the
 Pumpkin side in the `pumpkin` crate, so the next game mode gets them too.
@@ -435,6 +438,7 @@ call `BentoBox::replace_placeholders(player, text)`.
 | `addons/level/` | The Level addon: island levels and the top ten. |
 | `addons/warps/` | The Welcome Warp Signs addon. |
 | `addons/challenges/` | The Challenges addon. |
+| `config-derive/` | `#[derive(ConfigComments)]`, for the comments in config files. |
 | `pumpkin/` | The adapter: the only crate that uses Pumpkin's plugin API. |
 | `plugin/` | Builds `bentobox.wasm`. Cargo features choose the game modes and addons. |
 | `bot-tests/` | Scripted players that test the plugin on a real server. Not part of the workspace. |

@@ -12,12 +12,12 @@ use bentobox_core::{BentoBox, BlockPos, GameMode, MobId, Platform, PlayerHandle,
 use serde::{Deserialize, Serialize};
 
 /// The `[acid]` part of the config, laid out as Java AcidIsland's `acid:` section.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, bentobox_core::config::ConfigComments)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct AcidSettings {
-    /// Whether operators are burned as everyone else is.
+    /// Acid can damage ops or not
     pub damage_op: bool,
-    /// Whether chickens are burned. They float, so they are in the acid all the time.
+    /// Acid can damage chickens - best to leave false because they like to swim
     pub damage_chickens: bool,
     pub damage: AcidDamage,
 }
@@ -28,24 +28,42 @@ impl Default for AcidSettings {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, bentobox_core::config::ConfigComments)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct AcidDamage {
     pub acid: WaterDamage,
-    /// Health points the rain takes each second. 0 for harmless rain.
+    /// Damage from acid rain (and snow, if toggled on).
     pub rain: f64,
-    /// Whether snow burns as rain does: standing in a layer of snow counts as standing
-    /// in acid.
+    /// Damage from acid snow
     pub snow: bool,
-    /// Seconds in the acid or the rain before it starts to burn.
+    /// Delay before acid or acid rain starts burning
+    /// This can give time for conduit power to kick in
     pub delay: u64,
-    /// The status effects acid gives, by Bukkit or Minecraft name. Only the ones Java
-    /// AcidIsland allows are given.
+    /// Potion effects from going into acid water.
+    /// You can list multiple effects.
+    /// Available effects are:
+    ///    BLINDNESS
+    ///    CONFUSION
+    ///    HUNGER
+    ///    POISON
+    ///    SLOW
+    ///    SLOW_DIGGING
+    ///    WEAKNESS
     pub effects: Vec<String>,
-    /// Seconds an effect from acid lasts.
+    /// Acid effect duration in seconds
     pub acid_effect_duration: u32,
-    /// The same for the rain.
+    /// Potion effects from going into acid rain and snow.
+    /// You can list multiple effects.
+    /// Available effects are:
+    ///    BLINDNESS
+    ///    CONFUSION
+    ///    HUNGER
+    ///    POISON
+    ///    SLOW
+    ///    SLOW_DIGGING
+    ///    WEAKNESS
     pub rain_effects: Vec<String>,
+    /// Rain effect duration in seconds
     pub rain_effect_duration: u32,
     pub protection: Protection,
 }
@@ -67,13 +85,16 @@ impl Default for AcidDamage {
 }
 
 /// Health points the acid takes each second, and how long a dropped item lasts in it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, bentobox_core::config::ConfigComments)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct WaterDamage {
+    /// Damage that a player will experience in acid. 10 is half their health typically. 5 would be easier.
     pub player: f64,
+    /// Damage that monsters experience from acid. Some monsters have armor or natural armor so will take less damage.
     pub monster: f64,
+    /// Damage animals experience from acid
     pub animal: f64,
-    /// Seconds before a dropped item is gone. 0 to leave items alone.
+    /// Destroy items after this many seconds in acid. 0 = do not destroy items
     pub item: u64,
 }
 
@@ -83,12 +104,12 @@ impl Default for WaterDamage {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, bentobox_core::config::ConfigComments)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Protection {
-    /// Whether a helmet keeps the rain off.
+    /// If player wears a helmet then they will not suffer from acid rain
     pub helmet: bool,
-    /// Whether a full set of armour keeps the acid off.
+    /// If player wears any set of full armor, they will not suffer from acid damage
     pub full_armor: bool,
 }
 

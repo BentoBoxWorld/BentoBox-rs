@@ -1,7 +1,6 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::bentobox::BentoBox;
@@ -16,113 +15,186 @@ use crate::storage::Storage;
 use crate::types::{BlockPos, Environment, PlayerId};
 
 /// The world settings every game mode has. Names follow Java BentoBox's config.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, crate::config::ConfigComments)]
 #[serde(rename_all = "kebab-case", default)]
 pub struct WorldSettings {
+    /// Friendly name for this world. Used in admin commands. Must be a single word
     pub friendly_name: String,
+    /// Name of the world - if it does not exist then it will be generated.
+    /// It acts like a prefix for nether and end (e.g. bskyblock_world, bskyblock_world_nether, bskyblock_world_end)
     pub world_name: String,
-    /// Half the gap between island centres; centres are twice this apart.
+    /// Radius of island in blocks. (So distance between islands is twice this)
+    /// It is the same for every dimension : Overworld, Nether and End.
+    /// This value cannot be changed mid-game and the plugin will not start if it is different.
     pub distance_between_islands: i32,
+    /// Default protection range radius in blocks. Cannot be larger than distance.
+    /// Admins can change protection sizes for players individually using /[admin] range set <player> <new range>
+    /// or set this permission: [gamemode].island.range.<number>
     pub protection_range: i32,
+    /// Start islands at these coordinates. This is where new islands will start in the
+    /// world. These must be a factor of your island distance, but the plugin will auto
+    /// calculate the closest location on the grid. Islands develop around this location
+    /// both positively and negatively in a square grid.
+    /// If none of this makes sense, leave it at 0,0.
     pub start_x: i32,
     pub start_z: i32,
+    /// Island height - Lowest is 5.
+    /// It is the y coordinate of the bedrock block in the schem.
     pub island_height: i32,
-    /// Player command and its aliases, e.g. `["ob", "oneblock"]`.
+    /// Island Command. What command users will run to access their island.
+    /// The first is the command and the rest are its aliases.
     pub player_command_aliases: Vec<String>,
+    /// The island admin command.
+    /// The first is the command and the rest are its aliases.
     pub admin_command_aliases: Vec<String>,
-    /// The most players an island can have, the owner included.
+    /// Default max team size
+    /// Permission size cannot be less than the default below.
     pub max_team_size: usize,
-    /// The most coop players an island can have, and the most trusted ones.
+    /// Default maximum number of coop rank members per island
+    /// Players can have the [gamemode].coop.maxsize.<number> permission to be bigger but
+    /// permission size cannot be less than the default below.
     pub max_coop_size: usize,
+    /// Default maximum number of trusted rank members per island
+    /// Players can have the [gamemode].trust.maxsize.<number> permission to be bigger but
+    /// permission size cannot be less than the default below.
     pub max_trusted_size: usize,
-    /// The most homes an island can have, the default one included. At least 1.
+    /// Default maximum number of homes a player can have. Min = 1
+    /// Accessed via /[island] sethome <number> or /[island] go <number>
     pub max_homes: usize,
-    /// Whether a home may be set in an island's part of the nether, and whether the
-    /// player is asked to confirm it first; and the same for the end.
+    /// Allow setting home in the nether. Only available on nether islands, not vanilla nether.
     pub allow_set_home_in_nether: bool,
     pub require_confirmation_to_set_home_in_nether: bool,
+    /// Allow setting home in the end. Only available on end islands, not vanilla end.
     pub allow_set_home_in_the_end: bool,
     pub require_confirmation_to_set_home_in_the_end: bool,
-    /// Whether the game mode has a nether of its own, named after the world with
-    /// `_nether` on the end, and whether islands have a part in it.
+    /// Generate Nether - if this is false, the nether world will not be made and access to
+    /// the nether will not occur. Other plugins may still enable portal usage.
+    /// Note: Some default challenges will not be possible if there is no nether.
+    /// Note that with a standard nether all players arrive at the same portal and entering a
+    /// portal will return them back to their islands.
     pub nether_generate: bool,
+    /// Islands in Nether. Change to false for standard vanilla nether.
     pub nether_islands: bool,
-    /// The same for the end, whose world ends in `_the_end`.
+    /// End Nether - if this is false, the end world will not be made and access to
+    /// the end will not occur. Other plugins may still enable portal usage.
     pub end_generate: bool,
+    /// Islands in The End. Change to false for standard vanilla end.
     pub end_islands: bool,
-    /// How many times a player may reset their island. -1 is no limit; 0 is none at all.
+    /// How many resets a player is allowed (manage with /[admin] reset add/remove/reset/set command)
+    /// Value of -1 means unlimited, 0 means hardcore - no resets.
+    /// Example, 2 resets means they get 2 resets or 3 islands lifetime
     pub reset_limit: i32,
-    /// Whether leaving a team uses up one of the player's resets.
+    /// Kicked or leaving players lose resets
+    /// Players who leave a team will lose an island reset chance
+    /// If a player has zero resets left and leaves a team, they cannot make a new
+    /// island by themselves and can only join a team.
+    /// Leave this true to avoid players exploiting free islands
     pub leavers_lose_reset: bool,
-    /// Whether deaths in the game world are counted.
+    /// Whether deaths are counted or not.
+    /// If false, BentoBox does not count deaths and the Level addon does not record deaths against islands.
     pub deaths_counted: bool,
-    /// The most deaths counted for a player.
+    /// Maximum number of deaths to count. The death count can be used by add-ons.
+    /// Since Level 2.29.0 this also caps how many deaths each member can contribute to an island's death penalty.
     pub deaths_max: u32,
-    /// Whether a player's deaths go back to none when they join a team.
+    /// When a player joins a team, reset their death count.
+    /// This only affects BentoBox's own per-player death count, used by the %[gamemode]_deaths% placeholder.
+    /// Since Level 2.29.0, island levels use per-island death tracking and are not affected by this setting.
     pub deaths_team_join_reset: bool,
-    /// Whether a player's deaths go back to none when they start a new island.
+    /// Reset player death count when they start a new island or reset an island.
+    /// This only affects BentoBox's own per-player death count.
+    /// Since Level 2.29.0 the Level addon clears an island's own death record automatically when it is reset or deleted.
     pub deaths_reset_on_new_island: bool,
-    /// The shortest and longest name an island may be given.
+    /// Sets the minimum length an island custom name is required to have.
     pub name_min_length: usize,
+    /// Sets the maximum length an island custom name cannot exceed.
     pub name_max_length: usize,
-    /// Whether every island's name must be different.
+    /// Requires island custom names to be unique in the gamemode the island is in.
+    /// As a result, only one island per gamemode are allowed to share the same name.
+    /// Note that island names are purely cosmetics and are not used as a way to programmatically identify islands.
     pub name_uniqueness: bool,
-    /// Minutes before a player who left or was kicked from a team can be invited to it
-    /// again. 0 for no wait.
+    /// How long a player must wait until they can rejoin a team island after being kicked in minutes.
+    /// This slows the effectiveness of players repeating challenges
+    /// by repetitively being invited to a team island.
     pub invite_cooldown: u64,
-    /// Minutes before a player whose coop rank was taken away can be given it again on the
-    /// same island, and the same for the trusted rank.
+    /// How long a player must wait until they can coop a player in minutes.
     pub coop_cooldown: u64,
+    /// How long a player must wait until they can trust a player in minutes.
     pub trust_cooldown: u64,
-    /// Minutes before a player who was unbanned from an island can be banned from it again.
+    /// How long a player must wait until they can ban a player after unbanning them. In minutes.
     pub ban_cooldown: u64,
-    /// Seconds a player waits before they can reset their island again.
-    /// Obsidian with other obsidian within this many blocks cannot be scooped back into
-    /// lava: it may be a portal. 0 for no check.
+    /// The radius (in blocks) around an obsidian block to check for other obsidian blocks
+    /// when a player tries to scoop it up with an empty bucket (OBSIDIAN_SCOOPING flag).
+    /// If any obsidian is found within this radius, the scooping is denied.
+    /// Set to 0 to disable the check and allow any lone obsidian block to be scooped.
+    /// Range: 0 to 15. Default is 2.
     pub obsidian_scooping_radius: i32,
-    /// Minutes a player waits between scooping obsidian.
+    /// The duration of the cooldown (in minutes) applied after a player scoops an obsidian block
+    /// into a lava bucket using the OBSIDIAN_SCOOPING flag. During this cooldown, the player
+    /// cannot scoop another obsidian block. This prevents lava bucket duplication exploits
+    /// caused by rapidly scooping obsidian near water.
+    /// Ops and players with the [gamemode].mod.bypasscooldowns permission are exempt.
+    /// Minimum value is 1 minute. Default is 1 minute.
     pub obsidian_scooping_cooldown: u64,
+    /// How long a player must wait before they can reset their island again in seconds.
     pub reset_cooldown: u64,
-    /// Whether making an island starts the reset cool down as well.
+    /// Whether the reset cooldown should be applied when the player creates an island for the first time or not.
     pub reset_cooldown_on_create: bool,
-    /// Seconds a player has to stand still before a teleport command takes them away,
-    /// e.g. `go`. 0 for no delay.
+    /// Time in seconds that players have to stand still before teleport commands activate, e.g. island go.
     pub delay_time: u64,
-    /// The game mode players are put in when they start an island or join a team:
-    /// SURVIVAL, CREATIVE, ADVENTURE or SPECTATOR.
+    /// The default game mode for this world. Players will be set to this mode when they create
+    /// a new island for example. Options are SURVIVAL, CREATIVE, ADVENTURE, SPECTATOR
     pub default_game_mode: String,
-    /// Which dialogs players are shown.
+    /// Modal dialog options. Dialogs are the 'menu they can't click away' shown to
+    /// players for high-friction flows.
     pub dialogs: crate::dialogs::DialogSettings,
-    /// World settings by flag id, such as `ISLAND_RESPAWN = true`, and the protection
-    /// flags allowed outside islands. Flags left out keep their usual value.
+    /// World flags. These are boolean settings for various flags for this world
     pub flags: std::collections::BTreeMap<String, bool>,
-    /// The lowest rank allowed by a protection flag on islands that have not set their
-    /// own, by flag id: 0 visitor, 200 coop, 400 trusted, 500 member, 900 sub-owner, 1000
-    /// owner.
+    /// These are the default protection settings for new islands.
+    /// The value is the minimum island rank required allowed to do the action
+    /// Ranks are the following:
+    ///   VISITOR   = 0
+    ///   COOP      = 200
+    ///   TRUSTED   = 400
+    ///   MEMBER    = 500
+    ///   SUB-OWNER = 900
+    ///   OWNER     = 1000
     pub default_island_flags: std::collections::BTreeMap<String, i32>,
-    /// Whether a setting is on for islands that have not set their own, by flag id.
+    /// These are the default settings for new islands
     pub default_island_settings: std::collections::BTreeMap<String, bool>,
-    /// The flags players are not shown in the settings panel. Admins see them, and hide
-    /// and show flags with a shift-click there.
+    /// These settings/flags are hidden from users
+    /// Ops can toggle hiding in-game using SHIFT-LEFT-CLICK on flags in settings
     pub hidden_flags: Vec<String>,
-    /// The height of the sea that fills the game world, and what it is made of. 0 for no
-    /// sea: the world is a void.
+    /// Sea height (don't changes this mid-game unless you delete the world)
+    /// Minimum is 0, which means you are playing Skyblock!
+    /// If sea height is less than about 10, then players will drop right through it
+    /// if it exists. Makes for an interesting variation on skyblock.
     pub sea_height: i32,
+    /// Water block. This should usually stay as WATER, but may be LAVA for fun
     pub water_block: String,
-    /// Whether the sea has a floor. Without one it goes down to the bottom of the world.
+    /// Ocean Floor
+    /// This creates an ocean floor environment, with vanilla elements.
     pub ocean_floor: bool,
-    /// The same for the game mode's nether and end.
+    /// Sea height in Nether. Only operates if nether islands is true.
+    /// Changing mid-game will cause problems!
     pub nether_sea_height: i32,
+    /// Water block. This should usually stay as WATER, but may be LAVA for fun
     pub nether_water_block: String,
+    /// Sea height in The End. Only operates if end islands is true.
+    /// Changing mid-game will cause problems!
     pub end_sea_height: i32,
+    /// Water block. This should usually stay as WATER, but may be LAVA for fun
     pub end_water_block: String,
-    /// The default biome for the sea in the overworld, nether, and end.
-    /// Falls back to warm_ocean (overworld), nether_wastes (nether), or the_end (end)
-    /// if unknown or unset.
+    /// The default biome for the overworld
     pub default_biome: String,
+    /// The default biome for the nether world (this may affect what mobs can spawn)
     pub default_nether_biome: String,
+    /// The default biome for the end world (this may affect what mobs can spawn)
     pub default_end_biome: String,
-    /// Percentage chance (0-100) that a chunk in the overworld sea will have a sulfur vent.
+    /// Sulfur vents
+    /// Chance (0-100) per chunk of a sulfur vent generating just below the sea surface.
+    /// Vents are made of potent sulfur over a magma block and bubble, gas, and erupt as geysers.
+    /// Changing this only affects newly generated chunks.
+    /// Requires Minecraft 26.2 or later - ignored on older servers.
     pub sulfur_vent_chance: u32,
 }
 
@@ -475,44 +547,4 @@ pub trait GameMode: Send + Sync + Sized + 'static {
     }
 }
 
-fn overlay(base: &mut toml::Value, over: toml::Value) {
-    match (base, over) {
-        (toml::Value::Table(base), toml::Value::Table(over)) => {
-            for (key, value) in over {
-                match base.get_mut(&key) {
-                    Some(slot) => overlay(slot, value),
-                    None => {
-                        base.insert(key, value);
-                    }
-                }
-            }
-        }
-        (slot, value) => *slot = value,
-    }
-}
-
-/// Parses TOML config text on top of `T::default()`, so a file may leave settings out.
-pub fn parse_config<T: Serialize + DeserializeOwned + Default>(text: &str) -> Result<T, String> {
-    let mut merged = toml::Value::try_from(T::default()).map_err(|e| e.to_string())?;
-    overlay(&mut merged, toml::from_str(text).map_err(|e| e.to_string())?);
-    merged.try_into().map_err(|e| e.to_string())
-}
-
-/// Loads a TOML config file. If the file does not exist it is written with the defaults,
-/// so admins have something to edit.
-pub fn load_config<T: Serialize + DeserializeOwned + Default>(path: &Path) -> Result<T, String> {
-    let in_file = |e: String| format!("{}: {e}", path.display());
-    match std::fs::read_to_string(path) {
-        Ok(text) => parse_config(&text).map_err(in_file),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let config = T::default();
-            let text = toml::to_string_pretty(&config).map_err(|e| in_file(e.to_string()))?;
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| in_file(e.to_string()))?;
-            }
-            std::fs::write(path, text).map_err(|e| in_file(e.to_string()))?;
-            Ok(config)
-        }
-        Err(e) => Err(in_file(e.to_string())),
-    }
-}
+pub use crate::config::{load_config, parse_config};
