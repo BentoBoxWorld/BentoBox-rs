@@ -1292,6 +1292,92 @@ fn players_are_told_whose_island_they_come_to_and_leave() {
 }
 
 #[test]
+fn visitors_are_spared_the_damage_an_admin_chooses() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let (w, on, off) = ("test_world", [3.5, 120.0, 0.5], [5000.5, 120.0, 0.5]);
+    let spared = |player: &FakePlayer, at: [f64; 3], cause: &str| bb.visitor_is_spared(w, at, &player.id(), cause);
+    assert!(spared(&bob, on, "FALL") && spared(&bob, off, "FALL") && spared(&bob, on, "VOID"));
+    assert!(!spared(&alice, on, "FALL"), "not on an island of one's own");
+    assert!(!spared(&bob, on, "KILL"));
+    assert!(!bb.visitor_is_spared("world", on, &bob.id(), "FALL"));
+    // An admin changes it in the panel the flag opens.
+    let admin = FakePlayer { admin: true, ..platform.join("root") };
+    block_on(bb.open_invincible_visitors(&platform, &admin));
+    let state = |cause: &str| bb.panel_of(&admin.id()).unwrap().items.into_iter().find(|i| i.id == cause).unwrap().icon;
+    assert_eq!((state("FALL").as_str(), state("KILL").as_str()), ("minecraft:green_shulker_box", "minecraft:red_shulker_box"));
+    for cause in ["FALL", "KILL"] {
+        block_on(bb.invincible_visitors_click(&platform, &admin, cause));
+    }
+    assert_eq!((state("FALL").as_str(), state("KILL").as_str()), ("minecraft:red_shulker_box", "minecraft:green_shulker_box"));
+    assert!(!spared(&bob, on, "FALL") && spared(&bob, on, "KILL"));
+    block_on(bb.invincible_visitors_click(&platform, &bob, "FALL"));
+    assert!(!spared(&bob, on, "FALL"), "players cannot change it");
+    // Where players may fight, nobody is spared.
+    let mut island = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();
+    island.flags.insert(Flag::PvpOverworld.id().into(), crate::flags::ON);
+    bb.islands.lock().unwrap().save(island).unwrap();
+    assert!(!spared(&bob, on, "KILL") && spared(&bob, off, "KILL"));
+}
+
+#[test]
+fn monsters_are_thrown_back_from_a_player_who_comes_home() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let world = platform.world("test_world").unwrap();
+    let home = [0.5, 120.0, 0.5];
+    let put = |kind: &str, at: [f64; 3]| {
+        let spec = crate::MobSpec { kind: kind.into(), ..Default::default() };
+        block_on(world.spawn_mob(at, &spec, false)).unwrap()
+    };
+    let near = put("minecraft:zombie", [2.5, 120.0, 0.5]);
+    let far = put("minecraft:zombie", [9.5, 120.0, 0.5]);
+    let cow = put("minecraft:cow", [2.5, 120.0, 0.5]);
+    let spared = put("minecraft:enderman", [2.5, 120.0, 0.5]);
+    let x = |id| world.mobs.borrow()[id as usize].pos[0];
+    bb.clear_monsters(&world, "test_world", &bob.id(), home);
+    assert_eq!(x(near), 2.5, "not for a visitor");
+    bb.clear_monsters(&world, "test_world", &alice.id(), home);
+    assert_eq!((x(near), x(far), x(cow), x(spared)), (8.5, 9.5, 2.5, 2.5));
+    bb.set_world_flag(Flag::RemoveMobs, false).unwrap();
+    bb.clear_monsters(&world, "test_world", &alice.id(), [8.5, 120.0, 0.5]);
+    assert_eq!(x(near), 8.5);
+}
+
+#[test]
+fn visitors_keep_what_they_carry_if_the_world_says_so() {
+    let (bb, platform, alice, bob, storage) = two_islands();
+    let named = |id: &str| crate::Nbt::Compound([("id".to_string(), crate::Nbt::Text(id.into()))].into());
+    let at = |player: &FakePlayer, x: f64| *player.at.borrow_mut() = Some(("test_world".into(), [x, 120.0, 0.5]));
+    let kept = |player: &FakePlayer| block_on(bb.keeps_inventory(&platform, player));
+    at(&bob, 3.5);
+    at(&alice, 3.5);
+    bob.state.borrow_mut().inventory = Some([(0, named("sword")), (1, named("bread"))].into());
+    bob.state.borrow_mut().experience = Some((7, 3));
+    assert!(!kept(&bob), "off unless the world says so");
+    bb.set_world_flag(Flag::VisitorKeepInventory, true).unwrap();
+    assert!(!kept(&alice), "at home things are dropped");
+    bob.unsaveable.set(true);
+    assert!(!kept(&bob), "what cannot be kept is dropped");
+    bob.unsaveable.set(false);
+    assert!(kept(&bob));
+    // Dead, then back with nothing but what they have picked up.
+    *bob.dead.borrow_mut() = true;
+    bob.state.borrow_mut().inventory = Some([(0, named("dirt"))].into());
+    bob.state.borrow_mut().experience = Some((0, 0));
+    block_on(bb.player_is_at(&platform, &bob, [3.5, 120.0, 0.5]));
+    assert_eq!(bob.state.borrow().inventory.as_ref().unwrap().len(), 1, "not while dead");
+    *bob.dead.borrow_mut() = false;
+    // The server may have been restarted meanwhile.
+    let bb = bentobox(storage.clone());
+    bb.look_for_kept(&bob.id());
+    for _ in 0..2 {
+        block_on(bb.player_is_at(&platform, &bob, [3.5, 120.0, 0.5]));
+        let state = bob.state.borrow();
+        assert_eq!(state.inventory, Some([(0, named("dirt")), (1, named("bread")), (2, named("sword"))].into()), "once");
+        assert_eq!(state.experience, Some((7, 3)));
+    }
+}
+
+#[test]
 fn a_locked_island_is_closed_at_its_edge() {
     let (bb, _, alice, bob, _) = two_islands();
     let island = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();

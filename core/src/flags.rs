@@ -56,6 +56,51 @@ pub const OFF: i32 = -1;
 pub const HIDDEN: [&str; 8] =
     ["TNT_DAMAGE", "BLOCK_EXPLODE_DAMAGE", "FIRE_BURNING", "FIRE_IGNITE", "FIRE_SPREAD", "LEAF_DECAY", "ENDERMAN_TELEPORT", "SHULKER_TELEPORT"];
 
+/// The mobs that are monsters.
+pub const MONSTERS: &[&str] = &[
+    "blaze",
+    "bogged",
+    "breeze",
+    "cave_spider",
+    "creaking",
+    "creeper",
+    "drowned",
+    "elder_guardian",
+    "ender_dragon",
+    "enderman",
+    "endermite",
+    "evoker",
+    "ghast",
+    "giant",
+    "guardian",
+    "hoglin",
+    "husk",
+    "illusioner",
+    "magma_cube",
+    "parched",
+    "phantom",
+    "piglin",
+    "piglin_brute",
+    "pillager",
+    "ravager",
+    "shulker",
+    "silverfish",
+    "skeleton",
+    "slime",
+    "spider",
+    "stray",
+    "vex",
+    "vindicator",
+    "warden",
+    "witch",
+    "wither",
+    "wither_skeleton",
+    "zoglin",
+    "zombie",
+    "zombie_villager",
+    "zombified_piglin",
+];
+
 /// A flag. Ids match Java BentoBox's flag ids.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Flag {
@@ -118,10 +163,13 @@ pub enum Flag {
     CreeperBlockDamage,
     CreeperDamage,
     EnterExitMessages,
+    InvincibleVisitors,
+    RemoveMobs,
+    VisitorKeepInventory,
 }
 
 impl Flag {
-    pub const ALL: [Flag; 59] = [
+    pub const ALL: [Flag; 62] = [
         Flag::BreakBlocks,
         Flag::PlaceBlocks,
         Flag::Bucket,
@@ -181,6 +229,9 @@ impl Flag {
         Flag::CreeperBlockDamage,
         Flag::CreeperDamage,
         Flag::EnterExitMessages,
+        Flag::InvincibleVisitors,
+        Flag::RemoveMobs,
+        Flag::VisitorKeepInventory,
     ];
 
     /// The id used in saved islands, in config and in locale keys.
@@ -245,6 +296,9 @@ impl Flag {
             Flag::CreeperBlockDamage => "CREEPER_BLOCK_DAMAGE",
             Flag::CreeperDamage => "CREEPER_DAMAGE",
             Flag::EnterExitMessages => "ENTER_EXIT_MESSAGES",
+            Flag::InvincibleVisitors => "INVINCIBLE_VISITORS",
+            Flag::RemoveMobs => "REMOVE_MOBS",
+            Flag::VisitorKeepInventory => "VISITOR_KEEP_INVENTORY",
         }
     }
 
@@ -253,9 +307,14 @@ impl Flag {
             Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd | Flag::FireBurning | Flag::FireSpread | Flag::TntDamage | Flag::CreeperBlockDamage => {
                 FlagKind::Setting
             }
-            Flag::IslandRespawn | Flag::ObsidianScooping | Flag::PreventTeleportWhenFalling | Flag::CreeperDamage | Flag::EnterExitMessages => {
-                FlagKind::WorldSetting
-            }
+            Flag::IslandRespawn
+            | Flag::ObsidianScooping
+            | Flag::PreventTeleportWhenFalling
+            | Flag::CreeperDamage
+            | Flag::EnterExitMessages
+            | Flag::InvincibleVisitors
+            | Flag::RemoveMobs
+            | Flag::VisitorKeepInventory => FlagKind::WorldSetting,
             _ => FlagKind::Protection,
         }
     }
@@ -364,6 +423,9 @@ impl Flag {
             Flag::CreeperBlockDamage => "minecraft:gunpowder",
             Flag::CreeperDamage => "minecraft:green_shulker_box",
             Flag::EnterExitMessages => "minecraft:dirt",
+            Flag::InvincibleVisitors => "minecraft:diamond_chestplate",
+            Flag::RemoveMobs => "minecraft:glowstone_dust",
+            Flag::VisitorKeepInventory => "minecraft:totem_of_undying",
         }
     }
 
@@ -382,8 +444,10 @@ impl Flag {
             | Flag::Trading
             | Flag::Lock => RanksManager::VISITOR_RANK,
             Flag::ChangeSettings => RanksManager::OWNER_RANK,
-            Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd | Flag::PreventTeleportWhenFalling => OFF,
-            Flag::IslandRespawn | Flag::ObsidianScooping | Flag::CreeperDamage | Flag::EnterExitMessages => ON,
+            Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd | Flag::PreventTeleportWhenFalling | Flag::InvincibleVisitors | Flag::VisitorKeepInventory => {
+                OFF
+            }
+            Flag::IslandRespawn | Flag::ObsidianScooping | Flag::CreeperDamage | Flag::EnterExitMessages | Flag::RemoveMobs => ON,
             Flag::FireBurning | Flag::FireSpread | Flag::TntDamage | Flag::CreeperBlockDamage => ON,
             _ => RanksManager::MEMBER_RANK,
         }
@@ -576,49 +640,6 @@ impl Flag {
             "iron_golem",
             "snow_golem",
             "copper_golem",
-        ];
-        const MONSTERS: &[&str] = &[
-            "blaze",
-            "bogged",
-            "breeze",
-            "cave_spider",
-            "creaking",
-            "creeper",
-            "drowned",
-            "elder_guardian",
-            "ender_dragon",
-            "enderman",
-            "endermite",
-            "evoker",
-            "ghast",
-            "giant",
-            "guardian",
-            "hoglin",
-            "husk",
-            "illusioner",
-            "magma_cube",
-            "parched",
-            "phantom",
-            "piglin",
-            "piglin_brute",
-            "pillager",
-            "ravager",
-            "shulker",
-            "silverfish",
-            "skeleton",
-            "slime",
-            "spider",
-            "stray",
-            "vex",
-            "vindicator",
-            "warden",
-            "witch",
-            "wither",
-            "wither_skeleton",
-            "zoglin",
-            "zombie",
-            "zombie_villager",
-            "zombified_piglin",
         ];
         if name == "villager" || name == "wandering_trader" {
             Some(Flag::HurtVillagers)

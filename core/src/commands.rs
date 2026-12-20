@@ -835,6 +835,7 @@ impl<G: GameMode> BentoBox<G> {
         self.remember(player);
         let id = player.id();
         self.forget_resets_before_epoch(&id);
+        self.look_for_kept(&id);
         self.refresh_limits_on_join(platform, &id);
         let left = self.players.lock().unwrap().get(&id).and_then(|r| Some((r.logout_location?, r.logout_world.clone())));
         let (at, world) = left?;

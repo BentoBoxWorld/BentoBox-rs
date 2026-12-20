@@ -38,6 +38,7 @@ impl<G: GameMode> BentoBox<G> {
     /// them off an island they are banned from or that is locked to them, and tells them
     /// which island they have left and entered. Returns false if they were sent away.
     pub async fn player_is_at<P: Platform>(self: &std::sync::Arc<Self>, platform: &P, player: &P::Player, at: [f64; 3]) -> bool {
+        self.give_back_kept(platform, player).await;
         let id = player.id();
         let island = self.protected_island_at(&player.world(), block_at(at));
         if let Some(island) = &island {

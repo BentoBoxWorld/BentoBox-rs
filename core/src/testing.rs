@@ -255,6 +255,12 @@ impl WorldAccess for FakeWorld {
             mob.alive = false;
         }
     }
+    /// A flung mob is simply moved that far.
+    fn fling_mob(&self, id: MobId, velocity: [f64; 3]) {
+        if let Some(mob) = self.mobs.borrow_mut().get_mut(id as usize) {
+            (0..3).for_each(|n| mob.pos[n] += velocity[n]);
+        }
+    }
     fn is_raining(&self) -> bool {
         self.raining.get()
     }

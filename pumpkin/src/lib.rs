@@ -22,15 +22,16 @@ use pumpkin_plugin_api::commands::{CommandHandler, CommandSuggestionHandler};
 use pumpkin_plugin_api::events::{
     BlockBreakEvent, BlockBurnEvent, BlockDamageEvent, BlockExplodeEvent, BlockFormEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent,
     BlockPlaceEvent, BlockSpreadEvent, DialogClickActionEvent, EntityChangeBlockEvent, EntityCombustEvent, EntityDamageByEntityEvent, EntityDamageEvent,
-    EntityDeathEvent, EntityExplodeEvent, EntityPickupItemEvent, EntityPortalEvent, EventHandler, EventPriority, EventRef, InventoryClickEvent,
-    InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerChatEvent, PlayerDeathEvent, PlayerDropItemEvent,
-    PlayerInteractEntityEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerMoveEvent, PlayerSpawnLocationEvent, PlayerTeleportEvent,
-    SignChangeEvent,
+    EntityDeathEvent, EntityExplodeEvent, EntityPickupItemEvent, EntityPortalEvent, EntityTargetEvent, EventHandler, EventPriority, EventRef,
+    InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerChatEvent, PlayerDeathEvent,
+    PlayerDropItemEvent, PlayerInteractEntityEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerMoveEvent, PlayerSpawnLocationEvent,
+    PlayerTeleportEvent, SignChangeEvent,
 };
 use pumpkin_plugin_api::host::boss_bar::{BossBar, BossBarColor, BossBarDivision};
 use pumpkin_plugin_api::host::common::ClickType;
 use pumpkin_plugin_api::host::common::{BlockPos as HostPos, GameMode as GameModeKind, Hand, NbtEntry, NbtTag, NbtTree};
 use pumpkin_plugin_api::host::event::{EntityInteractionAction, InteractAction};
+use pumpkin_plugin_api::host::game_rules::GameRule;
 use pumpkin_plugin_api::host::gui::Gui;
 use pumpkin_plugin_api::host::inventory::Inventory;
 use pumpkin_plugin_api::host::permission::PermissionLevel;
@@ -432,6 +433,8 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
         EntityPickupItemEvent,
         PlayerTeleportEvent,
         PlayerMoveEvent,
+        EntityDamageEvent,
+        EntityTargetEvent,
         BlockSpreadEvent,
         BlockBurnEvent,
         BlockExplodeEvent,
@@ -1167,6 +1170,16 @@ impl WorldAccess for PumpkinWorld {
         }
     }
 
+    fn fling_mob(&self, id: MobId, velocity: [f64; 3]) {
+        if let Some(entity) = self.world.get_entity_by_id(id) {
+            entity.set_velocity((velocity[0], velocity[1], velocity[2]));
+        }
+    }
+
+    fn mob_is_named(&self, id: MobId) -> bool {
+        self.world.get_entity_by_id(id).is_some_and(|entity| entity.get_custom_name().is_some())
+    }
+
     fn aim_mob(&self, id: MobId, at: &PlayerId) {
         let mob = self.world.get_entity_by_id(id).and_then(|e| e.as_mob());
         let Some(mob) = mob.filter(|m| m.get_target().is_none()) else { return };
@@ -1878,7 +1891,7 @@ impl<G: GameMode> EventHandler<EntityCombustEvent> for BossGuard<G> {
 }
 
 impl<G: GameMode> EventHandler<PlayerDeathEvent> for BossGuard<G> {
-    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerDeathEvent>) {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerDeathEvent>) {
         if let Ok(data) = event.get() {
             let (x, y, z) = data.player.get_position();
             let world = data.player.get_world().get_name();
@@ -1886,6 +1899,13 @@ impl<G: GameMode> EventHandler<PlayerDeathEvent> for BossGuard<G> {
             self.bentobox.player_died(&world, [x, y, z]);
             self.bentobox.count_death_at(&world, [x, y, z], &PlayerId(id.clone()));
             DIED.with(|died| died.borrow_mut().insert(id, u64::MAX));
+            let player = PumpkinPlayer { player: data.player };
+            if self.bentobox.keeps_inventory(&PumpkinPlatform { server }, &player).await {
+                // What the event itself can say about this is not looked at. The server
+                // drops things right after it, by the world's rule.
+                let rule = player_state::HeldRule::hold(player.player.get_world(), GameRule::KeepInventory, true);
+                scheduler::schedule_delayed_task(1, move |_| async move { drop(rule) });
+            }
         }
     }
 }
@@ -2053,6 +2073,10 @@ fn block_at((x, y, z): (f64, f64, f64)) -> BlockPos {
 /// What kind of entity this is, as in `ender_pearl`.
 fn kind_of(entity: &pumpkin_plugin_api::host::world::Entity) -> String {
     snake_case(&format!("{:?}", entity.get_type()))
+}
+
+fn player_by_entity_id(server: &Server, id: i32) -> Option<Player> {
+    server.get_all_players().into_iter().find(|player| i32::try_from(player.as_entity().get_id()) == Ok(id))
 }
 
 /// What kind of entity exploded. Lit TNT has been taken out of the world by the time its
@@ -2237,7 +2261,7 @@ impl<G: GameMode> EventHandler<EntityPickupItemEvent> for Protection<G> {
     async fn handle(&self, server: Server, event: EventRef<'_, EntityPickupItemEvent>) {
         let Ok(data) = event.get() else { return };
         // Mobs may pick up what they like.
-        let Some(player) = server.get_all_players().into_iter().find(|p| i32::try_from(p.as_entity().get_id()) == Ok(data.entity_id)) else { return };
+        let Some(player) = player_by_entity_id(&server, data.entity_id) else { return };
         let at = host_pos(block_at(player.get_position()));
         if !data.cancelled && self.refused(&player, &player.get_world().get_name(), at, Flag::ItemPickup) {
             let _ = event.update(|e| e.cancelled = true);
@@ -2261,7 +2285,106 @@ impl<G: GameMode> EventHandler<PlayerTeleportEvent> for Protection<G> {
         let by_pearl = world.get_entities_in_box(min, max).iter().any(|entity| kind_of(entity) == "ender_pearl");
         if by_pearl && self.refused(&data.player, &world.get_name(), host_pos(block_at(to)), Flag::EnderPearl) {
             let _ = event.update(|e| e.cancelled = true);
+            return;
         }
+        let from = data.from_position;
+        arrive_soon(&self.bentobox, PlayerId(data.player.get_id().to_string()), 1, Some((world.get_name(), [from.0, from.1, from.2])));
+    }
+}
+
+/// Deals with a player who is about to be somewhere else, once they are: who they are told
+/// they visit, and the monsters there. `from` is where they were, if they were alive: going
+/// a few steps is not arriving.
+fn arrive_soon<G: GameMode>(bentobox: &Arc<BentoBox<G>>, id: PlayerId, ticks: u64, from: Option<(String, [f64; 3])>) {
+    let bentobox = bentobox.clone();
+    scheduler::schedule_delayed_task(ticks, move |server| async move {
+        let platform = PumpkinPlatform { server };
+        let Some(player) = platform.player(&id) else { return };
+        let (at, world_name) = (player.position(), player.world());
+        if !bentobox.player_is_at(&platform, &player, at).await {
+            return;
+        }
+        let near = |from: [f64; 3]| (0..3).map(|n| (at[n] - from[n]).powi(2)).sum::<f64>() < bentobox.game_mode.settings().clear_radius.powi(2);
+        if from.is_some_and(|(world, from)| world == world_name && near(from)) {
+            return;
+        }
+        if let Some(world) = platform.world(&world_name) {
+            bentobox.clear_monsters(&world, &world_name, &id, at);
+        }
+    });
+}
+
+impl<G: GameMode> EventHandler<EntityDamageEvent> for Protection<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, EntityDamageEvent>) {
+        let Ok(data) = event.get() else { return };
+        let world = data.target_world.get_name();
+        if data.cancelled || !self.bentobox.game_mode.settings().has_world(&world) {
+            return;
+        }
+        let Some(player) = player_by_entity_id(&server, data.entity_id) else { return };
+        let (x, y, z) = player.get_position();
+        let id = PlayerId(player.get_id().to_string());
+        let cause = damage_cause(data.damage_type);
+        if !self.bentobox.visitor_is_spared(&world, [x, y, z], &id, cause) {
+            return;
+        }
+        if cause == "VOID" {
+            let platform = PumpkinPlatform { server };
+            let saved = platform.player(&id).is_some_and(|player| self.bentobox.save_from_void(&platform, &player));
+            if !saved {
+                return;
+            }
+        }
+        let _ = event.update(|e| e.cancelled = true);
+    }
+}
+
+impl<G: GameMode> EventHandler<EntityTargetEvent> for Protection<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, EntityTargetEvent>) {
+        let Ok(data) = event.get() else { return };
+        let Some(target) = data.target_id.filter(|_| !data.cancelled) else { return };
+        // The event does not say in which world.
+        let Some(player) = player_by_entity_id(&server, target) else { return };
+        let (x, y, z) = player.get_position();
+        let id = PlayerId(player.get_id().to_string());
+        if self.bentobox.visitor_is_spared(&player.get_world().get_name(), [x, y, z], &id, "ENTITY_ATTACK") {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+/// The name Bukkit has for the cause of a kind of damage.
+fn damage_cause(kind: DamageType) -> &'static str {
+    use DamageType::*;
+    match kind {
+        Arrow | MobProjectile | Thrown | Trident | Fireball | UnattributedFireball | Spit | WindCharge | WitherSkull => "PROJECTILE",
+        BadRespawnPoint => "BLOCK_EXPLOSION",
+        Explosion | PlayerExplosion | Fireworks => "ENTITY_EXPLOSION",
+        Cactus | SweetBerryBush | Stalagmite => "CONTACT",
+        Cramming => "CRAMMING",
+        DragonBreath => "DRAGON_BREATH",
+        Drown => "DROWNING",
+        DryOut => "DRYOUT",
+        Fall | EnderPearl => "FALL",
+        FallingAnvil | FallingBlock | FallingStalactite => "FALLING_BLOCK",
+        FlyIntoWall => "FLY_INTO_WALL",
+        Freeze => "FREEZE",
+        Generic => "CUSTOM",
+        GenericKill => "KILL",
+        HotFloor | SulfurCubeHot => "HOT_FLOOR",
+        InFire | Campfire => "FIRE",
+        InWall => "SUFFOCATION",
+        Magic | IndirectMagic => "MAGIC",
+        Lava => "LAVA",
+        LightningBolt => "LIGHTNING",
+        MaceSmash | MobAttack | MobAttackNoAggro | PlayerAttack | Spear | Sting => "ENTITY_ATTACK",
+        OnFire => "FIRE_TICK",
+        OutOfWorld => "VOID",
+        OutsideBorder => "WORLD_BORDER",
+        SonicBoom => "SONIC_BOOM",
+        Starve => "STARVATION",
+        Thorns => "THORNS",
+        Wither => "WITHER",
     }
 }
 
@@ -2560,6 +2683,8 @@ impl<G: GameMode> EventHandler<PlayerSpawnLocationEvent> for RespawnHandler<G> {
         if let Some((_, pos)) = self.bentobox.respawn_point(&died_in, &id) {
             let _ = event.update(move |e| e.spawn_pos = (pos[0], pos[1], pos[2]));
         }
+        // The server empties what they carry before they are there.
+        arrive_soon(&self.bentobox, id, 2, None);
     }
 }
 

@@ -61,6 +61,8 @@ pub struct BentoBox<G: GameMode> {
     pub(crate) lock_bypassed: Mutex<HashSet<PlayerId>>,
     /// Players turned back at an island's edge, who have been told why.
     pub(crate) kept_out: Mutex<HashSet<PlayerId>>,
+    /// Players with something put away for them since they died as visitors.
+    pub(crate) kept: Mutex<HashSet<PlayerId>>,
     /// The island each player is on.
     pub(crate) visiting: Mutex<std::collections::HashMap<PlayerId, String>>,
     /// Players who have switched off their right to bypass protection.
@@ -120,6 +122,7 @@ impl<G: GameMode> BentoBox<G> {
             settings_modes: Default::default(),
             lock_bypassed: Default::default(),
             kept_out: Default::default(),
+            kept: Default::default(),
             visiting: Default::default(),
             no_bypass: Default::default(),
             why: Default::default(),

@@ -297,6 +297,12 @@ pub trait WorldAccess {
     async fn move_mob(&self, _id: MobId, _to: [f64; 3]) {}
 
     fn remove_mob(&self, _id: MobId) {}
+    /// Gives a mob a push, in blocks a tick.
+    fn fling_mob(&self, _id: MobId, _velocity: [f64; 3]) {}
+    /// True if someone has named the mob.
+    fn mob_is_named(&self, _id: MobId) -> bool {
+        false
+    }
 
     /// Sets a mob on a player, unless it is already after someone.
     fn aim_mob(&self, _id: MobId, _at: &PlayerId) {}
