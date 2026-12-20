@@ -374,6 +374,16 @@ impl PlayerHandle for FakePlayer {
     async fn count_item(&self, item: &str) -> u32 {
         self.items.borrow().get(item).copied().unwrap_or(0)
     }
+    async fn swap_held_item(&self, from: &str, to: &str) -> bool {
+        let mut items = self.items.borrow_mut();
+        if self.held.borrow().as_deref() != Some(from) || items.get(from).copied() != Some(1) {
+            return false;
+        }
+        items.remove(from);
+        *items.entry(to.to_string()).or_default() += 1;
+        *self.held.borrow_mut() = Some(to.to_string());
+        true
+    }
     async fn take_item(&self, item: &str, count: u32) -> u32 {
         let mut items = self.items.borrow_mut();
         let have = items.entry(item.to_string()).or_default();

@@ -334,6 +334,7 @@ async fn obsidian_is_scooped_back_into_lava() {
     bot.pause(1000).await;
     assert_eq!(bot.block_at(obsidian), "Air", "the obsidian is gone");
     assert_eq!((bot.count_of("LavaBucket"), bot.count_of("Bucket")), (1, 0), "the bucket holds the lava");
+    assert_eq!(bot.held(), "LavaBucket", "it filled in the bot's hand");
     // Straight away again is refused: the player waits a minute.
     console(&format!("execute at Scoop run setblock {} {} {} minecraft:obsidian", obsidian.x, obsidian.y, obsidian.z));
     bot.give("bucket", 1).await;

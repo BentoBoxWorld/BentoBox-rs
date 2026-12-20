@@ -341,6 +341,13 @@ impl Bot {
         menu.slots().iter().filter(|stack| format!("{:?}", stack.kind()) == kind).map(|stack| stack.count()).sum()
     }
 
+    /// The kind of item in the bot's hand, such as `Apple`; `Air` for an empty hand.
+    pub fn held(&self) -> String {
+        let menu = self.client.menu().expect("the bot's inventory");
+        let slot = 36 + usize::from(self.client.selected_hotbar_slot().unwrap_or(0));
+        menu.slots().get(slot).map_or_else(|| "Air".into(), |stack| format!("{:?}", stack.kind()))
+    }
+
     /// Holds what is in this slot of the hotbar, from 0.
     pub async fn hold(&self, slot: u8) {
         self.client.set_selected_hotbar_slot(slot);

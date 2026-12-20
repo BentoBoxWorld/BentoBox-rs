@@ -327,6 +327,11 @@ pub trait PlayerHandle {
     async fn held_item(&self) -> Option<String> {
         None
     }
+    /// If the player's main hand holds exactly one `from`, puts a `to` there in its
+    /// place: an empty bucket filling. Returns whether it did.
+    async fn swap_held_item(&self, _from: &str, _to: &str) -> bool {
+        false
+    }
     /// The block the player is looking at, if there is one within `reach` blocks.
     fn looked_at_block(&self, _reach: f64) -> Option<BlockPos> {
         None

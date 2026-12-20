@@ -9,6 +9,7 @@ use crate::{BentoBox, RanksManager};
 
 const OBSIDIAN: &str = "minecraft:obsidian";
 const BUCKET: &str = "minecraft:bucket";
+const LAVA_BUCKET: &str = "minecraft:lava_bucket";
 const COOLDOWN: &str = "obsidian-scooping";
 
 impl<G: GameMode> BentoBox<G> {
@@ -45,11 +46,15 @@ impl<G: GameMode> BentoBox<G> {
             self.tell(player, "protection.flags.OBSIDIAN_SCOOPING.obsidian-nearby", &[("radius", &radius.to_string())]);
             return false;
         }
-        if player.take_item(BUCKET, 1).await == 0 {
-            return false;
+        // A single bucket fills in the hand. One of a stack is taken, and the full
+        // bucket goes wherever there is room.
+        if !player.swap_held_item(BUCKET, LAVA_BUCKET).await {
+            if player.take_item(BUCKET, 1).await == 0 {
+                return false;
+            }
+            player.give_item(&ChestItem { item: LAVA_BUCKET.into(), count: 1, ..ChestItem::default() }).await;
         }
         self.set_cooldown(now, COOLDOWN, &id.to_string(), None, settings.obsidian_scooping_cooldown.max(1) * 60);
-        player.give_item(&ChestItem { item: "minecraft:lava_bucket".into(), count: 1, ..ChestItem::default() }).await;
         let _ = world.set_block(pos, "minecraft:air").await;
         self.tell(player, "protection.flags.OBSIDIAN_SCOOPING.scooping", &[]);
         world.play_sound(player.position(), "minecraft:item.bucket.fill_lava", 1.0, 1.0);

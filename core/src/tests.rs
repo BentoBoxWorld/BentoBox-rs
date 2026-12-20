@@ -1980,7 +1980,11 @@ fn a_lone_obsidian_block_is_scooped_back_into_lava_with_an_empty_bucket() {
     obsidian();
     assert!(!scoop(&alice) && alice.messages.borrow().last().unwrap().contains("must wait"));
     platform.advance(61_000);
+    // The last bucket fills in the hand.
     assert!(scoop(&alice) && lava(&alice) == 2);
+    assert_eq!(alice.held.borrow().as_deref(), Some("minecraft:lava_bucket"));
+    *alice.held.borrow_mut() = Some("minecraft:bucket".into());
+    alice.items.borrow_mut().insert("minecraft:bucket".into(), 1);
     // The world setting turns it off.
     platform.advance(61_000);
     obsidian();

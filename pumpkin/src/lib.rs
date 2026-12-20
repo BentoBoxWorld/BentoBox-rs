@@ -1201,6 +1201,15 @@ impl PlayerHandle for PumpkinPlayer {
             .map(|key| if key.contains(':') { key } else { format!("minecraft:{key}") })
     }
 
+    async fn swap_held_item(&self, from: &str, to: &str) -> bool {
+        let Some(stack) = self.player.get_item_in_hand(Hand::Right) else { return false };
+        if bare_id(&stack.get_registry_key().await) != bare_id(from) || stack.get_count().await != 1 {
+            return false;
+        }
+        self.player.set_item_in_hand(Hand::Right, Some(pumpkin_plugin_api::ItemStack::new(to, 1))).await;
+        true
+    }
+
     fn looked_at_block(&self, reach: f64) -> Option<BlockPos> {
         // Along the line from the player's eyes; water and lava are looked through.
         let hit = self.player.as_entity().raycast(reach, false)?;
@@ -1431,6 +1440,12 @@ impl PlayerHandle for PumpkinUser {
     }
     fn looked_at_block(&self, reach: f64) -> Option<BlockPos> {
         self.handle.as_ref().and_then(|player| player.looked_at_block(reach))
+    }
+    async fn swap_held_item(&self, from: &str, to: &str) -> bool {
+        match &self.handle {
+            Some(player) => player.swap_held_item(from, to).await,
+            None => false,
+        }
     }
     fn vehicle(&self) -> Option<String> {
         self.handle.as_ref().and_then(PlayerHandle::vehicle)
