@@ -405,11 +405,12 @@ const SETTABLE_RANKS: [i32; 4] = [RanksManager::COOP_RANK, RanksManager::TRUSTED
 /// Permissions that belong to no command, with what each allows. They are for operators
 /// by default. Like command permissions they go through
 /// [`BentoBox::permission_node`].
-pub const EXTRA_PERMISSIONS: [(&str, &str); 6] = [
+pub const EXTRA_PERMISSIONS: [(&str, &str); 7] = [
     ("mod.bypasscooldowns", "do not wait out command cooldowns"),
     ("mod.bypassdelays", "do not stand still before a teleport"),
     ("admin.noban", "cannot be banned from islands"),
     ("admin.noexpel", "cannot be expelled from islands"),
+    ("mod.bypassexpel", "cannot be expelled from islands"),
     ("mod.bypassban", "may be on islands they are banned from"),
     ("mod.bypasslock", "may be on locked islands"),
 ];
@@ -1727,8 +1728,10 @@ impl<G: GameMode> BentoBox<G> {
         if !Self::stands_on(&target, &island) {
             return fail("not-on-island");
         }
-        if target.has_permission(&self.permission_node("admin.noexpel")).await {
-            return fail("cannot-expel");
+        for node in ["admin.noexpel", "mod.bypassexpel"] {
+            if target.has_permission(&self.permission_node(node)).await {
+                return fail("cannot-expel");
+            }
         }
         self.tell(call.user, "commands.island.expel.success", &[("name", &target.name())]);
         self.tell(&target, "commands.island.expel.player-expelled-you", &[("name", &call.user.name())]);

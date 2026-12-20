@@ -329,6 +329,13 @@ impl<G: GameMode> BentoBox<G> {
             },
         };
         let admin = player.has_permission(&self.permission_node("admin.settings")).await;
+        // Each of an island's settings has a permission of its own, which everyone has.
+        if let Some(flag) = self.flag(id).filter(|_| island.is_some() && !admin) {
+            let node = self.permission_node(&format!("settings.{}", flag.id()));
+            if !player.has_permission(&node).await {
+                return self.tell(player, "general.errors.no-permission", &[("permission", &node)]);
+            }
+        }
         let mut view = SettingsView { island, tab: tab.to_string(), page: page.parse().unwrap_or(0), admin, viewer: player.id(), language: player.locale() };
         let outcome = self.settings_action(&mut view, id, click);
         if let Some((key, vars)) = &outcome.message {

@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
-use bentobox_core::items::pretty;
+use bentobox_core::items::{ItemMatch, describe, pretty};
 use bentobox_core::ranks::RanksManager;
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::text::to_plain;
@@ -159,13 +159,15 @@ fn compose(template: &str, vars: &[(&str, String)]) -> String {
     out.lines().filter(|line| !to_plain(line).trim().is_empty()).collect::<Vec<_>>().join("\n")
 }
 
-/// Items of one kind added together, in the order they first come.
+/// What items are called and how many there are, those called the same added together, in
+/// the order they first come.
 fn grouped(items: &[ChestItem]) -> Vec<(String, u32)> {
     let mut out: Vec<(String, u32)> = Vec::new();
     for item in items {
-        match out.iter_mut().find(|(id, _)| *id == item.item) {
+        let name = describe(item);
+        match out.iter_mut().find(|(other, _)| *other == name) {
             Some((_, count)) => *count += u32::from(item.count),
-            None => out.push((item.item.clone(), u32::from(item.count))),
+            None => out.push((name, u32::from(item.count))),
         }
     }
     out
@@ -422,14 +424,15 @@ impl Challenges {
 
     /// Items the player carries. If they cannot all be taken, the player's inventory is put
     /// back as it was and the challenge is not completed.
-    async fn inventory_factor<U: PlayerHandle>(player: &U, items: &[ChestItem], take: bool, available: u32) -> Result<u32, Refusal> {
+    async fn inventory_factor<U: PlayerHandle>(player: &U, items: &[(ItemMatch, u32)], take: bool, available: u32) -> Result<u32, Refusal> {
         let creative = player.game_mode().eq_ignore_ascii_case("CREATIVE");
-        let needed = if creative { Vec::new() } else { grouped(items) };
+        let needed = if creative { &[] } else { items };
         let mut factor = available;
-        for (item, count) in &needed {
+        for (item, count) in needed {
             let have = player.count_item(item).await;
             if have < *count {
-                let what = if *count > 1 { format!("{count} x {}", pretty(item)) } else { pretty(item) };
+                let name = describe(&item.item);
+                let what = if *count > 1 { format!("{count} x {name}") } else { name };
                 return Err(Refusal::with("challenges.errors.not-enough-items", &[("items", &what)]));
             }
             factor = factor.min(have / count);
@@ -438,7 +441,7 @@ impl Challenges {
             let cannot = || Refusal::key("challenges.errors.cannot-remove-items");
             let parts = StateParts { inventory: true, ..StateParts::default() };
             let before = player.save_state(&parts).await.map_err(|_| cannot())?;
-            for (item, count) in &needed {
+            for (item, count) in needed {
                 let wanted = count * factor;
                 if player.take_item(item, wanted).await < wanted {
                     player.restore_state(&before, &parts).await;
@@ -601,11 +604,7 @@ impl Challenges {
         let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(language, &format!("challenges.gui.descriptions.{section}.{key}"), vars);
         let mut lines = Vec::new();
         for (item, count) in grouped(items) {
-            lines.push(if count > 1 {
-                tr("items-value", &[("number", &count.to_string()), ("item", &pretty(&item))])
-            } else {
-                tr("item-value", &[("item", &pretty(&item))])
-            });
+            lines.push(if count > 1 { tr("items-value", &[("number", &count.to_string()), ("item", &item)]) } else { tr("item-value", &[("item", &item)]) });
         }
         if lines.is_empty() { String::new() } else { format!("{}\n{}", tr(title, &[]), lines.join("\n")) }
     }
@@ -676,10 +675,11 @@ impl Challenges {
 
     fn requirement_lines<G: GameMode>(&self, bentobox: &BentoBox<G>, language: &str, challenge: &Challenge) -> String {
         let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(language, &format!("challenges.gui.descriptions.challenge.requirements.{key}"), vars);
+        let called = |of: &[(String, u32)]| of.iter().map(|(id, count)| (pretty(id), *count)).collect::<Vec<_>>();
         let list = |title: &str, one: &str, many: &str, name: &str, of: &[(String, u32)]| {
             let lines: Vec<String> = of
                 .iter()
-                .map(|(id, count)| if *count > 1 { tr(many, &[("number", &count.to_string()), (name, &pretty(id))]) } else { tr(one, &[(name, &pretty(id))]) })
+                .map(|(what, count)| if *count > 1 { tr(many, &[("number", &count.to_string()), (name, what)]) } else { tr(one, &[(name, what)]) })
                 .collect();
             if lines.is_empty() { String::new() } else { format!("{}\n{}", tr(title, &[]), lines.join("\n")) }
         };
@@ -687,15 +687,24 @@ impl Challenges {
             Requirements::Inventory { items, take } => compose(
                 &tr("inventory.lore", &[]),
                 &[
-                    ("items", list("inventory.item-title", "inventory.item-value", "inventory.items-value", "item", &grouped(items))),
+                    (
+                        "items",
+                        list(
+                            "inventory.item-title",
+                            "inventory.item-value",
+                            "inventory.items-value",
+                            "item",
+                            &items.iter().map(|(item, count)| (describe(&item.item), *count)).collect::<Vec<_>>(),
+                        ),
+                    ),
                     ("warning", if *take { tr("inventory.warning", &[]) } else { String::new() }),
                 ],
             ),
             Requirements::Island(Surroundings { blocks, entities, radius, remove_blocks, remove_entities }) => compose(
                 &tr("island.lore", &[]),
                 &[
-                    ("blocks", list("island.blocks-title", "island.block-value", "island.blocks-value", "material", blocks)),
-                    ("entities", list("island.entities-title", "island.entity-value", "island.entities-value", "entity", entities)),
+                    ("blocks", list("island.blocks-title", "island.block-value", "island.blocks-value", "material", &called(blocks))),
+                    ("entities", list("island.entities-title", "island.entity-value", "island.entities-value", "entity", &called(entities))),
                     ("biomes", String::new()),
                     ("search-radius", tr("island.search-radius", &[("number", &radius.to_string())])),
                     ("warning-block", if *remove_blocks { tr("island.warning-block", &[]) } else { String::new() }),
@@ -1201,7 +1210,7 @@ mod tests {
             ("&f&l Cobble Stone Exchange", "minecraft:cobblestone", true, 50)
         );
         match &cobble.requirements {
-            Requirements::Inventory { items, take } => assert_eq!((items[0].item.as_str(), items[0].count, *take), ("minecraft:cobblestone", 64, true)),
+            Requirements::Inventory { items, take } => assert_eq!((items[0].0.item.item.as_str(), items[0].1, *take), ("minecraft:cobblestone", 64, true)),
             other => panic!("{other:?}"),
         }
         assert_eq!((cobble.reward_items[0].item.as_str(), cobble.reward_items[0].count), ("minecraft:gravel", 4));
@@ -1392,6 +1401,34 @@ mod tests {
         let heard = run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "only"]);
         assert!(heard.contains("You completed"), "{heard}");
         assert_eq!((has(&alice, "minecraft:dirt"), has(&alice, "minecraft:stone")), (50, 2));
+    }
+
+    #[test]
+    fn items_must_be_just_like_those_asked_for_unless_their_data_is_ignored() {
+        let (bentobox, platform, alice, _island) = loaded("alike");
+        let potion = |kind: &str| format!("is:\n  type: POTION\n  meta:\n    ==: ItemMeta\n    meta-type: POTION\n    potion-type: minecraft:{kind}\n");
+        let needs = |ignored: &[&str]| {
+            let items = [potion("healing"), potion("swiftness"), "is:\n  type: IRON_HOE\n".to_string()];
+            only(&bentobox, "INVENTORY", serde_json::json!({"requiredItems": items, "takeItems": true, "ignoreMetaData": ignored}));
+        };
+        let hold = |item: ChestItem| block_on(alice.give_item(&item));
+        let brewed = |kind: &str| ChestItem { item: "minecraft:potion".into(), count: 1, potion: Some(format!("minecraft:{kind}")), ..Default::default() };
+        let complete = || run(&bentobox, &platform, &alice, Root::Player, &["challenges", "complete", "only"]);
+        needs(&[]);
+        // Three potions, but not the two it is about.
+        (0..3).for_each(|_| hold(brewed("healing")));
+        let heard = complete();
+        assert!(heard.contains("not have enough Potion (Swiftness)"), "{heard}");
+        // The only hoe has a name of its own, so it is not just any hoe.
+        hold(brewed("swiftness"));
+        hold(ChestItem { item: "minecraft:iron_hoe".into(), count: 1, name: Some("Old Faithful".into()), ..Default::default() });
+        let heard = complete();
+        assert!(heard.contains("not have enough Iron Hoe"), "{heard}");
+        // Ignoring the data of both still leaves potions what they are.
+        needs(&["IRON_HOE", "POTION"]);
+        let heard = complete();
+        assert!(heard.contains("You completed"), "{heard}");
+        assert_eq!((has(&alice, "minecraft:potion"), has(&alice, "minecraft:iron_hoe")), (2, 0));
     }
 
     #[test]

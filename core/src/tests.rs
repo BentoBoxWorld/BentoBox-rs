@@ -1313,10 +1313,14 @@ fn things_on_an_island_are_for_its_team() {
     }
     for (item, block) in
         [("flint_and_steel", "stone"), ("fire_charge", "tnt"), ("end_crystal", "obsidian"), ("minecart", "powered_rail"), ("bone_meal", "dirt")]
+            .into_iter()
+            .chain([("carrot", "farmland"), ("lava_bucket", "cauldron"), ("bucket", "water_cauldron"), ("glass_bottle", "water_cauldron")])
     {
         assert!(all(&bob, Flag::for_item_used_on(item, block)).is_err(), "{item} on {block}");
     }
     assert!(Flag::for_item_used_on("minecart", "stone").is_empty() && Flag::for_item_used_on("bread", "stone").is_empty());
+    assert!(Flag::for_item_used_on("carrot", "grass_block").is_empty(), "to eat");
+    assert_eq!((Flag::for_arrow_in("minecraft:oak_button"), Flag::for_arrow_in("stone_button")), (Some(Flag::Button), None));
     // Off the islands, items may be picked up and nothing may be lit.
     let sea = BlockPos::new(5000, 120, 0);
     assert_eq!(bb.check("test_world", sea, &bob.id(), "en_us", false, Flag::ItemPickup), Ok(()));
@@ -2614,4 +2618,21 @@ fn settings_are_of_the_island_the_player_is_on_or_of_the_world_outside() {
     assert!(bb.panel_click(&platform, &bob.id(), slot, Click::Left));
     platform.run_ticks();
     assert!(bob.heard().contains("rank is not high enough"), "{}", bob.heard());
+}
+
+#[test]
+fn an_owner_without_a_settings_permission_cannot_change_it() {
+    let (bb, platform, alice, _, _) = two_islands();
+    run(&bb, &platform, &alice, &["settings"]);
+    let slot = |id: &str| bb.panel_of(&alice.id()).unwrap().items.iter().find(|item| item.id == id).unwrap().slot;
+    let changed = |id: &str| bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().flags.contains_key(id);
+    let node = bb.permission_node("settings.BREAK_BLOCKS");
+    assert!(bb.extra_permissions().contains(&("settings.BREAK_BLOCKS".into(), "may change the island setting BREAK_BLOCKS".into(), true)));
+    alice.revoked.borrow_mut().insert(node.clone());
+    for (flag, allowed) in [("BREAK_BLOCKS", false), ("PLACE_BLOCKS", true)] {
+        assert!(bb.panel_click(&platform, &alice.id(), slot(flag), Click::Left));
+        platform.run_ticks();
+        assert_eq!(changed(flag), allowed, "{flag}");
+    }
+    assert!(alice.heard().contains(&node), "{}", alice.heard());
 }

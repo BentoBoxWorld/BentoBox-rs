@@ -509,11 +509,12 @@ impl<G: GameMode> BentoBox<G> {
 
     /// Permissions that are not a command's, the framework's and the addons', as
     /// `(node, description, allowed by default)`.
-    pub fn extra_permissions(&self) -> Vec<(&'static str, &'static str, bool)> {
-        let mut all: Vec<(&'static str, &'static str, bool)> =
-            crate::commands::EXTRA_PERMISSIONS.iter().map(|(node, description)| (*node, *description, false)).collect();
-        all.extend(self.game_mode.permissions());
-        all.extend(self.addons.permissions());
+    pub fn extra_permissions(&self) -> Vec<(String, String, bool)> {
+        let framework = crate::commands::EXTRA_PERMISSIONS.iter().map(|(node, description)| (*node, *description, false));
+        let all = framework.chain(self.game_mode.permissions()).chain(self.addons.permissions());
+        let mut all: Vec<_> = all.map(|(node, description, everyone)| (node.to_string(), description.to_string(), everyone)).collect();
+        let of_islands = self.flags().into_iter().filter(|flag| flag.kind() != crate::flags::FlagKind::WorldSetting);
+        all.extend(of_islands.map(|flag| (format!("settings.{}", flag.id()), format!("may change the island setting {}", flag.id()), true)));
         all
     }
 

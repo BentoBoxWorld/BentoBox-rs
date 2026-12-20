@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use bentobox_core::effects::AMBIENT_TICKS;
+use bentobox_core::items::ItemMatch;
 use bentobox_core::locale::DEFAULT_LANGUAGE;
 use bentobox_core::{
     BOSS_TICKS, BentoBox, BlockPos, Bounds, BreakOutcome, ChestItem, Click, CommandSpec, Completes, Env, Flag, FoundEntity, GameMode, Hurt, JsonFileStorage,
@@ -20,12 +21,12 @@ use pumpkin_plugin_api::command::{
 };
 use pumpkin_plugin_api::commands::{CommandHandler, CommandSuggestionHandler};
 use pumpkin_plugin_api::events::{
-    BlockBreakEvent, BlockBurnEvent, BlockDamageEvent, BlockExplodeEvent, BlockFormEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent,
-    BlockPlaceEvent, BlockSpreadEvent, DialogClickActionEvent, EntityChangeBlockEvent, EntityCombustEvent, EntityDamageByEntityEvent, EntityDamageEvent,
-    EntityDeathEvent, EntityExplodeEvent, EntityPickupItemEvent, EntityPortalEvent, EntityTargetEvent, EventHandler, EventPriority, EventRef,
-    InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerChatEvent,
+    BlockBreakEvent, BlockBrushEvent, BlockBurnEvent, BlockDamageEvent, BlockExplodeEvent, BlockFormEvent, BlockPhysicsEvent, BlockPistonExtendEvent,
+    BlockPistonRetractEvent, BlockPlaceEvent, BlockSpreadEvent, DialogClickActionEvent, EntityChangeBlockEvent, EntityCombustEvent, EntityDamageByEntityEvent,
+    EntityDamageEvent, EntityDeathEvent, EntityExplodeEvent, EntityPickupItemEvent, EntityPortalEvent, EntityTargetEvent, EventHandler, EventPriority,
+    EventRef, InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerChatEvent,
     PlayerCommandPreprocessEvent, PlayerDeathEvent, PlayerDropItemEvent, PlayerInteractEntityEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
-    PlayerMoveEvent, PlayerSpawnLocationEvent, PlayerTeleportEvent, SignChangeEvent,
+    PlayerMoveEvent, PlayerSpawnLocationEvent, PlayerTeleportEvent, ProjectileHitEvent, ProjectileLaunchEvent, SignChangeEvent, TntPrimeEvent,
 };
 use pumpkin_plugin_api::host::boss_bar::{BossBar, BossBarColor, BossBarDivision};
 use pumpkin_plugin_api::host::common::ClickType;
@@ -334,9 +335,9 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
     }
 
     for (permission, description, allowed) in bentobox.extra_permissions() {
-        let node = host_node(&bentobox.permission_node(permission));
+        let node = host_node(&bentobox.permission_node(&permission));
         let default = if allowed { PermissionDefault::Allow } else { PermissionDefault::Op(PermissionLevel::Two) };
-        if let Err(e) = context.register_permission(&Permission { node: node.clone(), description: description.to_string(), default, children: vec![] }) {
+        if let Err(e) = context.register_permission(&Permission { node: node.clone(), description, default, children: vec![] }) {
             warn!("could not register permission {node}: {e}");
         }
     }
@@ -437,9 +438,10 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
     context.register_event_handler::<PlayerLeaveEvent, _>(Presence { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<PlayerChangedWorldEvent, _>(Presence { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     // Protection runs first, so nothing else acts on an event that is going to be refused.
+    let shots = Arc::new(std::sync::Mutex::new(HashMap::new()));
     macro_rules! protect {
         ($($event:ty),*) => {$(
-            context.register_event_handler::<$event, _>(Protection { bentobox: bentobox.clone() }, EventPriority::Lowest, true);
+            context.register_event_handler::<$event, _>(Protection { bentobox: bentobox.clone(), shots: shots.clone() }, EventPriority::Lowest, true);
         )*};
     }
     protect!(
@@ -461,7 +463,11 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
         BlockExplodeEvent,
         EntityExplodeEvent,
         BlockPistonExtendEvent,
-        BlockPistonRetractEvent
+        BlockPistonRetractEvent,
+        BlockBrushEvent,
+        ProjectileLaunchEvent,
+        ProjectileHitEvent,
+        TntPrimeEvent
     );
 
     // Spawn protection covers the middle of every overworld, the game world included,
@@ -1307,6 +1313,27 @@ struct PumpkinPlayer {
     player: Player,
 }
 
+impl PumpkinPlayer {
+    /// The slots of the player's inventory with the items asked for, and how many are in
+    /// each.
+    async fn slots_with(&self, wanted: &ItemMatch) -> Vec<(u32, u8)> {
+        let mut slots = Vec::new();
+        for (slot, stack) in (0u32..).zip(self.player.get_inventory().as_inventory().get_all_items()) {
+            let Some(stack) = stack else { continue };
+            // Reading all there is to an item takes a while, so only for the right kind.
+            if bare_id(&stack.get_registry_key().await) != bare_id(&wanted.item.item) {
+                continue;
+            }
+            if let Some((item, more)) = read_item(&stack, slot).await
+                && wanted.matches(&item, more)
+            {
+                slots.push((slot, item.count));
+            }
+        }
+        slots
+    }
+}
+
 impl PlayerHandle for PumpkinPlayer {
     async fn set_game_mode(&self, mode: &str) {
         self.player.set_gamemode(game_mode(mode)).await;
@@ -1344,14 +1371,26 @@ impl PlayerHandle for PumpkinPlayer {
         self.player.show_actionbar(text(message));
     }
 
-    async fn count_item(&self, item: &str) -> u32 {
-        self.player.get_inventory().as_inventory().count_item(bare_id(item))
+    async fn count_item(&self, wanted: &ItemMatch) -> u32 {
+        self.slots_with(wanted).await.iter().map(|(_, count)| u32::from(*count)).sum()
     }
 
-    async fn take_item(&self, item: &str, count: u32) -> u32 {
-        // Pumpkin answers with how many it could not remove.
-        let left = self.player.get_inventory().as_inventory().remove_by_id(bare_id(item).to_string(), count).await;
-        count.saturating_sub(left)
+    async fn take_item(&self, wanted: &ItemMatch, count: u32) -> u32 {
+        let inventory = self.player.get_inventory().as_inventory();
+        let mut left = count;
+        for (slot, have) in self.slots_with(wanted).await {
+            if left == 0 {
+                break;
+            }
+            let take = left.min(u32::from(have)) as u8;
+            let rest = match inventory.get_item(slot) {
+                Some(stack) if take < have => Some(stack.with_count(have - take).await),
+                _ => None,
+            };
+            inventory.set_item(slot, rest).await;
+            left -= u32::from(take);
+        }
+        count - left
     }
 
     async fn give_item(&self, item: &ChestItem) {
@@ -1648,15 +1687,15 @@ impl PlayerHandle for PumpkinUser {
             player.show_title(title, subtitle, stay);
         }
     }
-    async fn count_item(&self, item: &str) -> u32 {
+    async fn count_item(&self, wanted: &ItemMatch) -> u32 {
         match &self.handle {
-            Some(player) => player.count_item(item).await,
+            Some(player) => player.count_item(wanted).await,
             None => 0,
         }
     }
-    async fn take_item(&self, item: &str, count: u32) -> u32 {
+    async fn take_item(&self, wanted: &ItemMatch, count: u32) -> u32 {
         match &self.handle {
-            Some(player) => player.take_item(item, count).await,
+            Some(player) => player.take_item(wanted, count).await,
             None => 0,
         }
     }
@@ -2146,6 +2185,9 @@ fn check<G: GameMode>(bentobox: &BentoBox<G>, player: &Player, world: &str, pos:
 /// One handler type for every protection event; each event gets its own impl.
 struct Protection<G: GameMode> {
     bentobox: Arc<BentoBox<G>>,
+    /// The arrows and tridents in the air, with the players who shot them: what they hit
+    /// is told without saying whose they are.
+    shots: Arc<std::sync::Mutex<HashMap<i32, String>>>,
 }
 
 impl<G: GameMode> Protection<G> {
@@ -2251,8 +2293,19 @@ impl<G: GameMode> EventHandler<PlayerBucketFillEvent> for Protection<G> {
 impl<G: GameMode> EventHandler<PlayerInteractEvent> for Protection<G> {
     async fn handle(&self, server: Server, event: EventRef<'_, PlayerInteractEvent>) {
         let Ok(data) = event.get() else { return };
-        let (Some(pos), InteractAction::RightClickBlock) = (data.clicked_pos, data.action) else { return };
+        let Some(pos) = data.clicked_pos else { return };
         let world = data.player.get_world().get_name();
+        // A dragon egg goes elsewhere when it is hit, without being broken.
+        if matches!(data.action, InteractAction::LeftClickBlock) {
+            let is_egg = data.block.ends_with("dragon_egg");
+            if is_egg && !data.cancelled && self.refused(&data.player, &world, pos, Flag::DragonEgg) {
+                let _ = event.update(|e| e.cancelled = true);
+            }
+            return;
+        }
+        if !matches!(data.action, InteractAction::RightClickBlock) {
+            return;
+        }
         // Lighting fires, and putting down what is not a block.
         if !data.cancelled && self.bentobox.game_mode.settings().has_world(&world) {
             let held = match data.player.get_item_in_hand(data.hand) {
@@ -2284,6 +2337,87 @@ impl<G: GameMode> EventHandler<PlayerInteractEvent> for Protection<G> {
         let Some(flag) = Flag::for_use_of(&data.block) else { return };
         if !data.cancelled && self.refused(&data.player, &world, pos, flag) {
             let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+/// Brushing suspicious sand or gravel uses it up.
+impl<G: GameMode> EventHandler<BlockBrushEvent> for Protection<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, BlockBrushEvent>) {
+        let Ok(data) = event.get() else { return };
+        if !data.cancelled && self.refused(&data.player, &data.target_world.get_name(), data.block_pos, Flag::BreakBlocks) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<ProjectileLaunchEvent> for Protection<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, ProjectileLaunchEvent>) {
+        let Ok(data) = event.get() else { return };
+        let Some(player) = data.shooter_id.and_then(|id| player_by_entity_id(&server, id)) else { return };
+        if !self.bentobox.game_mode.settings().has_world(&player.get_world().get_name()) {
+            return;
+        }
+        let mut shots = self.shots.lock().unwrap();
+        // Those that never hit anything fell into the void, long before there are so many.
+        if shots.len() >= 1000 {
+            shots.clear();
+        }
+        shots.insert(data.entity_id, player.get_id().to_string());
+    }
+}
+
+/// TNT about to be lit by a burning arrow. Nothing says what lights it, so look for the
+/// arrow, which is as far away as it flies in a tick.
+impl<G: GameMode> EventHandler<TntPrimeEvent> for Protection<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, TntPrimeEvent>) {
+        let Ok(data) = event.get() else { return };
+        if data.cancelled {
+            return;
+        }
+        let shots: Vec<(i32, String)> = self.shots.lock().unwrap().iter().map(|(arrow, shooter)| (*arrow, shooter.clone())).collect();
+        let pos = pos_of(data.block_pos);
+        let platform = PumpkinPlatform { server };
+        for (arrow, shooter) in shots {
+            let Some(PumpkinPlayer { player }) = platform.player(&PlayerId(shooter)) else { continue };
+            let world = player.get_world();
+            let Some(arrow) = world.get_entity_by_id(arrow).filter(|arrow| arrow.is_on_fire()) else { continue };
+            let (x, y, z) = arrow.get_position();
+            let off = [x - f64::from(pos.x), y - f64::from(pos.y), z - f64::from(pos.z)];
+            if off.iter().all(|d| d.abs() < 5.0) && self.refused(&player, &world.get_name(), data.block_pos, Flag::TntPriming) {
+                let _ = event.update(|e| e.cancelled = true);
+                return;
+            }
+        }
+    }
+}
+
+/// An arrow that would hold down a button. The server does not stop for a cancelled
+/// event, but the button only looks for the arrow later, so the arrow is taken away.
+impl<G: GameMode> EventHandler<ProjectileHitEvent> for Protection<G> {
+    async fn handle(&self, server: Server, event: EventRef<'_, ProjectileHitEvent>) {
+        let Ok(data) = event.get() else { return };
+        let Some(shooter) = self.shots.lock().unwrap().remove(&data.entity_id) else { return };
+        if data.hit_entity_id.is_some() {
+            return;
+        }
+        let Some(PumpkinPlayer { player }) = (PumpkinPlatform { server }).player(&PlayerId(shooter)) else { return };
+        let world = player.get_world();
+        let Some(arrow) = world.get_entity_by_id(data.entity_id) else { return };
+        // It hit a face, which two blocks share, so look a little to every side.
+        let (x, y, z) = data.hit_position;
+        let near = |at: f64| [(at - 0.1).floor() as i32, (at + 0.1).floor() as i32];
+        for x in near(x) {
+            for y in near(y) {
+                for z in near(z) {
+                    let pos = HostPos { x, y, z };
+                    let Some(flag) = Flag::for_arrow_in(&world.get_block(pos).name) else { continue };
+                    if self.refused(&player, &world.get_name(), pos, flag) {
+                        arrow.remove();
+                        return;
+                    }
+                }
+            }
         }
     }
 }
@@ -3208,12 +3342,30 @@ fn tree_json(tree: &NbtTree, index: u32) -> serde_json::Value {
 
 /// The item in a stack, with the extra data that [`item_stack`] writes: the opposite of it.
 async fn chest_item(stack: &pumpkin_plugin_api::ItemStack, slot: u32) -> Option<ChestItem> {
+    Some(read_item(stack, slot).await?.0)
+}
+
+/// What [`ChestItem`] has a place for, and how often an anvil has had the item, which
+/// makes no difference to what it is.
+const KNOWN_COMPONENTS: [&str; 8] = [
+    "minecraft:enchantments",
+    "minecraft:stored_enchantments",
+    "minecraft:potion_contents",
+    "minecraft:custom_name",
+    "minecraft:lore",
+    "minecraft:damage",
+    "minecraft:unbreakable",
+    "minecraft:repair_cost",
+];
+
+/// An item as the core knows it, and whether it holds anything more than that.
+async fn read_item(stack: &pumpkin_plugin_api::ItemStack, slot: u32) -> Option<(ChestItem, bool)> {
     let item = stack.get_registry_key().await;
     if item.is_empty() || item.ends_with(":air") || item == "air" {
         return None;
     }
     let mut out = ChestItem { slot, item: bentobox_core::items::material_id(&item), count: stack.get_count().await, ..Default::default() };
-    let Ok(Some(tree)) = stack.to_nbt().await else { return Some(out) };
+    let Ok(Some(tree)) = stack.to_nbt().await else { return Some((out, false)) };
     let tag = |index: u32| tree.tags.get(index as usize);
     let child = |of: u32, key: &str| match tag(of)? {
         NbtTag::Compound(entries) => entries.iter().find(|entry| entry.key == key).map(|entry| entry.value),
@@ -3235,7 +3387,8 @@ async fn chest_item(stack: &pumpkin_plugin_api::ItemStack, slot: u32) -> Option<
         };
         entries.iter().filter_map(level).collect()
     };
-    let Some(components) = child(tree.root, "components") else { return Some(out) };
+    let Some(components) = child(tree.root, "components") else { return Some((out, false)) };
+    let more = matches!(tag(components), Some(NbtTag::Compound(entries)) if entries.iter().any(|entry| !KNOWN_COMPONENTS.contains(&entry.key.as_str())));
     if let Some(index) = child(components, "minecraft:enchantments") {
         out.enchantments = levels(index);
     }
@@ -3264,7 +3417,7 @@ async fn chest_item(stack: &pumpkin_plugin_api::ItemStack, slot: u32) -> Option<
         };
     }
     out.unbreakable = child(components, "minecraft:unbreakable").is_some();
-    Some(out)
+    Some((out, more))
 }
 
 /// A line the server holds as a text component in JSON, as text with legacy `§` codes

@@ -589,7 +589,7 @@ impl Flag {
         Some(match name {
             "chest" | "trapped_chest" | "barrel" | "hopper" | "dispenser" | "dropper" | "decorated_pot" | "crafter" => Flag::Container,
             "chiseled_bookshelf" => Flag::Bookshelf,
-            "furnace" | "blast_furnace" | "smoker" => Flag::Furnace,
+            "furnace" | "blast_furnace" | "smoker" | "campfire" | "soul_campfire" => Flag::Furnace,
             "brewing_stand" => Flag::Brewing,
             "lever" => Flag::Lever,
             "beacon" => Flag::Beacon,
@@ -635,10 +635,27 @@ impl Flag {
             "armor_stand" | "end_crystal" | "item_frame" | "glow_item_frame" | "painting" | "firework_rocket" | "bone_meal" => &[Flag::PlaceBlocks],
             "ender_eye" if block == "end_portal_frame" => &[Flag::PlaceBlocks],
             "glowstone" if block == "respawn_anchor" => &[Flag::PlaceBlocks],
+            "wheat_seeds" | "beetroot_seeds" | "melon_seeds" | "pumpkin_seeds" | "torchflower_seeds" | "pitcher_pod" | "carrot" | "potato"
+                if block == "farmland" =>
+            {
+                &[Flag::PlaceBlocks]
+            }
+            "nether_wart" if block == "soul_sand" => &[Flag::PlaceBlocks],
+            "cocoa_beans" if block.contains("jungle") => &[Flag::PlaceBlocks],
+            _ if item.ends_with("bucket") && block.ends_with("cauldron") => &[Flag::Bucket],
+            "glass_bottle" | "potion" if block.ends_with("cauldron") => &[Flag::Brewing],
             _ if item.ends_with("minecart") && block.ends_with("rail") => &[Flag::PlaceBlocks],
             _ if item.ends_with("_boat") || item.ends_with("_raft") => &[Flag::PlaceBlocks],
             _ => &[],
         }
+    }
+
+    /// The flag that guards what an arrow stuck in this block does to it, if it does
+    /// anything: it holds down a wooden button.
+    pub fn for_arrow_in(block: &str) -> Option<Flag> {
+        let name = block.strip_prefix("minecraft:").unwrap_or(block);
+        let of_stone = matches!(name, "stone_button" | "polished_blackstone_button");
+        (name.ends_with("_button") && !of_stone).then_some(Flag::Button)
     }
 
     /// The flags that guard using (right-clicking) an entity, all of which must allow it.

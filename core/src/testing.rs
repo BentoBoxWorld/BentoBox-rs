@@ -330,6 +330,8 @@ pub struct FakePlayer {
     pub can_see_dialogs: Rc<std::cell::Cell<bool>>,
     /// Permissions held on top of the usual ones, by full node: see [`FakePlayer::grant`].
     pub permissions: Rc<RefCell<std::collections::HashSet<String>>>,
+    /// Permissions taken from the player, by full node.
+    pub revoked: Rc<RefCell<std::collections::HashSet<String>>>,
     /// The block the player is looking at, if any.
     pub looking_at: Rc<std::cell::Cell<Option<BlockPos>>>,
     /// What the player rides, e.g. `minecraft:oak_boat`.
@@ -387,6 +389,9 @@ impl PlayerHandle for FakePlayer {
         if self.permissions.borrow().contains(node) {
             return true;
         }
+        if self.revoked.borrow().contains(node) {
+            return false;
+        }
         // A permission that ends in a number or a star is held only if it was given.
         let last = node.rsplit('.').next().unwrap_or_default();
         if last == "*" || last.parse::<i64>().is_ok() {
@@ -426,8 +431,17 @@ impl PlayerHandle for FakePlayer {
     fn is_falling(&self) -> bool {
         self.falling.get()
     }
-    async fn count_item(&self, item: &str) -> u32 {
-        self.items.borrow().get(item).copied().unwrap_or(0)
+    async fn count_item(&self, wanted: &crate::items::ItemMatch) -> u32 {
+        let id = &wanted.item.item;
+        let (mut plain, mut found) = (self.items.borrow().get(id).copied().unwrap_or(0), 0);
+        for special in self.special_items.borrow().iter().filter(|special| special.item == *id) {
+            plain = plain.saturating_sub(u32::from(special.count));
+            if wanted.matches(special, false) {
+                found += u32::from(special.count);
+            }
+        }
+        let is_plain = crate::gamemode::ChestItem { item: id.clone(), ..Default::default() };
+        found + if wanted.matches(&is_plain, false) { plain } else { 0 }
     }
     async fn swap_held_item(&self, from: &str, to: &str) -> bool {
         let mut items = self.items.borrow_mut();
@@ -439,14 +453,22 @@ impl PlayerHandle for FakePlayer {
         *self.held.borrow_mut() = Some(to.to_string());
         true
     }
-    async fn take_item(&self, item: &str, count: u32) -> u32 {
-        if self.stuck_item.borrow().as_deref() == Some(item) {
+    async fn take_item(&self, wanted: &crate::items::ItemMatch, count: u32) -> u32 {
+        let id = &wanted.item.item;
+        if self.stuck_item.borrow().as_ref() == Some(id) {
             return 0;
         }
-        let mut items = self.items.borrow_mut();
-        let have = items.entry(item.to_string()).or_default();
-        let taken = count.min(*have);
-        *have -= taken;
+        let taken = count.min(self.count_item(wanted).await);
+        *self.items.borrow_mut().entry(id.clone()).or_default() -= taken;
+        let mut left = taken;
+        self.special_items.borrow_mut().retain_mut(|special| {
+            if wanted.matches(special, false) {
+                let take = left.min(u32::from(special.count));
+                special.count -= take as u8;
+                left -= take;
+            }
+            special.count > 0
+        });
         taken
     }
     async fn give_item(&self, item: &crate::gamemode::ChestItem) {

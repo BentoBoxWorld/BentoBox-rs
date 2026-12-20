@@ -45,6 +45,10 @@ roadmap for what is still to come.
   (`safe-spot-search-range`), and makes one if there is none. `/ob go` forgives case,
   underscores and half a name.
 - `visitor-banned-commands` and `falling-banned-commands`.
+- Arrows count as their shooter: a visitor's do not press buttons or light TNT. Buckets
+  and bottles on cauldrons, planting, campfires, brushing and punching a dragon egg are
+  guarded too.
+- A new config file names every flag with its default.
 - Enter and exit messages (`ENTER_EXIT_MESSAGES`). Banned and locked-out players are
   stopped at the island's edge, in the nether and the end too. Not done: turning back a
   boat or minecart they ride in; they are sent away within two seconds of arriving.
@@ -181,7 +185,9 @@ roadmap for what is still to come.
   statistic challenges; first-time and repeat rewards of items, experience and
   commands; level rewards; waivers; cool downs; broadcasts and titles. Progress is kept
   for the island, or for each player with `store-island-data: false`. Admin
-  `challenges complete|reset|show|reload`.
+  `challenges complete|reset|show|reload`. Items must be just like those asked for, with
+  the same potion, enchantments, name and wear, unless the challenge lists their kind in
+  `ignoreMetaData`.
 - **InvSwitcher** addon: each game has its own inventory, ender chest, experience, health,
   food, game mode, advancements and general statistics; its nether and end share them.
   Every world not listed in `invswitcher/config.yml` shares one more set. Each part can be
@@ -323,7 +329,7 @@ The [roadmap](ROADMAP.md) has the order things will be done in. In short:
   donated blocks; chest contents; `admin level setvalue`.
 - **Warps**: the `PLACE_WARP` flag (team members may place signs).
 - **Challenges**: the admin panels (challenges are edited in `default.json`), team
-  challenges, money, biome and advancement requirements, items matched by more than kind,
+  challenges, money, biome and advancement requirements,
   statistics about one item or mob, the history log.
 - **InvSwitcher**: an inventory for each island; statistics about single blocks, items and
   mobs, which stay the same in every world.
@@ -344,7 +350,9 @@ wrong-argument messages and confirmation for all of them:
 
 - Permissions are `bentobox:<gamemode>.<command path>`, for example
   `bentobox:oneblock.island.team.invite`. Player commands are allowed by default; admin
-  commands need operator level 2.
+  commands need operator level 2. Each island setting has one too, such as
+  `bentobox:oneblock.settings.BREAK_BLOCKS`: take it from a group and they cannot change
+  that setting.
 - Help text comes from the locale keys `commands.<command path>.description` and
   `.parameters`, the keys Java BentoBox uses.
 - Arguments are named from the same `.parameters` text, so the client shows them, and
