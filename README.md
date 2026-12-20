@@ -1,10 +1,14 @@
 # BentoBox for Pumpkin
 
-Give every player an island of their own. BentoBox turns a
+## Your players are going to have a great time.
+
+BentoBox turns a
 [Pumpkin](https://pumpkinmc.org) Minecraft server into a skyblock server: players type one
 command, get an island, and build it up alone or with friends while the plugin keeps it
 safe from everyone else. One plugin file holds three games and four add-ons, and you can
 run them all at once.
+
+BentoBox is the world's leading island-game plugin with millions of downloads and thousands of servers. It is supported by contributors, open source, and maintained by tastybento.
 
 ## Games
 
