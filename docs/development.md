@@ -201,3 +201,13 @@ to `plugins/data/bentobox/locales/`, where admins can edit them.
 The list is in [placeholders](placeholders.md). An addon adds its own with
 `Addon::placeholders` and `Addon::placeholder`; any code can call
 `BentoBox::replace_placeholders(player, text)`.
+
+## Releases
+
+`main` holds releases only. To make one:
+
+1. Set the version in `Cargo.toml`.
+2. Open a pull request from `develop` to `main`, titled `Release x.y.z`.
+3. Draft the release on GitHub with the tag `x.y.z`, targeting `main`.
+4. Merge the pull request, then publish the draft. That makes the tag, which starts the
+   build that attaches the plugin files to the release.
