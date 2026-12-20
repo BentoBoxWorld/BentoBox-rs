@@ -336,6 +336,19 @@ impl Addon for Warps {
                 let mut starting = warps.iter().filter(|(name, _)| name.to_lowercase().starts_with(&lower));
                 let found = exact.or_else(|| starting.next().filter(|_| starting.next().is_none()));
                 let (_, warp) = found.ok_or_else(|| Fail::key("warps.error.does-not-exist", &[]))?;
+                // As in Java Warps, the command waits out the game mode's teleport delay.
+                if bentobox.delays_teleports() {
+                    let (this, id, warp) = (bentobox.clone(), call.user.id(), warp.clone());
+                    let go = move |platform: P| -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> {
+                        Box::pin(async move {
+                            if let (Some(warps), Some(player)) = (this.addon::<Warps>(), platform.player(&id)) {
+                                warps.warp_to(&this, &platform, &player, warp);
+                            }
+                        })
+                    };
+                    bentobox.delay_teleport(call.platform, call.user, Box::new(go));
+                    return Ok(());
+                }
                 self.warp_to(bentobox, call.platform, call.user, warp.clone());
                 Ok(())
             }
@@ -733,6 +746,7 @@ mod tests {
         assert!(warps.warp_of(&alice.id()).is_some());
 
         // Resetting the island takes the warp with it.
+        platform.advance(bentobox_core::testing::RESET_WAIT_MS);
         run(&bentobox, &platform, &alice, &["reset"]);
         run(&bentobox, &platform, &alice, &["reset"]);
         assert!(warps.warp_of(&alice.id()).is_none());

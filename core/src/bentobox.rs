@@ -23,6 +23,10 @@ pub struct BentoBox<G: GameMode> {
     pub(crate) clipboards: Mutex<HashMap<PlayerId, crate::blueprint_admin::Clipboard>>,
     /// Players whose island command is still in progress.
     pub(crate) busy: Mutex<HashSet<PlayerId>>,
+    /// Command cool downs still running. See [`crate::cooldowns`].
+    pub(crate) cooldowns: Mutex<crate::cooldowns::Cooldowns>,
+    /// Players standing still for a teleport, and the last number given to a wait.
+    pub(crate) waiting: Mutex<(HashMap<PlayerId, crate::cooldowns::Waiting>, u64)>,
     /// The islands the game mode builds, if it builds them from blueprints.
     pub blueprints: crate::Reloadable<crate::blueprints::Blueprints>,
     pub(crate) storage: Arc<dyn Storage>,
@@ -128,6 +132,8 @@ impl<G: GameMode> BentoBox<G> {
             addons,
             locales: crate::locale::LiveLocales::new(locales),
             busy: Mutex::new(HashSet::new()),
+            cooldowns: Default::default(),
+            waiting: Default::default(),
             blueprints: crate::Reloadable::new(blueprints),
         })
     }

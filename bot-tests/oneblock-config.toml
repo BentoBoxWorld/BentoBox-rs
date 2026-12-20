@@ -1,3 +1,5 @@
 # OneBlock settings for the bot tests. What is not given here keeps its default.
 [world]
 max-homes = 3
+# The reset scenario resets an island it has just made.
+reset-cooldown = 0

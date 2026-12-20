@@ -388,6 +388,9 @@ pub struct FakePlatform {
     pub later_ms: Rc<std::cell::Cell<u64>>,
 }
 
+/// Long enough for the default reset cool down to run out, in milliseconds.
+pub const RESET_WAIT_MS: u64 = 301_000;
+
 impl FakePlatform {
     /// Moves the clock on.
     pub fn advance(&self, ms: u64) {
@@ -409,6 +412,15 @@ impl FakePlatform {
         let player = FakePlayer { admin: true, ..FakePlayer::named(id) };
         self.online.borrow_mut().push(player.clone());
         player
+    }
+
+    /// Plays one round of the scheduled work: what was waiting when it was called, and
+    /// not what that work schedules in turn.
+    pub fn tick(&self) {
+        let due = std::mem::take(&mut *self.tasks.borrow_mut());
+        for task in due {
+            block_on(task(self.clone()));
+        }
     }
 
     /// Plays server ticks until no scheduled work is left. Requested chunks arrive at the

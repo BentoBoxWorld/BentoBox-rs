@@ -38,6 +38,19 @@ impl<G: GameMode> BentoBox<G> {
             return Err(Fail::Usage);
         }
         let spawn = self.spawn_island().ok_or_else(|| Fail::key("commands.island.spawn.no-spawn", &[]))?;
+        if self.delays_teleports() {
+            let (this, id) = (self.clone(), call.user.id());
+            let go = move |platform: P| -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> {
+                Box::pin(async move {
+                    if let Some(player) = platform.player(&id) {
+                        this.tell(&player, "commands.island.spawn.teleporting", &[]);
+                        this.send_to_island(&platform, &player, spawn, "");
+                    }
+                })
+            };
+            self.delay_teleport(call.platform, call.user, Box::new(go));
+            return Ok(());
+        }
         self.tell(call.user, "commands.island.spawn.teleporting", &[]);
         self.send_to_island(call.platform, call.user, spawn, "");
         Ok(())

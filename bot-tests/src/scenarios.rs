@@ -36,6 +36,7 @@ scenarios!(
     challenge_is_completed_with_items,
     visitors_cannot_hurt_mobs,
     console_level_report,
+    cooldown_refuses_a_reset_and_teleports_wait_for_standing_still,
 );
 
 /// A new island for the bot, standing on it.
@@ -463,5 +464,27 @@ async fn console_level_report() {
     let report: Vec<&str> = log.lines().skip_while(|line| !line.contains("Level Log for island in OneBlock")).collect();
     assert!(!report.is_empty(), "the console shows the level report");
     assert!(report.iter().any(|line| line.contains("Subtotal =")), "the report has a subtotal: {report:?}");
+    bot.leave();
+}
+
+async fn cooldown_refuses_a_reset_and_teleports_wait_for_standing_still() {
+    // BSkyBlock keeps its default cool downs here, and has a teleport delay of two seconds.
+    let bot = Bot::join("Dee").await;
+    bot.command("island");
+    bot.panel("Pick").await.click("The Original SkyBlock");
+    bot.expect_chat("Your island is ready").await;
+    bot.pause(3000).await;
+    // Making an island starts the reset cool down.
+    bot.command_says("island reset", "You must wait").await;
+    // A teleport command waits for the player to stand still.
+    let home = bot.position();
+    bot.command_says("island go", "Do not move! Teleporting in 2 seconds").await;
+    bot.expect_chat("Teleporting you to your island").await;
+    // Moving calls it off.
+    bot.pause(2000).await;
+    bot.forget();
+    bot.command_says("island go", "Do not move!").await;
+    console(&format!("tp Dee {} {} {}", home.x, home.y + 3.0, home.z));
+    bot.expect_chat("You moved. Teleport cancelled!").await;
     bot.leave();
 }

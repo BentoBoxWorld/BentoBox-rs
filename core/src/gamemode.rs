@@ -61,6 +61,22 @@ pub struct WorldSettings {
     pub name_max_length: usize,
     /// Whether every island's name must be different.
     pub name_uniqueness: bool,
+    /// Minutes before a player who left or was kicked from a team can be invited to it
+    /// again. 0 for no wait.
+    pub invite_cooldown: u64,
+    /// Minutes before a player whose coop rank was taken away can be given it again on the
+    /// same island, and the same for the trusted rank.
+    pub coop_cooldown: u64,
+    pub trust_cooldown: u64,
+    /// Minutes before a player who was unbanned from an island can be banned from it again.
+    pub ban_cooldown: u64,
+    /// Seconds a player waits before they can reset their island again.
+    pub reset_cooldown: u64,
+    /// Whether making an island starts the reset cool down as well.
+    pub reset_cooldown_on_create: bool,
+    /// Seconds a player has to stand still before a teleport command takes them away,
+    /// e.g. `go`. 0 for no delay.
+    pub delay_time: u64,
     /// The game mode players are put in when they start an island or join a team:
     /// SURVIVAL, CREATIVE, ADVENTURE or SPECTATOR.
     pub default_game_mode: String,
@@ -109,6 +125,13 @@ impl Default for WorldSettings {
             name_min_length: 4,
             name_max_length: 20,
             name_uniqueness: false,
+            invite_cooldown: 60,
+            coop_cooldown: 5,
+            trust_cooldown: 5,
+            ban_cooldown: 10,
+            reset_cooldown: 300,
+            reset_cooldown_on_create: true,
+            delay_time: 0,
             default_game_mode: "SURVIVAL".into(),
             dialogs: Default::default(),
             flags: Default::default(),

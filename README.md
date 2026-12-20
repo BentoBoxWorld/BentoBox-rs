@@ -64,6 +64,23 @@ islands and go to its nether and end. See the roadmap for what is still to come.
   `deaths-reset-on-new-island` or `deaths-team-join-reset` is false. Admins change both
   with `resets set|reset|add|remove` and `deaths set|reset|add|remove`;
   `resets reset @a` clears everyone's.
+- Cool downs and the teleport delay, as in Java BentoBox, are set under `[world]`:
+
+  | Setting | Default | What waits |
+  | --- | --- | --- |
+  | `invite-cooldown` | 60 minutes | inviting a player back to a team they left or were kicked from |
+  | `coop-cooldown` | 5 minutes | giving the coop rank back to a player it was taken from |
+  | `trust-cooldown` | 5 minutes | the same for the trusted rank |
+  | `ban-cooldown` | 10 minutes | banning a player again after unbanning them |
+  | `reset-cooldown` | 300 seconds | resetting an island again; also started by making an island unless `reset-cooldown-on-create` is false |
+  | `delay-time` | 0 seconds | how long a player stands still before `go`, the bare island command, `spawn` and `warp` take them away |
+
+  A player who has to wait is told for how many seconds. Moving to another block during
+  the delay calls the teleport off. Operators and holders of
+  `<gamemode>.mod.bypasscooldowns` skip both, and `<gamemode>.mod.bypassdelays` skips the
+  delay. Cool downs are kept in memory, as in Java, so a restart ends them. Addons use
+  the same store (`set_cooldown`, `check_cooldown`, `delay_teleport`): Level's wait and
+  OneBlock's `setcount` cool down are kept there.
 - A spawn island: `/oba setspawn` makes the island the admin stands on the world's
   spawn, which nobody owns and which is protected to its edges. `/ob spawn` goes there,
   and so do players sent off an island who have none of their own.
@@ -377,7 +394,10 @@ cd bot-tests
   kept from breaking blocks and from hurting mobs; PVP and locked islands; level, top ten
   and the level report in the console; the challenges panel and completing a challenge
   with items; warp signs (written, refused, warped to and broken); homes; reset; admin
-  commands; player counts and the spawn island; a BSkyBlock island and its End.
+  commands; player counts and the spawn island; a BSkyBlock island and its End; a reset
+  refused by its cool down and a teleport that waits for the player to stand still.
+- The bots' server reads `oneblock-config.toml` (no reset cool down, as a scenario resets
+  an island it has just made) and `bskyblock-config.toml` (a teleport delay of two seconds).
 - The bots use [Azalea](https://github.com/azalea-rs/azalea), which needs nightly Rust
   (pinned in `bot-tests/rust-toolchain.toml`) and speaks one Minecraft version at a time.
   When Pumpkin moves to a new Minecraft version, move the Azalea commit in

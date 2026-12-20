@@ -24,6 +24,8 @@ pub mod formula;
 
 /// The table island levels are saved in, as in Java.
 const TABLE: &str = "IslandLevels";
+/// The name the wait between a player's level calculations is kept under.
+const COOLDOWN: &str = "Level:level";
 /// How many chunks are loaded and counted together.
 const STRIP: i32 = 4;
 /// Ticks to wait for chunks to load before giving up on an island.
@@ -290,8 +292,6 @@ pub struct Level {
     queue: Mutex<VecDeque<Job>>,
     /// True while a tick is due to carry on with the queue.
     running: Mutex<bool>,
-    /// When each player last asked for a calculation, in milliseconds.
-    asked: Mutex<HashMap<PlayerId, u64>>,
     /// The height of the sea: blocks at or below it are worth `underwater` times as much.
     /// Zero, as in a world without a sea, turns that off.
     sea_height: AtomicI32,
@@ -311,7 +311,6 @@ impl Level {
             levels: Mutex::new(saved.into_iter().map(|l| (l.unique_id.clone(), l)).collect()),
             queue: Default::default(),
             running: Default::default(),
-            asked: Default::default(),
             sea_height: AtomicI32::new(0),
             timing: Default::default(),
             warnings: Vec::new(),
@@ -962,16 +961,15 @@ impl Addon for Level {
                 }
                 let id = call.user.id();
                 let island = bentobox.own_island(&id)?;
-                let (now, wait) = (call.platform.now_ms(), self.config.level_wait * 1000);
-                let last = self.asked.lock().unwrap().get(&id).copied();
+                let now = call.platform.now_ms();
                 // As in Java Level, ops and those who may use the admin level command do not wait.
-                let waits = !(bentobox.skips_cooldowns(call.user).await || call.user.has_permission(&bentobox.permission_node("admin.level")).await);
-                if waits && let Some(left) = last.map(|last| (last + wait).saturating_sub(now)).filter(|left| *left > 0) {
-                    return Err(Fail::key("island.level.cooldown", &[("time", &left.div_ceil(1000).to_string())]));
+                let waits = !(call.skips_cooldowns || call.user.has_permission(&bentobox.permission_node("admin.level")).await);
+                if waits && let Some(left) = bentobox.cooldown_left(now, COOLDOWN, &id.0, None) {
+                    return Err(Fail::key("island.level.cooldown", &[("time", &left.to_string())]));
                 }
                 match self.calculate(bentobox, call.platform, &island, Some(id.clone()), false) {
                     Some(place) => {
-                        self.asked.lock().unwrap().insert(id, now);
+                        bentobox.set_cooldown(now, COOLDOWN, &id.0, None, self.config.level_wait);
                         queued(place);
                     }
                     None => tell("island.level.in-progress", &[]),
@@ -1340,6 +1338,8 @@ mod tests {
 
         // A penalty of zero turns it off, and the player is not told of deaths.
         level.config.set(Config { death_penalty: 0, level_wait: 0, ..Config::default() });
+        // The wait that began with the last count runs out.
+        platform.advance(60_000);
         let heard = run(&bentobox, &platform, &alice, Root::Player, &["level"]);
         let heard = heard.rsplit("Calculating").next().unwrap();
         assert!(heard.contains("Island level is 21") && !heard.contains("deaths"), "{heard}");
@@ -1675,6 +1675,7 @@ mod tests {
         let (bentobox, platform, alice, island) = loaded("removed");
         let level = bentobox.addon::<Level>().unwrap();
         assert!(level.record(&island.unique_id).is_some());
+        platform.advance(bentobox_core::testing::RESET_WAIT_MS);
         run(&bentobox, &platform, &alice, Root::Player, &["reset"]);
         run(&bentobox, &platform, &alice, Root::Player, &["reset"]);
         assert!(level.record(&island.unique_id).is_none());
