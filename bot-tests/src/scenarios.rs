@@ -974,19 +974,19 @@ const KNOWN_PHASE: &str = "'15500':
 ";
 
 async fn magic_blocks_of_every_kind() {
-    let bot = island("Molly").await;
-    console("op Molly");
+    let bot = island("Magda").await;
+    console("op Magda");
     std::fs::write(data_folder().join("oneblock/phases/15500_dappled_forest.yml"), KNOWN_PHASE).unwrap();
     console("oba reload");
     bot.pause(2000).await;
-    console("oba setcount Molly 15500");
+    console("oba setcount Magda 15500");
     bot.pause(1000).await;
     let magic = bot.block_below();
     let up = |dy: i32| BlockPos::new(magic.x, magic.y + dy, magic.z);
     // Beside the magic block, to leave the space over it free.
     let stand = BlockPos::new(magic.x + 2, magic.y, magic.z);
-    console(&format!("execute at Molly run setblock {} {} {} minecraft:bedrock", stand.x, stand.y, stand.z));
-    console(&format!("execute at Molly run tp Molly {}.5 {} {}.5", stand.x, stand.y + 1, stand.z));
+    console(&format!("execute at Magda run setblock {} {} {} minecraft:bedrock", stand.x, stand.y, stand.z));
+    console(&format!("execute at Magda run tp Magda {}.5 {} {}.5", stand.x, stand.y + 1, stand.z));
     bot.pause(1500).await;
 
     // A plant with nothing to cling to gets a block to grow on.
@@ -1012,7 +1012,7 @@ async fn magic_blocks_of_every_kind() {
     bot.command_says("ob count", "15503").await;
 
     // A mob leaves the magic block, is not counted, and breaks what it would be stuck in.
-    console(&format!("execute at Molly run setblock {} {} {} minecraft:glass", magic.x, magic.y + 1, magic.z));
+    console(&format!("execute at Magda run setblock {} {} {} minecraft:glass", magic.x, magic.y + 1, magic.z));
     bot.pause(500).await;
     bot.mine(magic).await;
     bot.pause(1000).await;
@@ -1021,7 +1021,7 @@ async fn magic_blocks_of_every_kind() {
     bot.command_says("ob count", "15503").await;
 
     // A magic block that something has taken away can be put back.
-    console(&format!("execute at Molly run setblock {} {} {} minecraft:air", magic.x, magic.y, magic.z));
+    console(&format!("execute at Magda run setblock {} {} {} minecraft:air", magic.x, magic.y, magic.z));
     bot.pause(1000).await;
     bot.command_says("ob respawnblock", "respawned").await;
     bot.pause(500).await;
