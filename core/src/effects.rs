@@ -21,6 +21,11 @@ pub enum Effect {
     /// spot, replacing any hologram already there. It is removed after `ticks` server
     /// ticks, or stays until replaced or removed if `ticks` is `None`.
     Hologram { at: [f64; 3], text: String, ticks: Option<u64> },
+    /// Removes a hologram left behind at a spot, as after a restart: one that is there
+    /// though nothing is meant to be showing.
+    StaleHologram { at: [f64; 3] },
+    /// Makes a mob, with room for it: see [`crate::placing::make_mob`].
+    Mob { at: [f64; 3], kind: String, clear_blocks: bool, water: bool },
     /// Removes the hologram at a spot.
     RemoveHologram { at: [f64; 3] },
     /// Plays a sound, e.g. `minecraft:entity.zombie.ambient`, to everyone near a spot.
@@ -100,6 +105,19 @@ impl<G: GameMode> BentoBox<G> {
                 Effect::Hologram { at, text, ticks } => {
                     let text = self.fill_at(platform, player, world, at, text);
                     self.show_hologram(platform, world, at, &text, ticks).await
+                }
+                Effect::StaleHologram { at } => {
+                    let showing = self.holograms.lock().unwrap().0.contains_key(&hologram_key(world, at));
+                    if let (false, Some(world)) = (showing, platform.world(world)) {
+                        world.remove_text(at);
+                    }
+                }
+                Effect::Mob { at, kind, clear_blocks, water } => {
+                    if let Some(access) = platform.world(world)
+                        && !crate::placing::make_mob(&access, at, &kind, clear_blocks, water, |pos| self.is_fixed_block(world, pos)).await
+                    {
+                        platform.log(true, &format!("Could not make the mob {kind}"));
+                    }
                 }
                 Effect::RemoveHologram { at } => self.remove_hologram(platform, world, at),
                 Effect::Sound { at, sound, volume, pitch } => {

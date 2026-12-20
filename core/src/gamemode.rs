@@ -174,6 +174,10 @@ pub struct WorldSettings {
     /// Ocean Floor
     /// This creates an ocean floor environment, with vanilla elements.
     pub ocean_floor: bool,
+    /// Make the nether roof, if false, there is nothing up there
+    /// Change to false if lag is a problem from the generation
+    /// Only applies to islands Nether
+    pub nether_roof: bool,
     /// Sea height in Nether. Only operates if nether islands is true.
     /// Changing mid-game will cause problems!
     pub nether_sea_height: i32,
@@ -232,6 +236,7 @@ impl Default for WorldSettings {
             require_confirmation_to_set_home_in_nether: true,
             allow_set_home_in_the_end: true,
             require_confirmation_to_set_home_in_the_end: true,
+            nether_roof: true,
             nether_generate: false,
             nether_islands: false,
             end_generate: false,
@@ -362,8 +367,6 @@ pub struct Replacement {
     pub lift_drops: bool,
     /// Items to put in the new block, when it is a container.
     pub contents: Vec<ChestItem>,
-    /// Entity id to spawn on top of the new block.
-    pub spawn: Option<String>,
     /// Title to show the player who broke the block. `&` colour codes are allowed.
     pub title: Option<String>,
     /// Anything else to do in the world once the block is in place.
@@ -380,6 +383,8 @@ pub enum BreakOutcome {
     /// Put a new block in its place in the same tick, so a player standing on it does
     /// not fall.
     Replace(Replacement),
+    /// Stop the break, but do this instead.
+    Keep(Vec<Effect>),
 }
 
 /// A game mode: it owns a world and decides what an island is.
@@ -440,6 +445,12 @@ pub trait GameMode: Send + Sync + Sized + 'static {
     /// be pushed by a piston or be blown up.
     fn is_fixed_block(&self, _island: &Island, _pos: BlockPos) -> bool {
         false
+    }
+
+    /// The mobs named in the game mode's files, each with where it is named. The adapter
+    /// reports those the server does not know when it starts.
+    fn mobs_named(&self) -> Vec<(String, String)> {
+        Vec::new()
     }
 
     /// Commands this game mode adds under the player or admin command. Build them with

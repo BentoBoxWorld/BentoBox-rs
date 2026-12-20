@@ -12,8 +12,8 @@ use std::rc::Rc;
 use bentobox_core::effects::AMBIENT_TICKS;
 use bentobox_core::locale::DEFAULT_LANGUAGE;
 use bentobox_core::{
-    BOSS_TICKS, BentoBox, BlockPos, BreakOutcome, ChestItem, Click, CommandSpec, Completes, Env, Flag, FoundEntity, GameMode, Hurt, JsonFileStorage, MobId,
-    MobSpec, MobState, Panel, PanelItem, Platform, PlatformError, PlayerHandle, PlayerId, PlayerState, Replacement, Root, StateParts, Task, WorldAccess,
+    BOSS_TICKS, BentoBox, BlockPos, Bounds, BreakOutcome, ChestItem, Click, CommandSpec, Completes, Env, Flag, FoundEntity, GameMode, Hurt, JsonFileStorage,
+    MobId, MobSpec, MobState, Panel, PanelItem, Platform, PlatformError, PlayerHandle, PlayerId, PlayerState, Replacement, Root, StateParts, Task, WorldAccess,
 };
 use pumpkin_plugin_api::command::{
     Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, CommandSuggestion, CommandSuggestions, ConsumedArgs, StringType, SuggestionRequest,
@@ -21,9 +21,10 @@ use pumpkin_plugin_api::command::{
 use pumpkin_plugin_api::commands::{CommandHandler, CommandSuggestionHandler};
 use pumpkin_plugin_api::events::{
     BlockBreakEvent, BlockDamageEvent, BlockExplodeEvent, BlockFormEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent, BlockPlaceEvent,
-    DialogClickActionEvent, EntityChangeBlockEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, EntityExplodeEvent, EntityPortalEvent,
-    EventHandler, EventPriority, EventRef, InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent,
-    PlayerChatEvent, PlayerDeathEvent, PlayerDropItemEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerSpawnLocationEvent, SignChangeEvent,
+    DialogClickActionEvent, EntityChangeBlockEvent, EntityCombustEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, EntityExplodeEvent,
+    EntityPortalEvent, EventHandler, EventPriority, EventRef, InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent,
+    PlayerChangedWorldEvent, PlayerChatEvent, PlayerDeathEvent, PlayerDropItemEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
+    PlayerSpawnLocationEvent, SignChangeEvent,
 };
 use pumpkin_plugin_api::host::boss_bar::{BossBar, BossBarColor, BossBarDivision};
 use pumpkin_plugin_api::host::common::ClickType;
@@ -139,6 +140,33 @@ impl ChunkGenerator for VoidGenerator {}
 struct SeaGenerator {
     environment: bentobox_core::Environment,
     sea: bentobox_core::Sea,
+    /// The nether's roof, as [`roof_states`] gives it. Empty for none.
+    roof: Vec<(u8, i32, u8, u16)>,
+}
+
+/// The blocks of the nether's roof in any chunk: column, how far below the top of the
+/// world, and block state.
+fn roof_states() -> Vec<(u8, i32, u8, u16)> {
+    let state = |block: &str| resolve_block_state(block, &[]);
+    bentobox_core::roof::nether_roof().into_iter().filter_map(|([x, down, z], block)| Some((x as u8, down, z as u8, state(block)?))).collect()
+}
+
+fn put_roof(chunk: &pumpkin_plugin_api::host::world::ChunkBuffer, roof: &[(u8, i32, u8, u16)]) {
+    let above = chunk.min_y() + chunk.height() as i32;
+    for (x, down, z, state) in roof {
+        chunk.set_block(*x, above - down, *z, *state);
+    }
+}
+
+/// An empty nether with a roof.
+struct RoofGenerator {
+    roof: Vec<(u8, i32, u8, u16)>,
+}
+
+impl ChunkGenerator for RoofGenerator {
+    async fn generate_noise(&self, chunk: pumpkin_plugin_api::host::world::ChunkBuffer) {
+        put_roof(&chunk, &self.roof);
+    }
 }
 
 impl SeaGenerator {
@@ -163,6 +191,7 @@ impl ChunkGenerator for SeaGenerator {
 
     async fn generate_noise(&self, chunk: pumpkin_plugin_api::host::world::ChunkBuffer) {
         use bentobox_core::sea::{FLOOR_TOP_DEPTH, floor_blocks, floor_surface, floor_top};
+        put_roof(&chunk, &self.roof);
         let (bottom, top) = (chunk.min_y(), self.sea.height);
         let Some(water) = Self::state(&self.sea.block) else { return };
         if top <= bottom {
@@ -250,7 +279,7 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
     let storage = Arc::new(JsonFileStorage::new(database_of(&data_dir, G::NAME, game_modes)));
     let env = Env { storage, data_dir, minecraft_version: server.get_minecraft_version() };
     let bentobox = Arc::new(BentoBox::<G>::load(&env)?);
-    let own_worlds: Vec<String> = bentobox_core::Environment::ALL.into_iter().filter_map(|e| bentobox.game_mode.settings().world_for(e)).collect();
+    let own_worlds: Vec<String> = bentobox.game_mode.settings().all_worlds();
     GAME_WORLDS.with(|worlds| worlds.borrow_mut().extend(own_worlds));
     bentobox.resume_deletions(&PumpkinPlatform { server: context.get_server() });
     // Pumpkin shows players in a plugin world the main world's time of day while the
@@ -285,10 +314,15 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
     // The world and its generator must be set up on every start, before any chunk loads.
     let dimensions = [Dimension::Overworld, Dimension::Nether, Dimension::End];
     for (environment, dimension) in bentobox_core::Environment::ALL.into_iter().zip(dimensions) {
-        if let Some(name) = settings.world_for(environment) {
+        if let Some(name) = settings.standard_world(environment) {
+            // The server's own terrain.
+            server.create_world(name, dimension).await;
+        } else if let Some(name) = settings.world_for(environment) {
             let world = server.create_world(name, dimension).await;
+            let roof = settings.nether_roof && environment == bentobox_core::Environment::Nether;
             let generator = match settings.sea(environment) {
-                Some(sea) => register_chunk_generator(SeaGenerator { environment, sea }),
+                Some(sea) => register_chunk_generator(SeaGenerator { environment, sea, roof: if roof { roof_states() } else { Vec::new() } }),
+                None if roof => register_chunk_generator(RoofGenerator { roof: roof_states() }),
                 None => register_chunk_generator(VoidGenerator),
             };
             world.set_chunk_generator(generator);
@@ -371,6 +405,7 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
     });
     context.register_event_handler::<EntityDamageEvent, _>(BossGuard { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<EntityDamageByEntityEvent, _>(BossGuard { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler::<EntityCombustEvent, _>(BossGuard { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<EntityDeathEvent, _>(BossGuard { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<PlayerDeathEvent, _>(BossGuard { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(RespawnHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
@@ -419,6 +454,13 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
     }
     for warning in &bentobox.blueprints.warnings {
         warn!("{gm}: {warning}");
+    }
+    let mut unknown: Vec<(String, String)> = bentobox.game_mode.mobs_named();
+    unknown.retain(|(_, mob)| entity_types::entity_type(mob).is_none());
+    unknown.sort();
+    unknown.dedup();
+    for (place, mob) in unknown {
+        warn!("{gm}: {place}: this server has no mob called {mob}; it will not appear");
     }
 
     info!(
@@ -815,6 +857,48 @@ impl WorldAccess for PumpkinWorld {
         if place_block(&self.world, host_pos(pos), block, flags).await { Ok(()) } else { Err(PlatformError(format!("unknown block {block}"))) }
     }
 
+    async fn replace_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
+        let flags = BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS | BlockFlags::FORCE_STATE;
+        if place_block(&self.world, host_pos(pos), block, flags).await { Ok(()) } else { Err(PlatformError(format!("unknown block {block}"))) }
+    }
+
+    async fn break_naturally(&self, pos: BlockPos) {
+        self.world.break_block(host_pos(pos), true, BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS).await;
+    }
+
+    fn block_bounds(&self, pos: BlockPos) -> Option<Bounds> {
+        let corner = [f64::from(pos.x), f64::from(pos.y), f64::from(pos.z)];
+        let state = self.world.get_block_state(host_pos(pos));
+        // One box round every part of its shape.
+        let parts = state.outline_shapes.into_iter().map(|part| ([part.min.0, part.min.1, part.min.2], [part.max.0, part.max.1, part.max.2]));
+        let whole = parts.reduce(|a, b| (std::array::from_fn(|i| a.0[i].min(b.0[i])), std::array::from_fn(|i| a.1[i].max(b.1[i]))));
+        whole.map(|(min, max)| Bounds { min: std::array::from_fn(|i| corner[i] + min[i]), max: std::array::from_fn(|i| corner[i] + max[i]) })
+    }
+
+    fn side_is_solid(&self, pos: BlockPos, side: [i32; 3]) -> bool {
+        let state = self.world.get_block_state(host_pos(pos));
+        match side {
+            [0, 1, 0] => state.up_side_solid,
+            [0, -1, 0] => state.down_side_solid,
+            [0, 0, -1] => state.north_side_solid,
+            [0, 0, 1] => state.south_side_solid,
+            [-1, 0, 0] => state.west_side_solid,
+            _ => state.east_side_solid,
+        }
+    }
+
+    async fn spawn_creature(&self, at: [f64; 3], entity: &str) -> Option<Bounds> {
+        let kind = entity_types::entity_type(entity)?;
+        let body = self.world.spawn_entity(kind, (at[0], at[1], at[2])).await.get_bounding_box();
+        Some(Bounds { min: [body.min.0, body.min.1, body.min.2], max: [body.max.0, body.max.1, body.max.2] })
+    }
+
+    fn set_mob_health(&self, id: MobId, health: f32) {
+        if let Some(living) = self.world.get_entity_by_id(id).and_then(|entity| entity.as_living()) {
+            living.set_health(health);
+        }
+    }
+
     async fn place_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
         let flags = BlockFlags::NOTIFY_LISTENERS | BlockFlags::SKIP_DROPS;
         if place_block(&self.world, host_pos(pos), block, flags).await { Ok(()) } else { Err(PlatformError(format!("unknown block {block}"))) }
@@ -923,7 +1007,9 @@ impl WorldAccess for PumpkinWorld {
     }
 
     fn get_block(&self, pos: BlockPos) -> String {
-        self.world.get_block(host_pos(pos)).name
+        // The server leaves `minecraft:` out, which everything else has.
+        let name = self.world.get_block(host_pos(pos)).name;
+        if name.contains(':') { name } else { format!("minecraft:{name}") }
     }
 
     fn count_blocks(&self, min: (i32, i32), max: (i32, i32)) -> HashMap<String, u64> {
@@ -1770,6 +1856,20 @@ impl<G: GameMode> EventHandler<EntityDeathEvent> for BossGuard<G> {
     }
 }
 
+/// How long daylight sets a mob on fire for, in seconds.
+const SUN_BURN_SECS: f32 = 8.0;
+
+impl<G: GameMode> EventHandler<EntityCombustEvent> for BossGuard<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, EntityCombustEvent>) {
+        let Ok(data) = event.get() else { return };
+        // The event does not say what lit the mob, but daylight can be told by how long
+        // it burns. Burning arrows and lava still work.
+        if data.duration_secs == SUN_BURN_SECS && self.bentobox.is_fight_mob(data.entity_id) {
+            let _ = event.update(|e| e.cancelled = true);
+        }
+    }
+}
+
 impl<G: GameMode> EventHandler<PlayerDeathEvent> for BossGuard<G> {
     async fn handle(&self, _server: Server, event: EventRef<'_, PlayerDeathEvent>) {
         if let Ok(data) = event.get() {
@@ -1861,6 +1961,11 @@ impl<G: GameMode> EventHandler<BlockBreakEvent> for BreakHandler<G> {
             BreakOutcome::Cancel => {
                 let _ = event.update(|e| e.cancelled = true);
             }
+            BreakOutcome::Keep(effects) => {
+                let _ = event.update(|e| e.cancelled = true);
+                let by = data.player.as_ref().map(|p| PlayerId(p.get_id().to_string()));
+                self.bentobox.apply_for(&platform, &world_name, by.as_ref(), effects).await;
+            }
             BreakOutcome::Replace(new) => {
                 // Do the whole break ourselves so there is never a tick with no block:
                 // work out the drops, cancel the vanilla break, place the new block at once.
@@ -1868,7 +1973,9 @@ impl<G: GameMode> EventHandler<BlockBreakEvent> for BreakHandler<G> {
                 let player = data.player.as_ref();
                 let drops = drops_of(world, data.block_pos, player, new.lift_drops && data.should_drop).await;
                 let _ = event.update(|e| e.cancelled = true);
-                put_replacement(world, data.block_pos, &new).await;
+                if let Some(world) = platform.world(&world_name) {
+                    put_replacement(&world, pos, &new).await;
+                }
                 if let Some(player) = player {
                     if let Some(title) = &new.title {
                         player.show_title(text(title));
@@ -1903,21 +2010,10 @@ async fn drops_of(world: &World, pos: HostPos, player: Option<&Player>, wanted: 
     drops
 }
 
-/// Puts the new block where the broken one was, with what it holds and the mob on top.
-async fn put_replacement(world: &World, pos: HostPos, new: &Replacement) {
-    let flags = BlockFlags::NOTIFY_NEIGHBORS | BlockFlags::NOTIFY_LISTENERS | BlockFlags::FORCE_STATE;
-    if !place_block(world, pos, &new.block, flags).await {
-        error!("unknown magic block {}", new.block);
-    }
-    if !new.contents.is_empty() {
-        fill_container(world, pos, &new.contents).await;
-    }
-    let Some(id) = &new.spawn else { return };
-    match entity_types::entity_type(id) {
-        Some(kind) => {
-            world.spawn_entity(kind, (f64::from(pos.x) + 0.5, f64::from(pos.y) + 1.0, f64::from(pos.z) + 0.5)).await;
-        }
-        None => warn!("unknown mob {id} in a phase file"),
+/// Puts the new block where the broken one was, with what it holds.
+async fn put_replacement(world: &PumpkinWorld, pos: BlockPos, new: &Replacement) {
+    if let Err(e) = bentobox_core::placing::put_replacement(world, pos, new).await {
+        error!("magic block: {}", e.0);
     }
 }
 
@@ -1991,10 +2087,53 @@ impl<G: GameMode> EventHandler<PlayerBucketEmptyEvent> for Protection<G> {
 }
 
 impl<G: GameMode> EventHandler<PlayerBucketFillEvent> for Protection<G> {
-    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerBucketFillEvent>) {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerBucketFillEvent>) {
         let Ok(data) = event.get() else { return };
-        if !data.cancelled && self.refused(&data.player, &data.target_world.get_name(), data.block_pos, Flag::Bucket) {
+        if data.cancelled {
+            return;
+        }
+        let (world_name, pos) = (data.target_world.get_name(), pos_of(data.block_pos));
+        if self.refused(&data.player, &world_name, data.block_pos, Flag::Bucket) {
             let _ = event.update(|e| e.cancelled = true);
+            return;
+        }
+        // Taking up a magic block that is water or lava is breaking it.
+        if !self.bentobox.is_fixed_block(&world_name, pos) {
+            return;
+        }
+        let Some(player) = server.get_player_by_uuid(data.player.get_id()).map(|player| PumpkinPlayer { player }) else { return };
+        let by = player.id();
+        let platform = PumpkinPlatform { server };
+        if let Err(message) = self.bentobox.may_break(&platform, &world_name, pos, Some(&player)).await {
+            if !message.is_empty() {
+                player.send_message(&message);
+            }
+            let _ = event.update(|e| e.cancelled = true);
+            return;
+        }
+        match self.bentobox.block_break(&world_name, pos) {
+            BreakOutcome::Allow => {}
+            BreakOutcome::Cancel => {
+                let _ = event.update(|e| e.cancelled = true);
+            }
+            BreakOutcome::Keep(effects) => {
+                let _ = event.update(|e| e.cancelled = true);
+                self.bentobox.apply_for(&platform, &world_name, Some(&by), effects).await;
+            }
+            // The server takes the fluid away after this, so the new block waits a tick.
+            BreakOutcome::Replace(new) => {
+                let bentobox = self.bentobox.clone();
+                scheduler::schedule_delayed_task(1, move |server| async move {
+                    let platform = PumpkinPlatform { server };
+                    let Some(world) = platform.world(&world_name) else { return };
+                    put_replacement(&world, pos, &new).await;
+                    if let (Some(title), Some(player)) = (&new.title, platform.player(&by)) {
+                        player.player.show_title(text(title));
+                    }
+                    bentobox.apply_for(&platform, &world_name, Some(&by), new.effects).await;
+                    bentobox.show_status_at(&platform, &world_name, pos, Some(&by)).await;
+                });
+            }
         }
     }
 }
@@ -2080,7 +2219,27 @@ macro_rules! keep_fixed_blocks_in_explosion {
     };
 }
 keep_fixed_blocks_in_explosion!(BlockExplodeEvent);
-keep_fixed_blocks_in_explosion!(EntityExplodeEvent);
+
+impl<G: GameMode> EventHandler<EntityExplodeEvent> for Protection<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, EntityExplodeEvent>) {
+        let Ok(data) = event.get() else { return };
+        if data.cancelled {
+            return;
+        }
+        let world = data.target_world.get_name();
+        let kind = data.target_world.get_entity_by_id(data.entity_id).map(|e| snake_case(&format!("{:?}", e.get_type()))).unwrap_or_default();
+        let at = [data.position.0, data.position.1, data.position.2];
+        let mut blocks: Vec<BlockPos> = data.affected_blocks.iter().copied().map(pos_of).collect();
+        // What a boss fight blows up hurts players, not islands.
+        if self.bentobox.is_fight_blast(&world, data.entity_id, &kind, at) {
+            blocks.clear();
+        } else if !self.bentobox.remove_fixed_blocks(&world, &mut blocks) {
+            return;
+        }
+        let keep: Vec<HostPos> = blocks.into_iter().map(host_pos).collect();
+        let _ = event.update(move |e| e.affected_blocks = keep);
+    }
+}
 
 /// A piston that would move a fixed block does not move at all.
 macro_rules! stop_piston_moving_fixed_blocks {
@@ -2134,7 +2293,7 @@ impl<G: GameMode> EventHandler<PlayerChangedWorldEvent> for WeatherSync<G> {
         let (from, to) = (data.from_world.get_name(), data.to_world.get_name());
         // Only where the client's weather is wrong: the two worlds differ.
         let differs = data.from_world.is_raining() != data.to_world.is_raining();
-        if data.cancelled || from == to || !differs || !self.bentobox.game_mode.settings().has_world(&to) {
+        if data.cancelled || from == to || !differs || !self.bentobox.game_mode.settings().owns_world(&to) {
             return;
         }
         // Once the player is there.
@@ -2196,7 +2355,8 @@ impl<G: GameMode> EventHandler<EntityChangeBlockEvent> for ChangeBlockHandler<G>
         // This event carries no world, so the position is checked against the game world.
         let world = self.bentobox.game_mode.settings().world_name.clone();
         let pos = BlockPos::new(data.block_pos.x, data.block_pos.y, data.block_pos.z);
-        if !data.cancelled && self.bentobox.is_fixed_block(&world, pos) {
+        // The mobs of a boss fight change nothing.
+        if !data.cancelled && (self.bentobox.is_fight_mob(data.entity_id) || self.bentobox.is_fixed_block(&world, pos)) {
             let _ = event.update(|e| e.cancelled = true);
         }
     }
@@ -2473,11 +2633,11 @@ impl<G: GameMode> EventHandler<EntityPortalEvent> for Portals<G> {
             return;
         }
         let settings = self.bentobox.game_mode.settings();
-        let worlds = bentobox_core::Environment::ALL.into_iter().filter_map(|e| settings.world_for(e)).filter_map(|name| server.get_world_by_name(&name));
+        let worlds = settings.all_worlds().into_iter().filter_map(|name| server.get_world_by_name(&name));
         for world in worlds {
             let Some(entity) = world.get_entity_by_id(data.entity_id) else { continue };
             let block = world.get_block(data.portal_pos).name;
-            if self.bentobox.portal_leads(&world.get_name(), &block).is_none() {
+            if self.bentobox.portal_way(&world.get_name(), &block).is_none() {
                 return;
             }
             // Mobs and things stay in the world they are in.

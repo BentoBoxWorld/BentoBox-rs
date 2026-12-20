@@ -369,6 +369,15 @@ impl Bot {
         pause(500).await;
     }
 
+    /// Uses what the bot holds on what it looks at, as a bucket on water.
+    pub async fn use_on_fluid(&self, pos: BlockPos) {
+        println!("  [{}] uses a {} on {pos:?}", self.name, self.held());
+        self.client.look_at(pos.center());
+        pause(300).await;
+        self.client.start_use_item();
+        pause(1000).await;
+    }
+
     /// Places the sign the bot holds on top of a block and writes its front. The sign
     /// stands on `on` and faces the bot. Returns where the sign is.
     pub async fn place_sign(&self, on: BlockPos, lines: [&str; 4]) -> BlockPos {

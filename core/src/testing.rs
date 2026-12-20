@@ -118,6 +118,24 @@ impl WorldAccess for FakeWorld {
         self.entities.borrow_mut().push((at, entity.to_string(), name.map(str::to_string)));
         true
     }
+    async fn spawn_creature(&self, at: [f64; 3], entity: &str) -> Option<crate::platform::Bounds> {
+        if entity.contains("nonsense") {
+            return None;
+        }
+        self.spawn_entity(at, entity, None).await;
+        // Half the width, and the height.
+        let (half, height) = match entity.trim_start_matches("minecraft:") {
+            "ravager" => (0.975, 2.2),
+            "cod" => (0.25, 0.3),
+            _ => (0.3, 1.95),
+        };
+        Some(crate::platform::Bounds { min: [at[0] - half, at[1], at[2] - half], max: [at[0] + half, at[1] + height, at[2] + half] })
+    }
+    fn set_mob_health(&self, id: MobId, health: f32) {
+        if let Some(mob) = self.mobs.borrow_mut().get_mut(id as usize) {
+            mob.health = health;
+        }
+    }
     async fn spawn_entity_with(&self, at: [f64; 3], entity: &str, name: Option<&str>, detail: &crate::platform::EntityDetail) -> bool {
         self.entity_details.borrow_mut().insert(self.entities.borrow().len(), detail.clone());
         self.spawn_entity(at, entity, name).await

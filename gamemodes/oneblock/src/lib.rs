@@ -35,6 +35,12 @@ pub struct Config {
     /// Players might be able to hear hostile mobs up to this many blocks away
     /// Minimum is 0 (no warning), max is 5
     pub mob_warning: usize,
+    /// Whether spawned mobs that need water to survive will spawn in a generated water block
+    pub water_mob_protection: bool,
+    /// Clear blocks when spawning mobs.
+    /// Mobs break blocks when they spawn is to prevent players from building a box around the magic block,
+    /// having the mob spawn, and then die by suffocation, i.e., it's a cheat prevention.
+    pub mobs_clear_blocks: bool,
     /// Particles that drift into the magic block all the time, so that it can be told
     /// apart from other blocks. Empty for none.
     pub magic_block_particle: String,
@@ -61,6 +67,8 @@ impl Default for Config {
             hologram_offset: "0.5, 1.1, 0.5".into(),
             hologram_duration: 10,
             mob_warning: 5,
+            water_mob_protection: true,
+            mobs_clear_blocks: true,
             magic_block_particle: "minecraft:enchant".into(),
             magic_block_hit_particle: "minecraft:electric_spark".into(),
             phase_finales: true,
@@ -526,7 +534,7 @@ impl<A: AddonSet> OneBlockWith<A> {
         let center = island.center;
         if matches!(world.get_block(center).as_str(), "minecraft:air" | "minecraft:bedrock" | "minecraft:void_air" | "minecraft:cave_air") {
             let next = self.replacement(&island, self.block_number(&island.unique_id));
-            let block = if next.contents.is_empty() && next.spawn.is_none() { next.block } else { "minecraft:grass_block".into() };
+            let block = if next.contents.is_empty() && !next.block.is_empty() { next.block } else { "minecraft:grass_block".into() };
             world.set_block(center, &block).await.map_err(|e| Fail::key("general.errors.general", &[("error", &e.0)]))?;
             bentobox.tell(call.user, "aoneblock.commands.respawn-block.block-respawned", &[]);
         } else {
@@ -605,7 +613,15 @@ impl<A: AddonSet> OneBlockWith<A> {
         effects
     }
 
+    /// What a break brings that makes `block_number` the island's count.
     fn replacement(&self, island: &Island, block_number: u64) -> Replacement {
+        self.next(island, block_number).0
+    }
+
+    /// As [`replacement`](Self::replacement), and whether the break counts. A mob that
+    /// leaves the magic block as it is has no block, and does not count, as in Java
+    /// AOneBlock. One the phase file puts at a position does count: it would come for ever.
+    fn next(&self, island: &Island, block_number: u64) -> (Replacement, bool) {
         let center = island.center;
         let mut queues = self.queues.lock().unwrap();
         let queue = queues.entry(island.unique_id.clone()).or_default();
@@ -623,12 +639,15 @@ impl<A: AddonSet> OneBlockWith<A> {
                 out.effects.push(Effect::Sound { at: block, sound, volume: 1.0, pitch: 1.0 });
             }
         }
+        let mut counts = true;
         match selection.entry {
             Entry::Block(block) => out.block = block,
             Entry::Chest | Entry::ChestWith(_) => out.block = "minecraft:chest".into(),
             Entry::Mob { entity, underlying } => {
-                out.block = underlying;
-                out.spawn = Some(entity);
+                counts = underlying.is_some() || selection.fixed;
+                out.block = underlying.unwrap_or_default();
+                let (clear_blocks, water) = (self.config.mobs_clear_blocks, self.config.water_mob_protection);
+                out.effects.push(Effect::Mob { at: [block[0], block[1] + 0.5, block[2]], kind: entity, clear_blocks, water });
                 // The sound Java AOneBlock plays when a mob appears.
                 out.effects.push(Effect::Sound { at: block, sound: "minecraft:entity.enderman.teleport".into(), volume: 1.0, pitch: 2.0 });
             }
@@ -651,7 +670,7 @@ impl<A: AddonSet> OneBlockWith<A> {
             out.title = Some(format!("&a{}", selection.phase.name));
             out.effects.extend(biome(center, selection.phase.biome.as_ref()));
         }
-        out
+        (out, counts)
     }
 }
 
@@ -683,7 +702,7 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
     async fn create_island<W: WorldAccess>(&self, world: &W, island: &Island) -> Result<(), PlatformError> {
         // The first block must be something to stand on, whatever the phase file says.
         let first = self.replacement(island, 0);
-        let block = if first.contents.is_empty() && first.spawn.is_none() { first.block } else { "minecraft:grass_block".into() };
+        let block = if first.contents.is_empty() && !first.block.is_empty() { first.block } else { "minecraft:grass_block".into() };
         world.set_block(island.center, &block).await
     }
 
@@ -725,7 +744,15 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
         // Glyphs drift into the magic block, as they do into an enchanting table.
         let particle = self.config.magic_block_particle.clone();
         let at = [f64::from(island.center.x) + 0.5, f64::from(island.center.y) + 1.2, f64::from(island.center.z) + 0.5];
-        if particle.is_empty() { Vec::new() } else { vec![Effect::Particles { at, particle, count: 6, spread: [0.4, 0.3, 0.4], speed: 0.6 }] }
+        let mut effects = Vec::new();
+        if !particle.is_empty() {
+            effects.push(Effect::Particles { at, particle, count: 6, spread: [0.4, 0.3, 0.4], speed: 0.6 });
+        }
+        // With no duration, holograms are meant to stay until replaced.
+        if self.config.holograms && self.config.hologram_duration > 0 {
+            effects.push(Effect::StaleHologram { at: self.hologram_spot(island.center) });
+        }
+        effects
     }
 
     fn on_block_damage(&self, island: &Island, pos: BlockPos) -> Vec<Effect> {
@@ -809,6 +836,17 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
 
     fn panels(&self) -> Vec<(&'static str, &'static str)> {
         vec![("phases_panel", include_str!("../panels/phases_panel.yml"))]
+    }
+
+    fn mobs_named(&self) -> Vec<(String, String)> {
+        let mut named = Vec::new();
+        for phase in &self.phases.phases {
+            let entries = phase.pool.iter().map(|(entry, _)| entry).chain(phase.fixed.values()).chain(&phase.first_block);
+            let mobs = entries.filter_map(|entry| if let Entry::Mob { entity, .. } = entry { Some(entity) } else { None });
+            let finale = phase.finale.iter().flat_map(|f| std::iter::once(&f.boss).chain(f.minions.iter().map(|(kind, _)| kind)));
+            named.extend(mobs.chain(finale).map(|mob| (phase.name.clone(), mob.clone())));
+        }
+        named
     }
 
     fn load_warnings(&self) -> Vec<String> {
@@ -939,12 +977,17 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
         if pos != island.center {
             return BreakOutcome::Allow;
         }
+        let number = self.phases.wrap(self.block_number(&island.unique_id) + 1);
+        let (mut replacement, counts) = self.next(island, number);
+        if !counts {
+            return BreakOutcome::Keep(replacement.effects);
+        }
         let mut commands = Vec::new();
         let record = {
             let mut islands = self.islands.lock().unwrap();
             let record =
                 islands.entry(island.unique_id.clone()).or_insert_with(|| OneBlockIsland { unique_id: island.unique_id.clone(), ..Default::default() });
-            record.block_number = self.phases.wrap(record.block_number + 1);
+            record.block_number = number;
             record.lifetime += 1;
             let phase = self.phases.locate(record.block_number).0;
             if record.phase_name != phase.name {
@@ -960,9 +1003,8 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
         };
         // A failed save only loses the count for this one block; the game goes on.
         let _ = storage::save(&*self.storage, TABLE, &record.unique_id, &record);
-        let mut replacement = self.replacement(island, record.block_number);
         replacement.effects.extend(commands);
-        BreakOutcome::Replace(replacement)
+        if replacement.block.is_empty() { BreakOutcome::Keep(replacement.effects) } else { BreakOutcome::Replace(replacement) }
     }
 }
 
@@ -1009,10 +1051,33 @@ mod tests {
     }
 
     fn broken(ob: &OneBlock, island: &Island) -> Replacement {
-        match ob.on_block_break(island, island.center) {
-            BreakOutcome::Replace(r) => r,
-            other => panic!("expected a replacement, got {other:?}"),
+        loop {
+            match ob.on_block_break(island, island.center) {
+                BreakOutcome::Replace(r) => return r,
+                BreakOutcome::Keep(_) => {}
+                other => panic!("expected a replacement, got {other:?}"),
+            }
         }
+    }
+
+    #[test]
+    fn a_mob_leaves_the_magic_block_and_does_not_count() {
+        let ob = oneblock(Arc::new(MemoryStorage::default()));
+        let island = island();
+        ob.set_count(&island.unique_id, 30, None);
+        let cow = |underlying| Entry::Mob { entity: "minecraft:cow".into(), underlying };
+        let stone = || Entry::Block("minecraft:stone".into());
+        let queue = [cow(None), cow(Some("minecraft:dirt".into())), stone(), stone(), stone(), stone()];
+        ob.queues.lock().unwrap().insert(island.unique_id.clone(), queue.into());
+        let is_cow = |e: &Effect| matches!(e, Effect::Mob { at: [0.5, 121.0, 0.5], kind, clear_blocks: true, water: true } if kind == "minecraft:cow");
+
+        let BreakOutcome::Keep(effects) = ob.on_block_break(&island, island.center) else { panic!("the block was taken") };
+        assert!(effects.iter().any(is_cow), "{effects:?}");
+        assert_eq!((ob.block_number(&island.unique_id), ob.lifetime(&island.unique_id)), (30, 0));
+        // One with a block of its own takes the place of the magic block, and counts.
+        let BreakOutcome::Replace(new) = ob.on_block_break(&island, island.center) else { panic!("the block was kept") };
+        assert!(new.block == "minecraft:dirt" && new.effects.iter().any(is_cow), "{new:?}");
+        assert_eq!((ob.block_number(&island.unique_id), ob.lifetime(&island.unique_id)), (31, 1));
     }
 
     #[test]
@@ -1025,12 +1090,18 @@ mod tests {
         assert_eq!(first, ["minecraft:grass_block", "minecraft:grass_block", "minecraft:oak_log", "minecraft:oak_log", "minecraft:oak_log"]);
         let mut chests = 0;
         let mut mobs = 0;
-        for _ in 5..699 {
-            let r = broken(&ob, &island);
+        while ob.block_number(&island.unique_id) < 699 {
+            let r = match ob.on_block_break(&island, island.center) {
+                BreakOutcome::Replace(r) => r,
+                BreakOutcome::Keep(_) => {
+                    mobs += 1;
+                    continue;
+                }
+                other => panic!("{other:?}"),
+            };
             assert!(r.lift_drops && r.title.is_none());
             assert!(r.block.starts_with("minecraft:"));
             chests += usize::from(r.block == "minecraft:chest");
-            mobs += usize::from(r.spawn.is_some());
         }
         // Chests are 200 and mobs 665 of 12115 in the pool: expect roughly 11 and 38.
         assert!((2..40).contains(&chests), "{chests} chests");
@@ -1108,8 +1179,7 @@ mod tests {
         let biome = Effect::Biome { center: island.center, radius: 4, biome: phase.biome.clone().unwrap() };
         assert!(start.effects.contains(&biome), "{:?}", start.effects);
         // A hostile mob waiting in the queue is heard before it appears.
-        ob.queues.lock().unwrap().get_mut(&island.unique_id).unwrap()[1] =
-            Entry::Mob { entity: "minecraft:creeper".into(), underlying: "minecraft:stone".into() };
+        ob.queues.lock().unwrap().get_mut(&island.unique_id).unwrap()[1] = Entry::Mob { entity: "minecraft:creeper".into(), underlying: None };
         let warned = ob.replacement(&island, phase.start + 30);
         let sound = "minecraft:entity.creeper.primed".to_string();
         assert!(warned.effects.iter().any(|e| matches!(e, Effect::Sound { sound: s, .. } if *s == sound)), "{:?}", warned.effects);
@@ -1227,9 +1297,12 @@ mod tests {
     /// Mines the magic block as a player would: asks first, then breaks.
     fn mine(bb: &Arc<BentoBox<OneBlock>>, platform: &FakePlatform, player: &FakePlayer, island: &Island) -> Result<Replacement, String> {
         block_on(bb.may_break(platform, &island.world, island.center, Some(player))).map_err(|m| bentobox_core::text::to_plain(&m))?;
-        match bb.block_break(&island.world, island.center) {
-            BreakOutcome::Replace(r) => Ok(r),
-            other => panic!("expected a replacement, got {other:?}"),
+        loop {
+            match bb.block_break(&island.world, island.center) {
+                BreakOutcome::Replace(r) => return Ok(r),
+                BreakOutcome::Keep(_) => {}
+                other => panic!("expected a replacement, got {other:?}"),
+            }
         }
     }
 
@@ -1287,6 +1360,44 @@ mod tests {
         assert!(record().defeated_finales.contains("Plains") && record().finale_pending.is_empty());
         mine(&bb, &platform, &alice, &island).unwrap();
         assert_eq!(record().phase_name, "Underground");
+    }
+
+    #[test]
+    fn a_boss_that_turns_into_a_zombie_is_brought_back_as_hurt_as_it_was() {
+        let (bb, platform, alice, island) = loaded("zombified");
+        let world = platform.world.clone().unwrap();
+        // Alice being there keeps the chunk loaded.
+        world.loaded.borrow_mut().push((0, 0));
+        let spec = |kind: &str| bentobox_core::BossSpec {
+            boss: bentobox_core::MobSpec { kind: kind.into(), health: 100.0, ..Default::default() },
+            minions: vec![("minecraft:zombie".into(), 1)],
+            home: [0.5, 121.0, 0.5],
+            ..Default::default()
+        };
+        assert!(block_on(bb.start_boss(&platform, &island, spec("minecraft:piglin_brute"), Some(&alice.id()))));
+        assert!(bb.is_fight_mob(0) && bb.is_fight_mob(1) && !bb.is_fight_mob(2));
+        // Its own blasts, and any fireball while it lasts, leave the island alone.
+        assert!(bb.is_fight_blast(&island.world, 0, "creeper", [0.0; 3]) && bb.is_fight_blast(&island.world, 77, "fireball", [0.0; 3]));
+        assert!(!bb.is_fight_blast(&island.world, 77, "creeper", [0.0; 3]) && !bb.is_fight_blast("world", 77, "fireball", [0.0; 3]));
+        world.mobs.borrow_mut()[0].health = 40.0;
+        block_on(bb.tick_bosses(&platform));
+
+        // The server puts a zombie in its place.
+        world.mobs.borrow_mut()[0].alive = false;
+        let zombie = bentobox_core::MobSpec { kind: "minecraft:zombified_piglin".into(), ..Default::default() };
+        block_on(world.spawn_mob([1.5, 121.0, 0.5], &zombie, false));
+        block_on(bb.tick_bosses(&platform));
+        let alive: Vec<(String, f32)> = world.mobs.borrow().iter().filter(|m| m.alive).map(|m| (m.spec.kind.clone(), m.health)).collect();
+        assert_eq!(alive, [("minecraft:zombie".to_string(), 20.0), ("minecraft:piglin_brute".to_string(), 40.0)]);
+        assert!(bb.boss_on(&island.unique_id).is_some());
+
+        // Any other boss that vanishes has left.
+        block_on(bb.stop_boss(&platform, &island.unique_id));
+        assert!(block_on(bb.start_boss(&platform, &island, spec("minecraft:husk"), None)));
+        block_on(bb.tick_bosses(&platform));
+        world.mobs.borrow_mut().iter_mut().for_each(|m| m.alive = false);
+        block_on(bb.tick_bosses(&platform));
+        assert!(bb.boss_on(&island.unique_id).is_none());
     }
 
     #[test]

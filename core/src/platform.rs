@@ -89,6 +89,26 @@ pub struct FoundEntity {
     pub at: [f64; 3],
 }
 
+/// A box in a world, from its lowest corner to its highest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bounds {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+impl Bounds {
+    /// The whole of one block.
+    pub fn block(pos: BlockPos) -> Self {
+        let min = [f64::from(pos.x), f64::from(pos.y), f64::from(pos.z)];
+        Self { min, max: min.map(|n| n + 1.0) }
+    }
+
+    /// True if the boxes share some space. Touching is not enough.
+    pub fn overlaps(&self, other: &Bounds) -> bool {
+        (0..3).all(|i| self.min[i] < other.max[i] && self.max[i] > other.min[i])
+    }
+}
+
 /// Access to one world.
 #[allow(async_fn_in_trait)]
 pub trait WorldAccess {
@@ -110,6 +130,31 @@ pub trait WorldAccess {
     /// [`BlockSpec`](crate::BlockSpec).
     async fn set_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError>;
 
+    /// Sets a block as [`set_block`](Self::set_block) does, and shows it to players again
+    /// even if the same block was there. For a block that players see as broken.
+    async fn replace_block(&self, pos: BlockPos, block: &str) -> Result<(), PlatformError> {
+        self.set_block(pos, block).await
+    }
+
+    /// Breaks a block as if it had been mined, dropping what it gives.
+    async fn break_naturally(&self, pos: BlockPos) {
+        let _ = self.set_block(pos, "minecraft:air").await;
+    }
+
+    /// The space the block at `pos` takes up: none for air and fluids.
+    fn block_bounds(&self, pos: BlockPos) -> Option<Bounds> {
+        let block = self.get_block(pos);
+        let name = block.split('[').next().unwrap_or(&block);
+        let empty = matches!(name, "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air" | "minecraft:water" | "minecraft:lava");
+        (!empty).then(|| Bounds::block(pos))
+    }
+
+    /// True if one side of the block at `pos` is whole and solid, so that a plant can
+    /// cling to it. `side` points out of the block, e.g. `[0, 1, 0]` for its top.
+    fn side_is_solid(&self, pos: BlockPos, _side: [i32; 3]) -> bool {
+        self.block_bounds(pos).is_some()
+    }
+
     /// Sets a block as [`set_block`](Self::set_block) does, but without telling its
     /// neighbours: nothing falls, pops off or flows because of it. For building a whole
     /// structure block by block.
@@ -130,6 +175,13 @@ pub trait WorldAccess {
     /// one is given. Returns false if it could not be made.
     async fn spawn_entity(&self, _at: [f64; 3], _entity: &str, _name: Option<&str>) -> bool {
         false
+    }
+
+    /// Makes an ordinary mob and returns the space it takes up, or `None` if it could not
+    /// be made.
+    async fn spawn_creature(&self, at: [f64; 3], entity: &str) -> Option<Bounds> {
+        let body = Bounds { min: [at[0] - 0.3, at[1], at[2] - 0.3], max: [at[0] + 0.3, at[1] + 1.8, at[2] + 0.3] };
+        self.spawn_entity(at, entity, None).await.then_some(body)
     }
 
     /// Makes an entity as [`spawn_entity`](Self::spawn_entity) does and then makes it
@@ -226,6 +278,9 @@ pub trait WorldAccess {
     fn is_peaceful(&self) -> bool {
         false
     }
+
+    /// Sets how much health a mob has left.
+    fn set_mob_health(&self, _id: MobId, _health: f32) {}
 
     /// Makes a mob and returns the server's number for it, or `None` if it could not be
     /// made. `boss` marks the one a fight is about.

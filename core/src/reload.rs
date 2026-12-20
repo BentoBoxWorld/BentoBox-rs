@@ -60,7 +60,10 @@ impl<G: GameMode> BentoBox<G> {
             ("world-name", before.world_name != now.world_name),
             ("player-command-aliases", before.player_command_aliases != now.player_command_aliases),
             ("admin-command-aliases", before.admin_command_aliases != now.admin_command_aliases),
-            ("nether and end worlds", crate::Environment::ALL.iter().any(|e| before.world_for(*e) != now.world_for(*e))),
+            (
+                "nether and end worlds",
+                crate::Environment::ALL.iter().any(|e| before.world_for(*e) != now.world_for(*e) || before.standard_world(*e) != now.standard_world(*e)),
+            ),
         ];
         for (setting, _) in fixed.iter().filter(|(_, changed)| *changed) {
             let warning = format!("{name}: {setting} has changed in the config. Restart the server for that to take effect.");

@@ -111,11 +111,20 @@ mod tests {
     const NETHER: &str = "bskyblock_world_nether";
 
     fn setup() -> (Arc<BentoBox<BSkyBlock>>, FakePlatform, FakeWorld, FakeWorld) {
+        setup_with(|_| {})
+    }
+
+    /// As [`setup`], with a config of one's own.
+    fn setup_with(change: impl FnOnce(&mut Config)) -> (Arc<BentoBox<BSkyBlock>>, FakePlatform, FakeWorld, FakeWorld) {
         // Loading writes the config, blueprints and locales: not into the source tree.
         // Each test has a folder of its own, as tests run side by side.
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let data_dir = std::env::temp_dir().join(format!("bentobox-bskyblock-test-{}-{number}", std::process::id()));
+        let mut config = Config::default();
+        change(&mut config);
+        std::fs::create_dir_all(data_dir.join("bskyblock")).unwrap();
+        std::fs::write(data_dir.join("bskyblock/config.toml"), toml::to_string(&config).unwrap()).unwrap();
         let env = Env { data_dir, storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
         let bentobox = Arc::new(BentoBox::<BSkyBlock>::load(&env).unwrap());
         let (world, nether) = (FakeWorld::default(), FakeWorld::default());
@@ -553,5 +562,42 @@ mod tests {
         // Other worlds' portals are none of the game mode's business.
         *bob.at.borrow_mut() = Some(("world".into(), [0.0, 64.0, 0.0]));
         assert!(!bentobox.use_portal(&platform, &bob, "minecraft:nether_portal"));
+    }
+
+    #[test]
+    fn a_nether_without_islands_is_one_all_players_share() {
+        let (bentobox, platform, _, nether) = setup_with(|config| config.world.nether_islands = false);
+        let alice = platform.join("alice");
+        run(&bentobox, &platform, &alice, &["create", "default"]);
+        let home = alice.at.borrow().clone();
+        // Lava where it would look first, and firm ground a little further on.
+        nether
+            .blocks
+            .borrow_mut()
+            .extend([(BlockPos::new(9, 40, 9), "minecraft:lava".to_string()), (BlockPos::new(6, 70, 9), "minecraft:netherrack".to_string())]);
+        let blocks = nether.blocks.borrow().len();
+
+        assert!(bentobox.use_portal(&platform, &alice, "minecraft:nether_portal"));
+        platform.run_ticks();
+        assert_eq!(*alice.at.borrow(), Some((NETHER.to_string(), [6.5, 71.0, 9.5])));
+        assert_eq!(nether.blocks.borrow().len(), blocks, "no island is built there");
+        // Protection has no say there, and those who die there go home.
+        assert!(!bentobox.game_mode.settings().has_world(NETHER) && bentobox.game_mode.settings().owns_world(NETHER));
+        assert_eq!(bentobox.respawn_point(NETHER, &PlayerHandle::id(&alice)).map(|(world, _)| world), home.as_ref().map(|(world, _)| world.clone()));
+        // Any portal there leads home.
+        assert!(bentobox.use_portal(&platform, &alice, "minecraft:nether_portal"));
+        platform.run_ticks();
+        assert_eq!(*alice.at.borrow(), home);
+    }
+
+    #[test]
+    fn a_portal_to_a_world_the_game_mode_does_not_have_goes_nowhere() {
+        let (bentobox, platform, ..) = setup_with(|config| config.world.nether_generate = false);
+        let alice = platform.join("alice");
+        run(&bentobox, &platform, &alice, &["create", "default"]);
+        let home = alice.at.borrow().clone();
+        assert!(bentobox.use_portal(&platform, &alice, "minecraft:nether_portal"), "the server must not use it either");
+        platform.run_ticks();
+        assert_eq!(*alice.at.borrow(), home);
     }
 }

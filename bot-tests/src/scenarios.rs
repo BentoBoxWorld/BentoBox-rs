@@ -43,6 +43,8 @@ scenarios!(
     blueprint_is_saved_loaded_made_into_an_island_and_deleted,
     each_game_has_its_own_inventory,
     a_challenge_takes_blocks_and_mobs,
+    magic_blocks_of_every_kind,
+    a_nether_without_islands_and_one_with_a_roof,
 );
 
 /// A new island for the bot, standing on it.
@@ -953,4 +955,123 @@ fn saved_states() -> std::path::PathBuf {
     let folder = data_folder().join("database/InvSwitcher/InventoryStorage");
     let files = std::fs::read_dir(&folder).expect("InvSwitcher's records").flatten().map(|file| file.path());
     files.into_iter().find(|file| std::fs::read_to_string(file).is_ok_and(|text| text.contains("Excalibur"))).expect("a record with the sword")
+}
+
+/// The phase at the end of the index, made into one where each block is known beforehand.
+const KNOWN_PHASE: &str = "'15500':
+  name: Known
+  icon: STONE
+  biome: PLAINS
+  fixedBlocks:
+    0: STONE
+    1: GLOW_LICHEN
+    2: WATER
+    3: STONE
+  blocks:
+    STONE: 1
+  mobs:
+    COW: 1000000
+";
+
+async fn magic_blocks_of_every_kind() {
+    let bot = island("Molly").await;
+    console("op Molly");
+    std::fs::write(data_folder().join("oneblock/phases/15500_dappled_forest.yml"), KNOWN_PHASE).unwrap();
+    console("oba reload");
+    bot.pause(2000).await;
+    console("oba setcount Molly 15500");
+    bot.pause(1000).await;
+    let magic = bot.block_below();
+    let up = |dy: i32| BlockPos::new(magic.x, magic.y + dy, magic.z);
+    // Beside the magic block, to leave the space over it free.
+    let stand = BlockPos::new(magic.x + 2, magic.y, magic.z);
+    console(&format!("execute at Molly run setblock {} {} {} minecraft:bedrock", stand.x, stand.y, stand.z));
+    console(&format!("execute at Molly run tp Molly {}.5 {} {}.5", stand.x, stand.y + 1, stand.z));
+    bot.pause(1500).await;
+
+    // A plant with nothing to cling to gets a block to grow on.
+    bot.mine(magic).await;
+    bot.pause(500).await;
+    let around = [(0, 1, 0), (0, 0, -1), (1, 0, 0), (0, 0, 1), (-1, 0, 0), (0, -1, 0)];
+    let around = around.map(|(x, y, z)| bot.block_at(BlockPos::new(magic.x + x, magic.y + y, magic.z + z)));
+    assert_eq!((bot.block_at(magic), around[0].as_str()), ("MossBlock".into(), "GlowLichen"), "{around:?}");
+    // Taking up a magic block of water with a bucket brings the next one.
+    bot.mine(magic).await;
+    bot.pause(500).await;
+    assert_eq!(bot.block_at(magic), "Water");
+    bot.give("bucket", 1).await;
+    for slot in 0..9 {
+        if bot.held() == "Bucket" {
+            break;
+        }
+        bot.hold(slot).await;
+    }
+    bot.use_on_fluid(magic).await;
+    assert_eq!(bot.block_at(magic), "Stone", "the next block is in place of the water");
+    assert_eq!(bot.count_of("WaterBucket"), 1, "and the bucket is full");
+    bot.command_says("ob count", "15503").await;
+
+    // A mob leaves the magic block, is not counted, and breaks what it would be stuck in.
+    console(&format!("execute at Molly run setblock {} {} {} minecraft:glass", magic.x, magic.y + 1, magic.z));
+    bot.pause(500).await;
+    bot.mine(magic).await;
+    bot.pause(1000).await;
+    assert_eq!(bot.mobs("Cow").len(), 1, "a cow came out of the block");
+    assert_eq!((bot.block_at(magic), bot.block_at(up(1))), ("Stone".into(), "Air".into()), "the block is still there and the glass is gone");
+    bot.command_says("ob count", "15503").await;
+
+    // A magic block that something has taken away can be put back.
+    console(&format!("execute at Molly run setblock {} {} {} minecraft:air", magic.x, magic.y, magic.z));
+    bot.pause(1000).await;
+    bot.command_says("ob respawnblock", "respawned").await;
+    bot.pause(500).await;
+    assert_ne!(bot.block_at(magic), "Air", "the magic block is back");
+    bot.leave();
+}
+
+async fn a_nether_without_islands_and_one_with_a_roof() {
+    let portal = |bot: &Bot| {
+        let at = bot.position();
+        let (x, y, z) = (at.x.floor() as i32, at.y.floor() as i32, at.z.floor() as i32);
+        let name = "Nell";
+        console(&format!("execute at {name} run fill {} {} {z} {} {} {z} minecraft:obsidian", x - 1, y - 1, x + 2, y + 3));
+        console(&format!("execute at {name} run fill {x} {y} {z} {} {} {z} minecraft:nether_portal", x + 1, y + 2));
+    };
+    // BSkyBlock's nether has islands, under a roof.
+    let bot = Bot::join("Nell").await;
+    console("op Nell");
+    bot.pause(1000).await;
+    bot.command("island create default");
+    bot.expect_chat("Your island is ready").await;
+    bot.pause(2000).await;
+    portal(&bot);
+    bot.pause(12000).await;
+    let at = bot.position();
+    assert_eq!(bot.block_at(BlockPos::new(at.x.floor() as i32, 255, at.z.floor() as i32)), "Bedrock", "there is a roof over {at:?}");
+    // AcidIsland's, in these tests, is an ordinary one.
+    bot.command("ai");
+    let panel = bot.panel("Pick").await;
+    panel.click("The Original AcidIsland");
+    bot.forget();
+    bot.expect_chat("Your island is ready").await;
+    bot.pause(3000).await;
+    let home = bot.position();
+    portal(&bot);
+    bot.pause(12000).await;
+    let there = bot.position();
+    assert!(there.x.abs() < 40.0 && there.z.abs() < 40.0, "everyone arrives near the middle of it: {there:?}");
+    let around: Vec<String> = (1..30).map(|down| bot.block_at(BlockPos::new(there.x.floor() as i32, there.y.floor() as i32 - down, there.z.floor() as i32))).collect();
+    assert!(around.iter().any(|block| block == "Netherrack"), "it has the server's own terrain: {around:?}");
+    portal(&bot);
+    let near_home = |at: &azalea::Vec3| (at.x - home.x).abs() < 20.0 && (at.z - home.z).abs() < 20.0;
+    for waited in 0..40 {
+        if near_home(&bot.position()) {
+            println!("  [Nell] is home after {waited} seconds");
+            break;
+        }
+        bot.pause(1000).await;
+    }
+    let back = bot.position();
+    assert!(near_home(&back), "a portal leads home: {back:?}, not {home:?}");
+    bot.leave();
 }

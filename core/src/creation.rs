@@ -11,6 +11,7 @@ use crate::gamemode::GameMode;
 use crate::island::Island;
 use crate::panels::{Click, Panel};
 use crate::platform::{Platform, PlayerHandle, WorldAccess};
+use crate::standard_worlds::PortalWay;
 use crate::templates::Button;
 use crate::types::{Environment, PlayerId};
 
@@ -366,14 +367,23 @@ impl<G: GameMode> BentoBox<G> {
 
     /// A player has walked into a portal made of `block` (`minecraft:nether_portal` or
     /// `minecraft:end_portal`). In one of the game mode's worlds this takes them to the
-    /// same island in the world the portal leads to, and back again. Returns true if the
+    /// same island in the world the portal leads to, or to the ordinary nether or end if
+    /// the game mode has no islands there, and back again. Returns true if the
     /// portal was dealt with, so that the server must not use it as well.
     pub fn use_portal<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U, block: &str) -> bool {
-        let Some(to) = self.portal_leads(&player.world(), block) else { return false };
+        let Some(way) = self.portal_way(&player.world(), block) else { return false };
         // Someone on their way is still standing in the portal.
         if self.busy.lock().unwrap().contains(&player.id()) {
             return true;
         }
+        let to = match way {
+            PortalWay::Closed => return true,
+            PortalWay::Standard(to) => {
+                self.enter_standard_world(platform, player, to);
+                return true;
+            }
+            PortalWay::Island(to) => to,
+        };
         let at = player.position();
         let here = crate::types::BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
         // The island they are on, which may be someone else's; else their own.
@@ -383,16 +393,6 @@ impl<G: GameMode> BentoBox<G> {
             None => self.tell(player, "general.errors.no-island", &[]),
         }
         true
-    }
-
-    /// Which of the game mode's worlds a portal made of `block` in `world` leads to, if
-    /// the portal is the game mode's to deal with.
-    pub fn portal_leads(&self, world: &str, block: &str) -> Option<Environment> {
-        let settings = self.game_mode.settings();
-        let from = settings.environment_of(world)?;
-        let other = if block.contains("end_portal") || block.contains("end_gateway") { Environment::TheEnd } else { Environment::Nether };
-        let to = if from == other { Environment::Normal } else { other };
-        settings.world_for(to).map(|_| to)
     }
 
     // ----- the island creation panel ---------------------------------------------------

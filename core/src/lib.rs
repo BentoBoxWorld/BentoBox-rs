@@ -31,16 +31,19 @@ pub mod locale;
 pub mod nbt;
 pub mod panels;
 pub mod placeholders;
+pub mod placing;
 pub mod platform;
 pub mod player_state;
 pub mod prompts;
 pub mod ranks;
 pub mod reload;
 pub mod resets;
+pub mod roof;
 pub mod safety;
 mod scooping;
 pub mod sea;
 mod spawn;
+pub mod standard_worlds;
 pub mod status;
 pub mod storage;
 pub mod templates;
@@ -71,7 +74,7 @@ pub use nbt::Nbt;
 pub use panels::{Click, Panel, PanelItem};
 pub use placeholders::Viewer;
 pub use platform::{
-    ARMOR_SLOTS, BlockContents, Creature, EntityAt, EntityDetail, FoundEntity, Platform, PlatformError, PlayerHandle, SignText, Task, WorldAccess,
+    ARMOR_SLOTS, BlockContents, Bounds, Creature, EntityAt, EntityDetail, FoundEntity, Platform, PlatformError, PlayerHandle, SignText, Task, WorldAccess,
 };
 pub use player_state::{PlayerState, StateParts};
 pub use prompts::PromptAction;

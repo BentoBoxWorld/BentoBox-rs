@@ -6,3 +6,5 @@ player = 4.0
 [world]
 # A vent in every chunk, so that a bot always finds one.
 sulfur-vent-chance = 100
+# Its nether is an ordinary one, so that there is one to test.
+nether-islands = false

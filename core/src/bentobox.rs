@@ -349,15 +349,16 @@ impl<G: GameMode> BentoBox<G> {
     /// Where a player who died in `died_in` should respawn: on their island, if they died
     /// in one of the game mode's worlds and have one. `None` leaves the server's choice alone.
     pub fn respawn_point(&self, died_in: &str, player: &PlayerId) -> Option<(String, [f64; 3])> {
-        if !self.game_mode.settings().has_world(died_in) || !self.world_flag(Flag::IslandRespawn) {
+        let settings = self.game_mode.settings();
+        if !settings.owns_world(died_in) || !self.world_flag(Flag::IslandRespawn) {
             return None;
         }
         let islands = self.islands.lock().unwrap();
         let island = islands.island_of(self.game_mode.name(), player)?;
         // Players respawn in the world they died in: in the nether or the end, where they
-        // arrive there.
-        let environment = self.game_mode.settings().environment_of(died_in)?;
+        // arrive there. From a nether or an end without islands they go home.
+        let environment = settings.environment_of(died_in).unwrap_or(crate::Environment::Normal);
         let home = island.homes.get("").copied().filter(|_| island.home_environment("") == environment);
-        Some((died_in.to_string(), home.unwrap_or_else(|| self.arrival_point(island, environment))))
+        Some((settings.world_for(environment)?, home.unwrap_or_else(|| self.arrival_point(island, environment))))
     }
 }

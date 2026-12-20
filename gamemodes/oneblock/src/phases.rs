@@ -19,8 +19,9 @@ pub enum Entry {
     Chest,
     /// A chest holding one of this item.
     ChestWith(String),
-    /// A mob spawned on top of the magic block, which becomes `underlying`.
-    Mob { entity: String, underlying: String },
+    /// A mob spawned on top of the magic block, which becomes `underlying`. With none the
+    /// magic block stays as it is, and the break does not count.
+    Mob { entity: String, underlying: Option<String> },
 }
 
 /// Chest rarities, with Java OneBlock's fixed chances out of 100.
@@ -86,6 +87,8 @@ pub struct Selection<'a> {
     /// Position within the phase, from 0.
     pub position: u64,
     pub entry: Entry,
+    /// True if the phase file sets this position, rather than chance.
+    pub fixed: bool,
     /// Contents, when the entry is a chest.
     pub chest: Vec<ChestItem>,
 }
@@ -212,7 +215,7 @@ impl Loader<'_> {
             let weight = as_u64(value).or_else(|| value.get("weight").and_then(as_u64));
             match weight {
                 Some(w) if w > 0 => {
-                    let entry = if mob { Entry::Mob { entity: material_id(&name), underlying: "minecraft:stone".into() } } else { Self::block_entry(&name) };
+                    let entry = if mob { Entry::Mob { entity: material_id(&name), underlying: None } } else { Self::block_entry(&name) };
                     pool.push((entry, w));
                 }
                 _ => self.warn(file, format!("{name}: weight must be a whole number of 1 or more")),
@@ -230,7 +233,7 @@ impl Loader<'_> {
             match (kind.as_str(), mob) {
                 ("mob", Some(mob)) if weight > 0 => {
                     let underlying = item.get("underlying-block").and_then(as_str).unwrap_or_else(|| "STONE".into());
-                    pool.push((Entry::Mob { entity: material_id(&mob), underlying: material_id(&underlying) }, weight));
+                    pool.push((Entry::Mob { entity: material_id(&mob), underlying: Some(material_id(&underlying)) }, weight));
                 }
                 ("block" | "block-data", _) if weight > 0 => match item.get("data").and_then(as_str) {
                     Some(data) => {
@@ -483,20 +486,18 @@ impl Phases {
         while queue.len() < look_ahead {
             queue.push_back(Self::random_entry(phase, &mut roll));
         }
-        let entry = if let Some(fixed) = phase.fixed.get(&position) {
-            fixed.clone()
-        } else if let (0, Some(first)) = (position, &phase.first_block) {
-            first.clone()
-        } else {
+        let set = phase.fixed.get(&position).or(phase.first_block.as_ref().filter(|_| position == 0));
+        let fixed = set.is_some();
+        let entry = set.cloned().unwrap_or_else(|| {
             queue.push_back(Self::random_entry(phase, &mut roll));
             queue.pop_front().unwrap_or_else(|| Entry::Block("minecraft:stone".into()))
-        };
+        });
         let chest = match &entry {
             Entry::Chest => Self::pick_chest(phase, &mut roll),
             Entry::ChestWith(item) => vec![ChestItem { slot: 13, item: item.clone(), count: 1, ..Default::default() }],
             _ => Vec::new(),
         };
-        Selection { phase, position, entry, chest }
+        Selection { phase, position, entry, fixed, chest }
     }
 
     /// Rolls a rarity, then a chest of that rarity. If the phase has none of that rarity,
@@ -686,8 +687,8 @@ gotoAtEnd: 10
             [
                 (Entry::Block("minecraft:dirt".into()), 3),
                 (Entry::Chest, 1),
-                (Entry::Mob { entity: "minecraft:cow".into(), underlying: "minecraft:stone".into() }, 1),
-                (Entry::Mob { entity: "minecraft:breeze".into(), underlying: "minecraft:cobblestone".into() }, 1),
+                (Entry::Mob { entity: "minecraft:cow".into(), underlying: None }, 1),
+                (Entry::Mob { entity: "minecraft:breeze".into(), underlying: Some("minecraft:cobblestone".into()) }, 1),
                 (Entry::Block("minecraft:bee_nest[honey_level=0,facing=north]".into()), 2),
             ]
         );
