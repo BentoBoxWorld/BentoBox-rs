@@ -581,7 +581,8 @@ cd bot-tests
 | `pumpkin-plugin-api` (crates.io) | `=0.3.0` (0.3.0+26.4-26.70) |
 | WIT package | `pumpkin:plugin@0.2.0` |
 | Rust target | `wasm32-wasip3` |
-| Server | Pumpkin nightly from 2026-12-17 or later |
+| Server | Pumpkin nightly from 2026-12-17 or later; tested with 2026-12-20 |
+| Minecraft client | 26.4.1 on nightlies from 2026-12-20, 26.4 on older ones |
 
 On the 0.3.0 release, clients draw blocks in void chunks dark; the nightly fixes that. The
 plugin API is pre-release, so expect changes with each Pumpkin version.

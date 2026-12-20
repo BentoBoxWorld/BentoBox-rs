@@ -5,7 +5,8 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use azalea::container::ContainerHandleRef;
+use azalea::protocol::account::Account;
+use azalea::container::handle::ContainerHandleRef;
 use azalea::core::direction::Direction;
 use azalea::entity::EntityKindComponent;
 use azalea::entity::metadata::{AbstractAgeableBaby, CustomName as EntityName};
@@ -19,8 +20,9 @@ use azalea::protocol::packets::game::{ClientboundGamePacket, ServerboundCustomCl
 use azalea::protocol::simdnbt::owned::{Nbt, NbtCompound};
 use azalea::registry::data::Dialog;
 use azalea::registry::Holder;
+use azalea::registry::item::ItemComponentsExt;
 use azalea::registry::item::components::{CustomName, Enchantments, Lore};
-use azalea::{Account, BlockPos, Client, Event, Vec3};
+use azalea::{BlockPos, Client, Event, Vec3};
 
 /// How long a bot waits for something before the scenario fails.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -284,7 +286,7 @@ impl Bot {
     }
 
     fn open_panel(&self) -> Option<Panel> {
-        let handle = self.client.get_inventory().ok()?;
+        let handle = self.client.get_container().ok()?;
         if handle.id() == 0 {
             return None;
         }
@@ -488,10 +490,13 @@ impl Bot {
         // More than one try: a busy server can be slow to open it, or close it again
         // before it has been read.
         for attempt in 1..=4 {
-            let Some(handle) = self.client.open_container_at(pos).await.expect("the bot's world") else {
-                println!("  [{}] attempt {attempt}: the container at {pos:?} did not open", self.name);
-                pause(700).await;
-                continue;
+            let handle = match self.client.open_container_at(pos).await {
+                Ok(handle) => handle,
+                Err(why) => {
+                    println!("  [{}] attempt {attempt}: the container at {pos:?} did not open: {why}", self.name);
+                    pause(700).await;
+                    continue;
+                }
             };
             pause(400).await;
             let Ok(slots) = handle.contents() else {
@@ -570,6 +575,6 @@ impl Panel {
     }
 
     pub fn close(&self) {
-        self.handle.close();
+        self.handle.send_close();
     }
 }
