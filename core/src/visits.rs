@@ -103,6 +103,10 @@ impl<G: GameMode> BentoBox<G> {
     /// mode's worlds, where there may be nothing to stand on. The server lets whoever dies
     /// there respawn at the ordinary spawn's place, but in that world.
     pub fn respawned_nowhere(&self, world: &str, at: [f64; 3], player: &PlayerId) -> bool {
+        // The server can respawn a player twice: by the second time they are on their way.
+        if self.busy.lock().unwrap().contains(player) {
+            return false;
+        }
         self.game_mode.settings().has_world(world) && self.island_of(player).is_none() && self.protected_island_at(world, block_at(at)).is_none()
     }
 

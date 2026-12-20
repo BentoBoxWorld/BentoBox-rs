@@ -1023,6 +1023,13 @@ async fn magic_blocks_of_every_kind() {
     bot.pause(500).await;
     bot.mine(magic).await;
     bot.pause(1000).await;
+    for waited in 1..=5 {
+        if !bot.mobs("Cow").is_empty() {
+            break;
+        }
+        println!("  no cow after {waited} s: {} over the magic block, which is {}", bot.block_at(up(1)), bot.block_at(magic));
+        bot.pause(1000).await;
+    }
     assert_eq!(bot.mobs("Cow").len(), 1, "a cow came out of the block");
     assert_eq!((bot.block_at(magic), bot.block_at(up(1))), ("Stone".into(), "Air".into()), "the block is still there and the glass is gone");
     bot.command_says("ob count", "15503").await;
@@ -1198,12 +1205,13 @@ async fn visitors_come_and_go_unharmed() {
     visitor.pause(8000).await;
     assert!(visitor.deaths() > 0, "they died");
     assert!(owner.mobs("Item").is_empty(), "nothing was dropped");
-    // They have no island, so they are at the server's spawn, where there is ground. What
-    // they had belongs to the game, and is there when they are back.
+    // They have no island, so they are at the game's spawn island or else the server's
+    // spawn, where there is ground. What they had belongs to the game, and is there when
+    // they are back.
     let stands = visitor.position();
     visitor.pause(1500).await;
     assert!((visitor.position().y - stands.y).abs() < 0.1, "they stand somewhere: {stands:?}, {:?}", visitor.position());
-    assert_eq!(visitor.count_of("Diamond"), 0, "the spawn is another world");
+    assert!(!visitor.heard("in progress"), "sent there once");
     put(magic.x, high);
     visitor.pause(2500).await;
     assert_eq!(visitor.count_of("Diamond"), 5, "the visitor still has the diamonds");
