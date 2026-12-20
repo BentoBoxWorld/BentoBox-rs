@@ -12,7 +12,7 @@ const SWING: f64 = 25.0;
 /// How many blocks one hill is across, roughly.
 const SCALE: f64 = 30.0;
 
-fn hash(x: i32, z: i32, salt: u32) -> u32 {
+pub fn hash(x: i32, z: i32, salt: u32) -> u32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA77) ^ salt.wrapping_mul(0xC2B2_AE3D);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
@@ -131,9 +131,15 @@ mod platform_tests {
             end_water_block: "minecraft:lava".into(),
             ..dry
         };
-        assert_eq!(wet.sea(Environment::Normal), Some(Sea { height: 64, block: "minecraft:water".into(), floor: true }));
+        assert_eq!(
+            wet.sea(Environment::Normal),
+            Some(Sea { height: 64, block: "minecraft:water".into(), floor: true, biome: "minecraft:warm_ocean".into(), vent_chance: 0 })
+        );
         assert_eq!(wet.sea(Environment::Nether), None);
-        assert_eq!(wet.sea(Environment::TheEnd), Some(Sea { height: 30, block: "minecraft:lava".into(), floor: true }));
+        assert_eq!(
+            wet.sea(Environment::TheEnd),
+            Some(Sea { height: 30, block: "minecraft:lava".into(), floor: true, biome: "minecraft:the_end".into(), vent_chance: 0 })
+        );
     }
 
     #[test]

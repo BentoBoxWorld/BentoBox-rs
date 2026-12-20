@@ -50,6 +50,10 @@ impl Default for Config {
                 nether_water_block: "WATER".into(),
                 end_sea_height: 54,
                 end_water_block: "WATER".into(),
+                default_biome: "minecraft:sulfur_caves".into(),
+                default_nether_biome: "minecraft:nether_wastes".into(),
+                default_end_biome: "minecraft:the_end".into(),
+                sulfur_vent_chance: 10,
                 ..Default::default()
             },
         }
