@@ -489,20 +489,21 @@ impl Bot {
     pub async fn container_at(&self, pos: BlockPos) -> Vec<Item> {
         // More than one try: a busy server can be slow to open it, or close it again
         // before it has been read.
-        for attempt in 1..=4 {
-            let handle = match self.client.open_container_at(pos).await {
-                Ok(handle) => handle,
-                Err(why) => {
-                    println!("  [{}] attempt {attempt}: the container at {pos:?} did not open: {why}", self.name);
+        for attempt in 1..=6 {
+            // The library takes any news of an inventory for the container having opened, so
+            // what it returns can be the one before. What counts is which is open in the end.
+            let opening = self.client.open_container_at(pos).await;
+            pause(400 * attempt).await;
+            let handle = self.client.get_container().expect("the bot's inventory");
+            let slots = match handle.contents() {
+                Ok(slots) if handle.id() != 0 => slots,
+                _ => {
+                    println!("  [{}] attempt {attempt}: the container at {pos:?} is not open", self.name);
+                    drop(opening);
+                    handle.send_close();
                     pause(700).await;
                     continue;
                 }
-            };
-            pause(400).await;
-            let Ok(slots) = handle.contents() else {
-                println!("  [{}] attempt {attempt}: the container at {pos:?} closed again", self.name);
-                pause(700).await;
-                continue;
             };
             let mut items = Vec::new();
             for slot in slots.iter() {
@@ -516,7 +517,7 @@ impl Bot {
                     styled: format!("{:?} {:?}", data.get_component::<CustomName>(), data.get_component::<Enchantments>()),
                 });
             }
-            handle.close();
+            handle.send_close();
             pause(300).await;
             return items;
         }
