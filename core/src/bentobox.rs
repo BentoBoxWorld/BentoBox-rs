@@ -24,6 +24,8 @@ pub struct BentoBox<G: GameMode> {
     pub(crate) clipboards: Mutex<HashMap<PlayerId, crate::blueprint_admin::Clipboard>>,
     /// Players whose island command is still in progress.
     pub(crate) busy: Mutex<HashSet<PlayerId>>,
+    /// Visitors held at the bottom of the world until they are taken back.
+    pub(crate) caught: Mutex<HashSet<PlayerId>>,
     /// When each player last had the respawn commands run for them.
     pub(crate) respawned: Mutex<HashMap<PlayerId, u64>>,
     /// Command cool downs still running. See [`crate::cooldowns`].
@@ -148,6 +150,7 @@ impl<G: GameMode> BentoBox<G> {
             addons,
             locales: crate::locale::LiveLocales::new(locales),
             busy: Mutex::new(HashSet::new()),
+            caught: Default::default(),
             respawned: Default::default(),
             cooldowns: Default::default(),
             waiting: Default::default(),

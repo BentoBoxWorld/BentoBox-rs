@@ -9,6 +9,10 @@ use crate::platform::{Platform, PlayerHandle, WorldAccess};
 use crate::player_state::{FIRST_ARMOR_SLOT, Items, PlayerState, StateParts};
 use crate::{BentoBox, BlockPos, GameMode, PlayerId};
 
+/// How long a visitor caught at the bottom of the world is held before being taken back:
+/// longer than other players' games take to finish moving them.
+const HOLD_TICKS: u64 = 5;
+
 /// The kinds of damage visitors are safe from unless the config says otherwise, by the
 /// names of Bukkit's `DamageCause`.
 pub const INVINCIBLE_VISITORS: [&str; 24] = [
@@ -123,6 +127,44 @@ impl<G: GameMode> BentoBox<G> {
         let pvp = Flag::pvp_in(environment);
         let fighting = island.map_or_else(|| self.island_default(pvp) >= crate::flags::ON, |island| self.setting_on(&island, pvp));
         !fighting && self.invincible_visitors().iter().any(|spared| spared == cause)
+    }
+
+    /// Catches a visitor safe from the void as they leave the bottom of the world: they are
+    /// to be held there, and are taken back a few ticks later. Returns whether to hold them.
+    ///
+    /// Not at once: other players' games are still moving the falling body along its last
+    /// steps for a few ticks, and would carry it back down after the teleport, leaving only
+    /// its name to be seen through the floor.
+    pub fn catch_at_bottom<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player) -> bool {
+        let id = player.id();
+        if self.busy.lock().unwrap().contains(&id) || self.caught.lock().unwrap().contains(&id) {
+            return true;
+        }
+        let world = player.world();
+        let somewhere = self.island_at(&world, block_at(player.position())).is_some() || self.island_of(&id).is_some();
+        if self.game_mode.settings().environment_of(&world).is_none() || !somewhere {
+            return false;
+        }
+        self.caught.lock().unwrap().insert(id.clone());
+        let this = self.clone();
+        platform.run_later(
+            HOLD_TICKS,
+            Box::new(move |platform: P| {
+                Box::pin(async move {
+                    if let Some(player) = platform.player(&id) {
+                        this.save_from_void(&platform, &player);
+                    }
+                    this.caught.lock().unwrap().remove(&id);
+                })
+            }),
+        );
+        true
+    }
+
+    /// Whether a visitor is being held at the bottom of the world: every step they take
+    /// is to be refused until they are taken back.
+    pub fn is_caught(&self, player: &PlayerId) -> bool {
+        self.caught.lock().unwrap().contains(player)
     }
 
     /// Takes a visitor who fell into the void back to the island they fell from, or home if

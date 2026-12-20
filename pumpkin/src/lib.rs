@@ -2787,9 +2787,12 @@ impl<G: GameMode> EventHandler<PlayerMoveEvent> for Protection<G> {
         if data.cancelled {
             return;
         }
+        if self.bentobox.is_caught(&PlayerId(data.player.get_id().to_string())) {
+            let _ = event.update(|e| e.cancelled = true);
+            return;
+        }
         // A visitor safe from the void is caught as they leave the bottom of the world, not
-        // when the void starts to hurt far below it. Brought back from there, other players
-        // could see only their name. Held at the bottom until the teleport comes.
+        // when the void starts to hurt far below it, and held there until taken back.
         let bottom = data.player.get_world().get_min_y();
         if to.y < bottom && from.y >= bottom {
             let world = data.player.get_world().get_name();
@@ -2797,7 +2800,7 @@ impl<G: GameMode> EventHandler<PlayerMoveEvent> for Protection<G> {
             let at = data.to_position;
             if self.bentobox.game_mode.settings().has_world(&world) && self.bentobox.visitor_is_spared(&world, [at.0, at.1, at.2], &id, "VOID") {
                 let platform = PumpkinPlatform { server };
-                if platform.player(&id).is_some_and(|player| self.bentobox.save_from_void(&platform, &player)) {
+                if platform.player(&id).is_some_and(|player| self.bentobox.catch_at_bottom(&platform, &player)) {
                     let _ = event.update(|e| e.cancelled = true);
                 }
                 return;
