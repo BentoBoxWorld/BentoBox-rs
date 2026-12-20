@@ -3323,6 +3323,12 @@ fn container_at(world: &World, pos: HostPos) -> Option<pumpkin_plugin_api::host:
         BlockEntityType::HopperBlockEntity(hopper) => hopper.get_container(),
         BlockEntityType::DispenserBlockEntity(dispenser) => dispenser.get_container(),
         BlockEntityType::DropperBlockEntity(dropper) => dropper.get_container(),
+        BlockEntityType::CrafterBlockEntity(crafter) => crafter.get_container(),
+        BlockEntityType::BlastingFurnaceBlockEntity(furnace) => furnace.get_container(),
+        BlockEntityType::SmokerBlockEntity(smoker) => smoker.get_container(),
+        BlockEntityType::BrewingStandBlockEntity(stand) => stand.get_container(),
+        BlockEntityType::ChiseledBookshelfBlockEntity(shelf) => shelf.get_container(),
+        BlockEntityType::ShelfBlockEntity(shelf) => shelf.get_container(),
         _ => return None,
     };
     Some(container.get_inventory())
@@ -3674,8 +3680,24 @@ async fn block_contents(world: &World, pos: HostPos) -> bentobox_core::BlockCont
     contents
 }
 
+/// Puts an item in the decorated pot at `pos`. The server offers a pot's item only in its
+/// saved data, where its sherds are too, so those are kept.
+async fn fill_pot(world: &World, pos: HostPos, items: &[ChestItem]) {
+    let Some(item) = items.first() else { return };
+    let Ok(Some(tree)) = item_stack(item).to_nbt().await else { return };
+    let mut pot = world.get_block_entity_nbt(pos).and_then(|bytes| nbt_value(&bytes)).unwrap_or_else(|| serde_json::json!({}));
+    pot["id"] = "minecraft:decorated_pot".into();
+    pot["item"] = tree_json(&tree, tree.root);
+    if let Err(e) = world.set_block_entity_nbt(pos, &nbt_bytes(&pot)) {
+        warn!("could not put an item in the pot at {},{},{}: {e}", pos.x, pos.y, pos.z);
+    }
+}
+
 /// Puts items in the container block at `pos`, if there is one.
 async fn fill_container(world: &World, pos: HostPos, items: &[ChestItem]) {
+    if world.get_block(pos).name.ends_with("decorated_pot") {
+        return fill_pot(world, pos, items).await;
+    }
     let Some(inventory) = container_at(world, pos) else {
         warn!("no container at {},{},{} to fill", pos.x, pos.y, pos.z);
         return;

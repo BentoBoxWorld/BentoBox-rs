@@ -49,6 +49,7 @@ scenarios!(
     flags_guard_things_fire_and_blasts,
     visitors_come_and_go_unharmed,
     leavers_lose_their_things_and_some_commands_are_banned,
+    an_island_comes_with_its_crafter_and_pot_filled,
 );
 
 /// A new island for the bot, standing on it.
@@ -1440,4 +1441,38 @@ async fn leavers_lose_their_things_and_some_commands_are_banned() {
     owner.expect_chat("ENABLED").await;
     owner.leave();
     friend.leave();
+}
+
+async fn an_island_comes_with_its_crafter_and_pot_filled() {
+    let bot = Bot::join("Cherry").await;
+    bot.command("ai");
+    bot.panel("Pick").await.click("Cherry Grove Sanctuary");
+    bot.expect_chat("Your island is ready").await;
+    bot.pause(4000).await;
+    // The hidden room has one crafter, and a pot beside it with an emerald.
+    let at = bot.position();
+    let (x, y, z) = (at.x.floor() as i32, at.y.floor() as i32, at.z.floor() as i32);
+    let mut crafter = None;
+    for dy in -16..=8 {
+        for dx in -20..=20 {
+            for dz in -20..=20 {
+                let pos = BlockPos::new(x + dx, y + dy, z + dz);
+                if bot.block_at(pos).contains("Crafter") {
+                    crafter = Some(pos);
+                }
+            }
+        }
+    }
+    let crafter = crafter.expect("the island has a crafter");
+    let pot = BlockPos::new(crafter.x - 2, crafter.y, crafter.z + 2);
+    assert!(bot.block_at(pot).contains("DecoratedPot"), "a pot beside it: {}", bot.block_at(pot));
+    for (pos, holds) in [(crafter, "golden_apple"), (pot, "emerald")] {
+        console(&format!("execute in minecraft:overworld run say look at {holds}"));
+        console(&format!("execute as Cherry at Cherry run data get block {} {} {}", pos.x, pos.y, pos.z));
+        bot.pause(1000).await;
+        let log = Bot::server_log();
+        let after = log.rsplit(&format!("look at {holds}")).next().unwrap_or_default();
+        assert!(after.contains(&format!("minecraft:{holds}")), "the block at {pos:?} holds {holds}: {after}");
+    }
+    bot.leave();
 }
