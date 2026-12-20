@@ -2285,6 +2285,13 @@ impl<G: GameMode> EventHandler<BlockPlaceEvent> for Protection<G> {
         let world = data.player.get_world().get_name();
         if !data.cancelled && self.refused(&data.player, &world, data.block_pos, Flag::PlaceBlocks).await {
             let _ = event.update(|e| e.cancelled = true);
+            // The player's game has already taken the block from their hand, and the server,
+            // which keeps it, does not say so. Sent again, it is back where they see it.
+            for hand in [Hand::Right, Hand::Left] {
+                if let Some(stack) = data.player.get_item_in_hand(hand) {
+                    data.player.set_item_in_hand(hand, Some(stack)).await;
+                }
+            }
         }
     }
 }
