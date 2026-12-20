@@ -363,9 +363,10 @@ impl Default for WorldSettings {
             flingback: 5.0,
             teleport_remove_mobs: false,
             remove_mobs_whitelist: ["enderman", "wither", "zombie_villager"].map(String::from).to_vec(),
-            flags: Default::default(),
-            default_island_flags: Default::default(),
-            default_island_settings: Default::default(),
+            flags: crate::flags::world_defaults(),
+            // Every flag is named, so that admins find them all in the file.
+            default_island_flags: crate::flags::protection_defaults(),
+            default_island_settings: crate::flags::setting_defaults(),
             hidden_flags: Vec::new(),
             visitor_banned_commands: ["spawner", "spawnmob"].map(String::from).to_vec(),
             falling_banned_commands: ["warp", "spawn"].map(String::from).to_vec(),

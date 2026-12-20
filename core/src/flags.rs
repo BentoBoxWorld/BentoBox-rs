@@ -56,6 +56,30 @@ pub const OFF: i32 = -1;
 pub const HIDDEN: [&str; 8] =
     ["TNT_DAMAGE", "BLOCK_EXPLODE_DAMAGE", "FIRE_BURNING", "FIRE_IGNITE", "FIRE_SPREAD", "LEAF_DECAY", "ENDERMAN_TELEPORT", "SHULKER_TELEPORT"];
 
+/// What a new world's config says of the world settings, and of the protection flags that
+/// let players do things outside islands.
+pub fn world_defaults() -> std::collections::BTreeMap<String, bool> {
+    // INVINCIBLE_VISITORS opens a panel and is neither on nor off.
+    let settings = Flag::ALL
+        .into_iter()
+        .filter(|flag| flag.kind() == FlagKind::WorldSetting && *flag != Flag::InvincibleVisitors)
+        .map(|flag| (flag, flag.default_rank() >= ON));
+    let outside = Flag::ALL.into_iter().filter(|flag| flag.kind() == FlagKind::Protection && flag.allowed_outside_islands()).map(|flag| (flag, true));
+    settings.chain(outside).map(|(flag, on)| (flag.id().to_string(), on)).collect()
+}
+
+/// What a new world's config says of the rank each protection flag asks for.
+pub fn protection_defaults() -> std::collections::BTreeMap<String, i32> {
+    let flags = Flag::ALL.into_iter().filter(|flag| flag.kind() == FlagKind::Protection);
+    flags.map(|flag| (flag.id().to_string(), flag.default_rank())).collect()
+}
+
+/// What a new world's config says of the settings of islands.
+pub fn setting_defaults() -> std::collections::BTreeMap<String, bool> {
+    let flags = Flag::ALL.into_iter().filter(|flag| flag.kind() == FlagKind::Setting);
+    flags.map(|flag| (flag.id().to_string(), flag.default_rank() >= ON)).collect()
+}
+
 /// The mobs that are monsters.
 pub const MONSTERS: &[&str] = &[
     "blaze",

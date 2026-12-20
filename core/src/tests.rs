@@ -2575,3 +2575,21 @@ fn players_are_put_somewhere_safe_if_their_home_is_not() {
     assert_eq!(go([40.2, 121.0, 40.2]), [40.5, 121.0, 40.5]);
     assert_eq!(world.get_block(BlockPos::new(40, 120, 40)), "minecraft:cobblestone");
 }
+
+#[test]
+fn a_new_config_names_every_flag_with_its_default() {
+    let settings = WorldSettings::default();
+    for flag in Flag::ALL {
+        let (id, default) = (flag.id(), flag.default_rank());
+        match flag.kind() {
+            crate::flags::FlagKind::Protection => {
+                assert_eq!(settings.default_island_flags.get(id), Some(&default), "{id}");
+                assert_eq!(settings.flags.contains_key(id), flag.allowed_outside_islands(), "{id}");
+            }
+            crate::flags::FlagKind::Setting => assert_eq!(settings.default_island_settings.get(id), Some(&(default >= flags::ON)), "{id}"),
+            // This one opens a panel.
+            _ if flag == Flag::InvincibleVisitors => assert_eq!(settings.flags.get(id), None),
+            crate::flags::FlagKind::WorldSetting => assert_eq!(settings.flags.get(id), Some(&(default >= flags::ON)), "{id}"),
+        }
+    }
+}

@@ -94,6 +94,7 @@ impl Default for Config {
                 name_uniqueness: false,
                 default_game_mode: "SURVIVAL".into(),
                 hidden_flags: bentobox_core::flags::HIDDEN.map(String::from).to_vec(),
+                flags: bentobox_core::flags::world_defaults().into_iter().map(|(id, on)| (id.clone(), on && id != "OBSIDIAN_SCOOPING")).collect(),
                 ..Default::default()
             },
         }

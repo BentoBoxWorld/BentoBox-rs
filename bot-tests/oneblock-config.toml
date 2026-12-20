@@ -16,3 +16,5 @@ TNT_DAMAGE = false
 
 [world.flags]
 VISITOR_KEEP_INVENTORY = true
+# Off in OneBlock unless an admin turns it on.
+OBSIDIAN_SCOOPING = true

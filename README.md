@@ -61,7 +61,8 @@ roadmap for what is still to come.
 - A player who arrives in a game world from a world with other weather is shown the
   right weather. The server does not tell them, so the world's weather is flipped for
   three ticks and put back; players already there see the rain thin for a moment.
-- Obsidian scooping (the `OBSIDIAN_SCOOPING` world setting, on by default): a survival
+- Obsidian scooping (the `OBSIDIAN_SCOOPING` world setting, on by default except in
+  OneBlock, as in Java): a survival
   player who turned their lava into obsidian clicks it with an empty bucket, on their own
   island, and gets a bucket of lava back. Not if there is more obsidian within
   `obsidian-scooping-radius` blocks (2), and once every `obsidian-scooping-cooldown`
