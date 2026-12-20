@@ -1325,7 +1325,7 @@ mod tests {
     fn loaded(test: &str) -> (Arc<BentoBox<OneBlock>>, FakePlatform, FakePlayer, Island) {
         // Loading writes the phase and locale files, so give it a folder to throw away.
         let data_dir = std::env::temp_dir().join(format!("bentobox-oneblock-test-{}-{test}", std::process::id()));
-        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() };
         let bentobox = Arc::new(BentoBox::<OneBlock>::load(&env).unwrap());
         let _ = std::fs::remove_dir_all(&data_dir);
         let platform = FakePlatform::with_world(FakeWorld::default());

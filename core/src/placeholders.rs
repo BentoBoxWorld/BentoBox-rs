@@ -350,7 +350,7 @@ mod tests {
 
     /// Alice with an island, standing on it, and Bob with the next one.
     fn two_islands() -> (Arc<BentoBox<Mode>>, FakePlatform, FakePlayer, FakePlayer) {
-        let env = Env { data_dir: "unused".into(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let env = Env { data_dir: "unused".into(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() };
         let bentobox = Arc::new(BentoBox::<Mode>::load(&env).unwrap());
         let platform = FakePlatform::with_world(FakeWorld::default());
         let (alice, bob) = (platform.join("alice"), platform.join("bob"));

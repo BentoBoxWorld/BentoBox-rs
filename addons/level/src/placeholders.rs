@@ -98,7 +98,7 @@ mod tests {
     #[test]
     fn level_adds_its_placeholders_to_the_frameworks() {
         let data_dir = std::env::temp_dir().join(format!("bentobox-level-test-{}-placeholders", std::process::id()));
-        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() };
         let bentobox = Arc::new(BentoBox::<Mode>::load(&env).unwrap());
         let _ = std::fs::remove_dir_all(&data_dir);
         let platform = FakePlatform::with_world(FakeWorld::default());

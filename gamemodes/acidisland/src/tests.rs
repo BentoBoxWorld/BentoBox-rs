@@ -34,7 +34,7 @@ fn setup(config: &str) -> Game {
         std::fs::create_dir_all(data_dir.join("acidisland")).unwrap();
         std::fs::write(data_dir.join("acidisland/config.toml"), config).unwrap();
     }
-    let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+    let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() };
     let bentobox = Arc::new(BentoBox::<AcidIsland>::load(&env).unwrap());
     let (world, nether) = (FakeWorld::default(), FakeWorld::default());
     let platform = FakePlatform::with_world(FakeWorld::default());
@@ -371,7 +371,7 @@ fn level_counts_what_is_under_the_sea_apart() {
     use bentobox_level::Level;
     let data_dir = std::env::temp_dir().join(format!("bentobox-acidisland-test-{}-level", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
-    let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+    let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() };
     let bentobox = Arc::new(BentoBox::<AcidIslandWith<(Level,)>>::load(&env).unwrap());
     let world = FakeWorld::default();
     let platform = FakePlatform::with_world(world.clone());

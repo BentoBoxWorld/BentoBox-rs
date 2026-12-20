@@ -167,7 +167,7 @@ impl<G: GameMode> BentoBox<G> {
         true
     }
 
-    async fn clicked<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player, panel: &Panel, id: &str, click: Click) {
+    pub(crate) async fn clicked<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player, panel: &Panel, id: &str, click: Click) {
         if panel.name == SETTINGS {
             self.settings_click(platform, player, panel, id, click).await;
         } else if panel.name == crate::visitors::VISITORS {

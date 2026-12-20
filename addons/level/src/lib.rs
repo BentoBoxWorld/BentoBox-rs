@@ -1,11 +1,13 @@
 //! Level: works out an island's level from the blocks on it, and ranks islands in a top
 //! ten. A port of Java BentoBox's Level addon, with its `config.yml`, `blockconfig.yml`,
-//! locale files and top ten panel.
+//! locale files and panels.
 //!
 //! An island is counted a few chunks at a time, over several ticks, one island after
 //! another. Other code asks for an island's level with `bentobox.request("level", island)`.
 
+mod panels;
 mod placeholders;
+mod values;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -16,10 +18,12 @@ use bentobox_core::items::pretty;
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
     Addon, BentoBox, BlockPos, Button, Click, CommandCall, CommandSpec, Completes, Env, Fail, GameMode, Island, Panel, Platform, PlayerHandle, PlayerId,
-    RangeChange, Reloadable, Root, WorldAccess,
+    RangeChange, Reloadable, Root, WorldAccess, WorldSettings,
 };
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
+pub use values::BlockValues;
+use values::{Counted, Points, Tally, total};
 
 pub mod formula;
 
@@ -158,69 +162,6 @@ fn grouped(number: i64) -> String {
     if number < 0 { format!("-{out}") } else { out }
 }
 
-/// `blockconfig.yml`: what each block is worth, by name without `minecraft:`.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct BlockValues {
-    pub values: HashMap<String, i64>,
-    /// The most of a block that counts.
-    pub limits: HashMap<String, u64>,
-}
-
-impl BlockValues {
-    fn parse(yaml: &str) -> Result<Self, String> {
-        let root: Value = serde_yaml_ng::from_str(yaml).map_err(|e| format!("blockconfig.yml: {e}"))?;
-        let mut values = Self::default();
-        let name = |key: &Value| key.as_str().map(|k| k.trim().to_ascii_lowercase().trim_start_matches("minecraft:").to_string());
-        if let Some(Value::Mapping(blocks)) = root.get("blocks") {
-            for (key, value) in blocks {
-                if let (Some(key), Some(value)) = (name(key), value.as_i64()) {
-                    values.values.insert(key, value);
-                }
-            }
-        }
-        if let Some(Value::Mapping(limits)) = root.get("limits") {
-            for (key, value) in limits {
-                if let (Some(key), Some(value)) = (name(key), value.as_u64()) {
-                    values.limits.insert(key, value);
-                }
-            }
-        }
-        Ok(values)
-    }
-
-    /// What a block is worth. `None` if it is not listed.
-    pub fn value(&self, block: &str) -> Option<i64> {
-        self.values.get(block.trim_start_matches("minecraft:")).copied()
-    }
-
-    /// The points for a count of each block, by block name.
-    pub fn points(&self, counts: &BTreeMap<String, u64>) -> i64 {
-        self.points_of(counts, |block, count| self.counted(block, 0, count).1)
-    }
-
-    /// How many of a block count towards the level, of those at or below sea level and of
-    /// the rest. A block's limit is used up by the ones under the sea first.
-    pub fn counted(&self, block: &str, underwater: u64, regular: u64) -> (u64, u64) {
-        match self.limits.get(block.trim_start_matches("minecraft:")) {
-            Some(limit) => {
-                let underwater = underwater.min(*limit);
-                (underwater, regular.min(limit - underwater))
-            }
-            None => (underwater, regular),
-        }
-    }
-
-    /// The points for the blocks in `counts`, with `counted` saying how many of each
-    /// count.
-    fn points_of(&self, counts: &BTreeMap<String, u64>, counted: impl Fn(&str, u64) -> u64) -> i64 {
-        let points = counts.iter().map(|(block, count)| {
-            let block = block.trim_start_matches("minecraft:");
-            self.values.get(block).copied().unwrap_or(0).saturating_mul(i64::try_from(counted(block, *count)).unwrap_or(i64::MAX))
-        });
-        points.fold(0i64, i64::saturating_add)
-    }
-}
-
 /// What is saved for an island, in Java's `IslandLevels` layout.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -280,9 +221,9 @@ struct Job {
     strips: VecDeque<((i32, i32), (i32, i32))>,
     /// Ticks spent waiting for the first of them to load.
     waited: u32,
-    counts: BTreeMap<String, u64>,
-    /// The blocks at or below sea level, which are not in `counts`.
-    underwater: BTreeMap<String, u64>,
+    /// What has been found so far in this world, and in those before it.
+    counted: Counted,
+    earlier: Vec<Counted>,
     /// When counting began, in milliseconds.
     started: Option<u64>,
 }
@@ -299,6 +240,8 @@ struct Outcome {
     anonymous: u64,
     /// Points gained since the island reached its level.
     points_from_current_level: i64,
+    /// What each block came to.
+    tally: Tally,
 }
 
 pub struct Level {
@@ -506,7 +449,9 @@ impl Level {
             value /= 1000.0;
             unit = u;
         }
-        format!("{value:.1}{unit}")
+        // As Java's `#.#`: no decimal where it is zero.
+        let value = format!("{value:.1}");
+        format!("{}{unit}", value.strip_suffix(".0").unwrap_or(&value))
     }
 
     fn save(&self, record: &IslandLevels) {
@@ -561,8 +506,8 @@ impl Level {
                 new_part: false,
                 strips: Self::strips_of(island),
                 waited: 0,
-                counts: BTreeMap::new(),
-                underwater: BTreeMap::new(),
+                counted: Counted::default(),
+                earlier: Vec::new(),
                 started: None,
             });
             queue.len()
@@ -603,8 +548,8 @@ impl Level {
             new_part: true,
             strips: Self::strips_of(island),
             waited: 0,
-            counts: BTreeMap::new(),
-            underwater: BTreeMap::new(),
+            counted: Counted::default(),
+            earlier: Vec::new(),
             started: None,
         });
         let mut running = self.running.lock().unwrap();
@@ -663,10 +608,10 @@ impl Level {
                             let under = below.remove(&block).unwrap_or(0).min(count);
                             let name = block.trim_start_matches("minecraft:");
                             if under > 0 {
-                                *job.underwater.entry(name.to_string()).or_default() += under;
+                                *job.counted.underwater.entry(name.to_string()).or_default() += under;
                             }
                             if count > under {
-                                *job.counts.entry(name.to_string()).or_default() += count - under;
+                                *job.counted.regular.entry(name.to_string()).or_default() += count - under;
                             }
                         }
                         world.release_chunks(min, max);
@@ -689,7 +634,8 @@ impl Level {
                 match job.more_worlds.pop_front() {
                     // On to the island's part in the next world.
                     Some(world) => {
-                        job.world = world;
+                        let world = std::mem::replace(&mut job.world, world);
+                        job.earlier.push(Counted { world, ..std::mem::take(&mut job.counted) });
                         job.strips = Self::strips_of(&job.island);
                         self.queue.lock().unwrap().push_front(job);
                     }
@@ -714,9 +660,10 @@ impl Level {
         }
         // Blocks under the sea are worth more or less than the rest; the fraction left
         // over is dropped, as in Java.
-        let under = self.values.points_of(&job.underwater, |block, count| self.values.counted(block, count, 0).0);
-        let regular = self.values.points_of(&job.counts, |block, count| self.values.counted(block, job.underwater.get(block).copied().unwrap_or(0), count).1);
-        let points = regular.saturating_add((under as f64 * self.config.underwater) as i64);
+        let mut found = job.earlier;
+        found.push(Counted { world: job.world, ..job.counted });
+        let tally = self.values.tally(&bentobox.game_mode.settings().world_name, &found);
+        let points = total(&tally.regular).saturating_add((total(&tally.underwater) as f64 * self.config.underwater) as i64);
         if job.new_part {
             // Only what the new part is made of was counted: it is added to what the
             // island started with, and the level is left for the next calculation.
@@ -738,8 +685,16 @@ impl Level {
             let mut levels = self.levels.lock().unwrap();
             let record = levels.entry(job.island.unique_id.clone()).or_insert_with(|| IslandLevels::new(&job.island.unique_id));
             record.unique_id = job.island.unique_id.clone();
-            record.md_count = job.counts;
-            record.uw_count = job.underwater;
+            record.md_count.clear();
+            record.uw_count.clear();
+            for part in found {
+                for (block, count) in part.regular {
+                    *record.md_count.entry(block).or_default() += count;
+                }
+                for (block, count) in part.underwater {
+                    *record.uw_count.entry(block).or_default() += count;
+                }
+            }
             record.total_points = points;
             if job.initial {
                 record.initial_count = Some(points);
@@ -769,12 +724,12 @@ impl Level {
         if job.initial {
             return;
         }
-        let outcome = Outcome { previous, handicap, deaths, anonymous, points_from_current_level };
+        let outcome = Outcome { previous, handicap, deaths, anonymous, points_from_current_level, tally };
         // The one who asked gets the progress too; the rest of the team just the level.
         let level = self.format(record.level);
         if job.asker.is_none() && self.config.log_report_to_console {
             // Asked for from the console: the whole count, as Java Level logs it.
-            for line in self.report(&bentobox.game_mode.settings().friendly_name, &job.island, &record, &outcome) {
+            for line in self.report(bentobox.game_mode.settings(), &job.island, &record, &outcome) {
                 platform.log(false, &line);
             }
         }
@@ -807,24 +762,28 @@ impl Level {
     }
 
     /// The lines of one part of the report: the blocks worth something, the most numerous
-    /// first, with what they came to. `counted` says how many of a block count.
-    fn report_blocks(&self, counts: &BTreeMap<String, u64>, counted: impl Fn(&str, u64) -> u64) -> Vec<String> {
-        let mut worth: Vec<(&str, u64, i64)> = Vec::new();
-        for (block, count) in counts {
-            let block = block.trim_start_matches("minecraft:");
-            if let Some(value) = self.values.value(block).filter(|value| *value != 0) {
-                worth.push((block, counted(block, *count), value));
+    /// first, with what they came to.
+    fn report_blocks(&self, main: &str, points: &Points) -> Vec<String> {
+        let mut worth: Vec<(&str, u64, i64, i64)> = Vec::new();
+        for (block, (count, points)) in points {
+            let value = self.values.value_in(main, main, block).unwrap_or(0);
+            if value != 0 || *points != 0 {
+                worth.push((block, *count, value, *points));
             }
         }
         worth.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-        let total: u64 = worth.iter().map(|(_, count, _)| count).sum();
+        let total: u64 = worth.iter().map(|(_, count, ..)| count).sum();
         let mut lines = Vec::new();
         let mut subtotal = 0i64;
-        for (block, count, value) in worth {
+        for (block, count, value, points) in worth {
             let count = i64::try_from(count).unwrap_or(i64::MAX);
-            let points = value.saturating_mul(count);
             subtotal = subtotal.saturating_add(points);
-            lines.push(format!("{}: {} blocks x {value} = {points}", pretty(block), grouped(count)));
+            if value.saturating_mul(count) == points {
+                lines.push(format!("{}: {} blocks x {value} = {points}", pretty(block), grouped(count)));
+            } else {
+                // Some of them are in a world with a value of its own, e.g. the nether.
+                lines.push(format!("{}: {} blocks = {points} (value varies by world)", pretty(block), grouped(count)));
+            }
         }
         lines.insert(0, grouped(i64::try_from(total).unwrap_or(i64::MAX)));
         lines.push(format!("Subtotal = {subtotal}"));
@@ -834,10 +793,10 @@ impl Level {
 
     /// What was counted on an island and what it came to, line by line, in the form of
     /// Java Level's console report.
-    fn report(&self, game_mode: &str, island: &Island, record: &IslandLevels, outcome: &Outcome) -> Vec<String> {
+    fn report(&self, settings: &WorldSettings, island: &Island, record: &IslandLevels, outcome: &Outcome) -> Vec<String> {
         let (center, cost) = (island.center, self.config.level_cost);
         let mut lines = vec![
-            format!("Level Log for island in {game_mode} at {},{},{}", center.x, center.y, center.z),
+            format!("Level Log for island in {} at {},{},{}", settings.friendly_name, center.x, center.y, center.z),
             format!("Island owner UUID = {}", island.owner.as_ref().map_or("none", |owner| owner.0.as_str())),
             format!("Total block value count = {}", grouped(record.total_points)),
             format!("Formula to calculate island level: {}", self.config.level_calc),
@@ -865,12 +824,12 @@ impl Level {
         if !record.uw_count.is_empty() {
             // Java prints the multiplier as a decimal, e.g. x2.0.
             lines.push(format!("Underwater block count (Multiplier = x{:?}) value", self.config.underwater));
-            let mut blocks = self.report_blocks(&record.uw_count, |block, count| self.values.counted(block, count, 0).0);
+            let mut blocks = self.report_blocks(&settings.world_name, &outcome.tally.underwater);
             lines.push(format!("Total number of underwater blocks = {}", blocks.remove(0)));
             lines.extend(blocks);
         }
         lines.push("Regular block count".to_string());
-        let mut blocks = self.report_blocks(&record.md_count, |block, count| self.values.counted(block, under(block), count).1);
+        let mut blocks = self.report_blocks(&settings.world_name, &outcome.tally.regular);
         lines.push(format!("Total number of blocks = {}", blocks.remove(0)));
         lines.extend(blocks);
 
@@ -879,10 +838,10 @@ impl Level {
         let names: std::collections::BTreeSet<&str> = record.md_count.keys().chain(record.uw_count.keys()).map(|block| block.as_str()).collect();
         for block in names {
             let block = block.trim_start_matches("minecraft:");
-            let Some(limit) = self.values.limits.get(block) else { continue };
+            let Some(limit) = self.values.limit(block) else { continue };
             let found = under(block) + record.md_count.get(block).copied().unwrap_or(0);
-            if found > *limit && self.values.value(block).is_some_and(|value| value != 0) {
-                over.push((block, found - limit, *limit));
+            if found > limit && self.values.value_in(&settings.world_name, &settings.world_name, block).is_some_and(|value| value != 0) {
+                over.push((block, found - limit, limit));
             }
         }
         let excess: u64 = over.iter().map(|(_, excess, _)| excess).sum();
@@ -965,13 +924,21 @@ impl Level {
             warnings.push(format!("config.yml: level-calc '{}': {e}; using '{}'", config.level_calc, formula::DEFAULT));
             config.level_calc = formula::DEFAULT.to_string();
         }
-        let values = match BlockValues::parse(&read("blockconfig.yml", BLOCK_CONFIG)) {
+        let yaml = read("blockconfig.yml", BLOCK_CONFIG);
+        let mut values = match BlockValues::parse(&yaml) {
             Ok(values) => values,
             Err(e) => {
                 warnings.push(format!("{e}; using the built-in block values"));
                 BlockValues::parse(BLOCK_CONFIG)?
             }
         };
+        // A file that could not be read is left for its owner to mend.
+        if let Some(yaml) = values.add_missing(&env.blocks, &yaml)
+            && env.data_dir.is_dir()
+            && let Err(e) = std::fs::write(dir.join("blockconfig.yml"), yaml)
+        {
+            warnings.push(format!("blockconfig.yml: the blocks it misses could not be added: {e}"));
+        }
         Ok((config, values, warnings))
     }
 }
@@ -1003,7 +970,8 @@ impl Addon for Level {
             Root::Player => vec![
                 CommandSpec::addon("level", "island.level", false, "Level:level", "island.level").completing(&[Completes::Players]),
                 CommandSpec::addon("top", "island.top", true, "Level:top", "island.top"),
-                CommandSpec::addon("value", "island.value", true, "Level:value", "level.commands.value"),
+                CommandSpec::addon("value", "island.value", true, "Level:value", "level.commands.value").completing(&[Completes::GameMode]),
+                CommandSpec::addon("detail", "island.detail", true, "Level:detail", "island.detail"),
             ],
             Root::Admin => vec![
                 CommandSpec::addon("level", "admin.level", false, "Level:admin-level", "admin.level").completing(&[Completes::Players]).with(vec![
@@ -1075,26 +1043,48 @@ impl Addon for Level {
                 }
                 Ok(())
             }
-            // What a block is worth: the one named, or the one in the player's hand.
-            ("value", [] | [_]) => {
-                let hand = bentobox.tr(&call.user.locale(), "island.donate.hand.keyword", &[]);
-                let named = call.args.first().filter(|name| !name.eq_ignore_ascii_case(bentobox_core::text::to_plain(&hand).trim()));
-                let block = match named {
-                    Some(name) => name.to_ascii_lowercase(),
-                    None => call.user.held_item().await.ok_or_else(|| Fail::key("level.conversations.empty-hand", &[]))?,
-                };
-                let block = block.trim_start_matches("minecraft:").to_string();
-                match self.values.value(&block).filter(|value| *value != 0) {
-                    Some(value) => {
-                        tell("level.conversations.value", &[("material", &block), ("value", &value.to_string())]);
-                        if let Some(limit) = self.values.limits.get(&block) {
-                            tell("level.conversations.you-can-place", &[("number", &limit.to_string())]);
-                        }
-                    }
-                    None => tell("level.conversations.no-value", &[]),
+            ("value", []) => {
+                if let Some(player) = call.platform.player(&call.user.id()) {
+                    self.open_values(bentobox, call.platform, &player, "").await;
                 }
                 Ok(())
             }
+            // What a block is worth: the one named, or the one in the player's hand.
+            ("value", [named]) => {
+                let hand = bentobox.tr(&call.user.locale(), "island.donate.hand.keyword", &[]);
+                let in_hand = named.eq_ignore_ascii_case("hand") || named.eq_ignore_ascii_case(bentobox_core::text::to_plain(&hand).trim());
+                let block = if in_hand {
+                    call.user.held_item().await.ok_or_else(|| Fail::key("level.conversations.empty-hand", &[]))?
+                } else {
+                    named.to_ascii_lowercase()
+                };
+                let block = block.trim_start_matches("minecraft:");
+                let main = &bentobox.game_mode.settings().world_name;
+                let Some(value) = self.values.value_in(main, main, block) else {
+                    // Blocks without an item all have a value, so this is an item or nothing.
+                    if !call.platform.item_exists(&format!("minecraft:{block}")).await {
+                        return Err(Fail::key("level.conversations.unknown-item", &[("material", named)]));
+                    }
+                    return Err(Fail::key("level.conversations.no-value", &[]));
+                };
+                let name = pretty(block);
+                tell("level.conversations.value", &[("material", &name), ("value", &value.to_string())]);
+                if self.config.underwater != 1.0 {
+                    let below = (value as f64 * self.config.underwater).to_string();
+                    tell("level.conversations.value-underwater", &[("material", &name), ("value", &below)]);
+                }
+                let record = bentobox.own_island(&call.user.id()).ok().and_then(|island| self.record(&island.unique_id)).unwrap_or_default();
+                let count = record.md_count.get(block).unwrap_or(&0) + record.uw_count.get(block).unwrap_or(&0);
+                tell("level.conversations.you-have", &[("number", &count.to_string())]);
+                if let Some(limit) = self.values.limit(block) {
+                    tell("level.conversations.you-can-place", &[("number", &limit.to_string())]);
+                }
+                Ok(())
+            }
+            ("detail", []) => match call.platform.player(&call.user.id()) {
+                Some(player) => self.open_detail(bentobox, call.platform, &player, "").await,
+                None => Ok(()),
+            },
             // An admin counts a player's island and is told the answer.
             ("admin-level", [player]) => {
                 let island = bentobox.island_of_named(player)?;
@@ -1183,13 +1173,25 @@ impl Addon for Level {
         }
     }
 
+    fn complete<G: GameMode>(&self, bentobox: &BentoBox<G>, name: &str, index: usize) -> Vec<String> {
+        if (name, index) != ("value", 0) {
+            return Vec::new();
+        }
+        let hand = bentobox.tr(bentobox_core::locale::DEFAULT_LANGUAGE, "island.donate.hand.keyword", &[]);
+        std::iter::once(bentobox_core::text::to_plain(&hand).trim().to_string()).chain(self.values.known.iter().cloned()).collect()
+    }
+
     fn locales(&self) -> Vec<(&'static str, &'static str)> {
         let files = LOCALES.files().filter(|f| f.path().extension().is_some_and(|e| e == "yml"));
         files.filter_map(|f| Some((f.path().file_stem()?.to_str()?, f.contents_utf8()?))).collect()
     }
 
     fn panels(&self) -> Vec<(&'static str, &'static str)> {
-        vec![("top_panel", include_str!("../panels/top_panel.yml"))]
+        vec![
+            ("top_panel", include_str!("../panels/top_panel.yml")),
+            ("value_panel", include_str!("../panels/value_panel.yml")),
+            ("detail_panel", include_str!("../panels/detail_panel.yml")),
+        ]
     }
 
     fn load_warnings(&self) -> Vec<String> {
@@ -1201,10 +1203,13 @@ impl Addon for Level {
         bentobox: &Arc<BentoBox<G>>,
         platform: &P,
         player: &P::Player,
-        _panel: &Panel,
+        panel: &Panel,
         id: &str,
         click: Click,
     ) {
+        if self.blocks_panel_click(bentobox, platform, player, panel, id, click).await {
+            return;
+        }
         // The top ten's heads: the Warps addon's warp command does the work.
         if let (Some(owner), Click::Left) = (id.strip_prefix("warp:"), click) {
             platform.close_panel(player).await;
@@ -1303,7 +1308,7 @@ mod tests {
     /// OneBlock with Level on a fake server, and a player with a new island.
     fn loaded(test: &str) -> (Arc<BentoBox<Mode>>, FakePlatform, FakePlayer, Island) {
         let data_dir = std::env::temp_dir().join(format!("bentobox-level-test-{}-{test}", std::process::id()));
-        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() };
         let bentobox = Arc::new(BentoBox::<Mode>::load(&env).unwrap());
         let _ = std::fs::remove_dir_all(&data_dir);
         let platform = FakePlatform::with_world(FakeWorld::default());
@@ -1334,7 +1339,7 @@ mod tests {
         type Sky = BSkyBlockWith<(Level,)>;
         const NETHER: &str = "bskyblock_world_nether";
         let data_dir = std::env::temp_dir().join(format!("bentobox-level-test-{}-nether", std::process::id()));
-        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() };
         let bentobox = Arc::new(BentoBox::<Sky>::load(&env).unwrap());
         let _ = std::fs::remove_dir_all(&data_dir);
         let nether = FakeWorld::default();
@@ -1375,22 +1380,15 @@ mod tests {
     #[test]
     fn shipped_files_parse() {
         let values = BlockValues::parse(BLOCK_CONFIG).unwrap();
-        assert_eq!(values.value("minecraft:diamond_block"), Some(300));
-        assert_eq!(values.value("grass_block"), Some(4));
-        assert_eq!(values.limits.get("cobblestone"), Some(&10000));
+        assert_eq!(values.value_in("w", "w", "minecraft:diamond_block"), Some(300));
+        assert_eq!(values.value_in("w", "w", "grass_block"), Some(4));
+        assert_eq!(values.limit("cobblestone"), Some(10000));
+        assert_eq!(values.value_in("caveblock-world_nether", "caveblock-world", "netherrack"), Some(0));
+        assert!(values.is_hidden("minecraft:bedrock"));
         assert_eq!(Config::parse(CONFIG).unwrap(), Config::default());
         let config = Config::parse("levelcost: 50\nlevelwait: 5\nshorthand: true\nzero-new-island-levels: false\ndisabled-game-modes: [OneBlock]").unwrap();
         assert_eq!((config.level_cost, config.level_wait, config.shorthand, config.zero_new_island_levels), (50, 5, true, false));
         assert_eq!(config.disabled_game_modes, vec!["OneBlock"]);
-    }
-
-    #[test]
-    fn points_respect_limits_and_unlisted_blocks() {
-        let values =
-            BlockValues { values: [("gold_block".to_string(), 150), ("netherrack".to_string(), 1)].into(), limits: [("netherrack".to_string(), 10)].into() };
-        let counts: BTreeMap<String, u64> =
-            [("minecraft:gold_block".to_string(), 2), ("minecraft:netherrack".to_string(), 500), ("minecraft:mystery".to_string(), 9)].into();
-        assert_eq!(values.points(&counts), 310);
     }
 
     #[test]
@@ -1681,7 +1679,7 @@ mod tests {
         let data_dir = std::env::temp_dir().join(format!("bentobox-level-test-{}-badformula", std::process::id()));
         std::fs::create_dir_all(data_dir.join("level")).unwrap();
         std::fs::write(data_dir.join("level/config.yml"), "level-calc: blocks / (level_cost\nunderwater: 2.5\ndeathpenalty: 7\nsumteamdeaths: true\n").unwrap();
-        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() };
         let (config, _, warnings) = Level::read(&env).unwrap();
         let _ = std::fs::remove_dir_all(&data_dir);
         assert_eq!(config.level_calc, formula::DEFAULT);
@@ -1721,8 +1719,6 @@ mod tests {
         // A limit is used up under the sea first, and the rest is reported as left out.
         let mut values = level.values().clone();
         values.limits.insert("diamond_block".into(), 5);
-        assert_eq!(values.counted("minecraft:diamond_block", 4, 3), (4, 1));
-        assert_eq!(values.counted("diamond_block", 9, 3), (5, 0));
         level.values.set(values);
         run(&bentobox, &platform, &console(&platform), Root::Admin, &["level", "alice"]);
         let log = logged(&platform);
@@ -1845,18 +1841,138 @@ mod tests {
         assert_eq!(level.top(&*bentobox, 10).len(), 2);
     }
 
+    /// What the items of the panel a player looks at are called, as plain text.
+    fn shown(bentobox: &BentoBox<Mode>, player: &FakePlayer) -> Vec<String> {
+        let panel = bentobox.panel_of(&player.id()).expect("a panel");
+        panel.items.iter().map(|item| to_plain(&item.name)).filter(|name| !name.trim().is_empty()).collect()
+    }
+
+    /// The item of the open panel with this name.
+    fn item(bentobox: &BentoBox<Mode>, player: &FakePlayer, name: &str) -> bentobox_core::PanelItem {
+        let panel = bentobox.panel_of(&player.id()).expect("a panel");
+        let found = panel.items.iter().find(|item| to_plain(&item.name) == name).cloned();
+        found.unwrap_or_else(|| panic!("no {name} among {:?}", shown(bentobox, player)))
+    }
+
+    fn click(bentobox: &Arc<BentoBox<Mode>>, platform: &FakePlatform, player: &FakePlayer, name: &str, click: Click) {
+        bentobox.panel_click(platform, &player.id(), item(bentobox, player, name).slot, click);
+        platform.run_ticks();
+    }
+
     #[test]
     fn value_tells_what_a_block_is_worth() {
-        let (bentobox, platform, alice, _island) = loaded("value");
+        let (bentobox, platform, alice, island) = loaded("value");
+        build(&platform, &island, "minecraft:diamond_block", 3);
+        run(&bentobox, &platform, &alice, Root::Player, &["level"]);
         let heard = run(&bentobox, &platform, &alice, Root::Player, &["value", "diamond_block"]);
-        assert!(heard.contains("The value of 'diamond_block' is: 300"), "{heard}");
-        let heard = run(&bentobox, &platform, &alice, Root::Player, &["value"]);
+        assert!(heard.contains("The value of 'Diamond Block' is: 300") && heard.contains("You have 3 at last count."), "{heard}");
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["value", "cobblestone"]);
+        assert!(heard.contains("You can place up to 10000"), "{heard}");
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["value", "hand"]);
         assert!(heard.contains("There are no blocks in your hand"), "{heard}");
         *alice.held.borrow_mut() = Some("minecraft:gold_block".into());
         let heard = run(&bentobox, &platform, &alice, Root::Player, &["value", "hand"]);
-        assert!(heard.contains("The value of 'gold_block' is: 150"), "{heard}");
+        assert!(heard.contains("The value of 'Gold Block' is: 150"), "{heard}");
         let heard = run(&bentobox, &platform, &alice, Root::Player, &["value", "stick"]);
         assert!(heard.contains("That item has no value."), "{heard}");
+    }
+
+    #[test]
+    fn the_value_panel_is_sorted_searched_and_paged() {
+        let (bentobox, platform, alice, _) = loaded("valuepanel");
+        run(&bentobox, &platform, &alice, Root::Player, &["value"]);
+        let first = shown(&bentobox, &alice);
+        assert!(
+            first.contains(&"Acacia Button".to_string()) && !first.contains(&"Bedrock".to_string()) && !first.contains(&"Previous Page".to_string()),
+            "{first:?}"
+        );
+        click(&bentobox, &platform, &alice, "Next Page", Click::Left);
+        assert!(!shown(&bentobox, &alice).contains(&"Acacia Button".to_string()));
+        assert_eq!(item(&bentobox, &alice, "Next Page").count, 3);
+        click(&bentobox, &platform, &alice, "Previous Page", Click::Left);
+        assert_eq!(shown(&bentobox, &alice), first);
+        // By value, and the other way round: the dearest first.
+        click(&bentobox, &platform, &alice, "Sort by Value", Click::Left);
+        let sort = item(&bentobox, &alice, "Sort by Value");
+        assert!(sort.glow && sort.lore.iter().any(|line| line.contains("decreasing")) && !sort.lore.iter().any(|line| line.contains("increasing")), "{sort:?}");
+        click(&bentobox, &platform, &alice, "Sort by Value", Click::Left);
+        let level = bentobox.addon::<Level>().unwrap();
+        let dearest = level.values().listed().map(|block| level.values().values[block]).max().unwrap();
+        let lore = |name: &str| item(&bentobox, &alice, name).lore.iter().map(|line| to_plain(line)).collect::<Vec<_>>();
+        let top = shown(&bentobox, &alice)[3].clone();
+        assert!(lore(&top).contains(&format!("Block value: {dearest}")), "{top}: {:?}", lore(&top));
+        // The search is asked for in chat, and keeps the order.
+        click(&bentobox, &platform, &alice, "Search", Click::Left);
+        assert!(bentobox.chat(&platform, &alice.id(), "Diamond B"));
+        platform.run_ticks();
+        let found = shown(&bentobox, &alice);
+        assert_eq!(found, ["Sort by Name", "Search", "Sort by Value", "Diamond Block"]);
+        assert_eq!(lore("Diamond Block"), ["Block value: 300"], "no empty lines, and no id for a player who is not an op");
+        click(&bentobox, &platform, &alice, "Search", Click::Right);
+        assert!(shown(&bentobox, &alice).len() > 20);
+    }
+
+    #[test]
+    fn the_detail_panel_shows_the_blocks_of_the_island() {
+        let (bentobox, platform, alice, island) = loaded("detailpanel");
+        let level = bentobox.addon::<Level>().unwrap();
+        let sea = island.center.y - 30;
+        level.set_sea_height(sea);
+        let world = platform.world.as_ref().unwrap();
+        build(&platform, &island, "minecraft:diamond_block", 2);
+        build(&platform, &Island { center: BlockPos::new(island.center.x, island.center.y + 5, island.center.z), ..island.clone() }, "minecraft:dirt", 70);
+        for (x, block) in [(0, "minecraft:diamond_block"), (1, "minecraft:mystery"), (2, "minecraft:bedrock")] {
+            world.blocks.borrow_mut().insert(BlockPos::new(island.center.x + x, sea, island.center.z), block.into());
+        }
+        run(&bentobox, &platform, &alice, Root::Player, &["level"]);
+        run(&bentobox, &platform, &alice, Root::Player, &["detail"]);
+        let blocks = || shown(&bentobox, &alice).into_iter().filter(|name| name.contains(" x ")).collect::<Vec<_>>();
+        // The blocks with a value, from both sides of the sea's surface.
+        let all = blocks();
+        assert!(all.contains(&"3 x Diamond Block".into()) && all.contains(&"70 x Dirt".into()) && !all.iter().any(|name| name.contains("Mystery")), "{all:?}");
+        let diamonds = item(&bentobox, &alice, "3 x Diamond Block");
+        assert_eq!((diamonds.icon.as_str(), diamonds.count), ("minecraft:diamond_block", 3));
+        assert_eq!(diamonds.lore.iter().map(|line| to_plain(line)).collect::<Vec<_>>(), ["Number of blocks: 3", "Block value: 300", "Calculated value: 900"]);
+        assert!(!shown(&bentobox, &alice).iter().any(|name| name == "Spawners" || name == "Donated Blocks"));
+
+        click(&bentobox, &platform, &alice, "Blocks Under Sea level", Click::Left);
+        assert_eq!(blocks(), ["1 x Diamond Block", "1 x Mystery"], "bedrock is hidden");
+        click(&bentobox, &platform, &alice, "Blocks Above Sea Level", Click::Left);
+        assert!(blocks().contains(&"2 x Diamond Block".into()));
+        click(&bentobox, &platform, &alice, "All Blocks", Click::Left);
+        assert!(blocks().contains(&"1 x Mystery".into()));
+        // Up from names to values, and on to counts; down goes back.
+        click(&bentobox, &platform, &alice, "Sort by Name", Click::Left);
+        assert_eq!(blocks()[0], "3 x Diamond Block");
+        click(&bentobox, &platform, &alice, "Sort by Value", Click::Left);
+        assert_eq!(blocks()[0], "70 x Dirt");
+        click(&bentobox, &platform, &alice, "Sort by Count", Click::Right);
+        assert_eq!(blocks()[0], "3 x Diamond Block");
+    }
+
+    #[test]
+    fn detail_needs_an_island_that_was_counted() {
+        let (bentobox, platform, alice, island) = loaded("nodetail");
+        let bob = platform.join("bob");
+        let heard = run(&bentobox, &platform, &bob, Root::Player, &["detail"]);
+        assert!(heard.contains("island") && bentobox.panel_of(&bob.id()).is_none(), "{heard}");
+        bentobox.addon::<Level>().unwrap().levels.lock().unwrap().remove(&island.unique_id);
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["detail"]);
+        assert!(heard.contains("Run level to see the block report."), "{heard}");
+    }
+
+    #[test]
+    fn a_worlds_own_values_count_towards_the_level() {
+        let (bentobox, platform, alice, island) = loaded("worldvalues");
+        let level = bentobox.addon::<Level>().unwrap();
+        let mut values = level.values().clone();
+        values.worlds.insert(island.world.clone(), [("diamond_block".to_string(), 500)].into());
+        level.values.set(values);
+        build(&platform, &island, "minecraft:diamond_block", 2);
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["level"]);
+        assert!(heard.contains("Island level is 10"), "{heard}");
+        let heard = run(&bentobox, &platform, &alice, Root::Player, &["value", "diamond_block"]);
+        assert!(heard.contains("is: 500"), "{heard}");
     }
 
     #[test]

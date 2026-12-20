@@ -1196,7 +1196,7 @@ mod tests {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, text).unwrap();
         }
-        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() };
         let bentobox = Arc::new(BentoBox::<Mode>::load(&env).unwrap());
         let _ = std::fs::remove_dir_all(&data_dir);
         let platform = FakePlatform::with_world(FakeWorld::default());
@@ -1474,7 +1474,7 @@ mod tests {
         // Reloading finds a file that was added, and says which one is broken.
         let dir = std::env::temp_dir().join(format!("bentobox-challenges-files-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let env = Env { data_dir: dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let env = Env { data_dir: dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() };
         let bentobox = Arc::new(BentoBox::<Mode>::load(&env).unwrap());
         let platform = FakePlatform::with_world(FakeWorld::default());
         let admin = platform.join_admin("admin");

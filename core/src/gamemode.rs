@@ -442,6 +442,9 @@ pub struct Env {
     pub storage: Arc<dyn Storage>,
     /// The server's Minecraft version, e.g. `26.4`.
     pub minecraft_version: String,
+    /// The name of every block the server has but air, without `minecraft:`. Empty if
+    /// the platform cannot tell.
+    pub blocks: Arc<Vec<String>>,
 }
 
 /// One stack of items in a container.

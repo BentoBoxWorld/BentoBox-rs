@@ -12,7 +12,7 @@ const GAME: &str = "oneblock_world";
 fn env(test: &str) -> Env {
     let data_dir = std::env::temp_dir().join(format!("bentobox-invswitcher-test-{}-{test}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
-    Env { data_dir, storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() }
+    Env { data_dir, storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() }
 }
 
 /// Storage that can be made to fail, or to change something just after a write.

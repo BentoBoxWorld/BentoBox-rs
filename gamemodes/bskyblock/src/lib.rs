@@ -126,7 +126,7 @@ mod tests {
         change(&mut config);
         std::fs::create_dir_all(data_dir.join("bskyblock")).unwrap();
         std::fs::write(data_dir.join("bskyblock/config.toml"), toml::to_string(&config).unwrap()).unwrap();
-        let env = Env { data_dir, storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let env = Env { data_dir, storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() };
         let bentobox = Arc::new(BentoBox::<BSkyBlock>::load(&env).unwrap());
         let (world, nether) = (FakeWorld::default(), FakeWorld::default());
         let platform = FakePlatform::with_world(world.clone());
@@ -204,7 +204,7 @@ mod tests {
         let data_dir = std::env::temp_dir().join(format!("bentobox-bskyblock-test-{}-reload", std::process::id()));
         let _ = std::fs::remove_dir_all(&data_dir);
         std::fs::create_dir_all(&data_dir).unwrap();
-        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() };
         let bentobox = Arc::new(BentoBox::<BSkyBlock>::load(&env).unwrap());
         let platform = FakePlatform::with_world(FakeWorld::default());
         let admin = platform.join_admin("admin");
@@ -239,7 +239,7 @@ mod tests {
         let data_dir = std::env::temp_dir().join(format!("bentobox-bskyblock-test-{}-{test}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data_dir);
         std::fs::create_dir_all(&data_dir).unwrap();
-        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() };
         let bentobox = Arc::new(BentoBox::<BSkyBlock>::load(&env).unwrap());
         let world = FakeWorld::default();
         let platform = FakePlatform::with_world(world.clone());

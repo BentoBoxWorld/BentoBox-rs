@@ -283,7 +283,9 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
     std::fs::create_dir_all(&data_dir).map_err(|e| format!("cannot use the data folder ({e}). Approve the fs.write.data permission for bentobox."))?;
     let server = context.get_server();
     let storage = Arc::new(JsonFileStorage::new(database_of(&data_dir, G::NAME, game_modes)));
-    let env = Env { storage, data_dir, minecraft_version: server.get_minecraft_version() };
+    let blocks = pumpkin_plugin_api::world::get_all_block_names().into_iter().map(|name| name.trim_start_matches("minecraft:").to_string());
+    let blocks = Arc::new(blocks.filter(|name| name != "air" && !name.ends_with("_air")).collect());
+    let env = Env { storage, data_dir, minecraft_version: server.get_minecraft_version(), blocks };
     let bentobox = Arc::new(BentoBox::<G>::load(&env)?);
     let own_worlds: Vec<String> = bentobox.game_mode.settings().all_worlds();
     GAME_WORLDS.with(|worlds| worlds.borrow_mut().extend(own_worlds));
@@ -585,6 +587,11 @@ impl Platform for PumpkinPlatform {
         // What is written is JSON, which the command reads as it does its own notation.
         let command = format!("dialog show {} {shown}", player.player.get_name());
         self.server.execute_command(command, ServerCommandSender::Console).await;
+    }
+
+    async fn item_exists(&self, item: &str) -> bool {
+        // The server makes air of a name it does not know.
+        !pumpkin_plugin_api::ItemStack::new(item, 1).get_registry_key().await.ends_with("air")
     }
 
     async fn run_command(&self, by: Option<&PumpkinPlayer>, command: &str) -> bool {

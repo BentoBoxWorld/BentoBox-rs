@@ -565,6 +565,11 @@ pub trait Platform: Sized + 'static {
     /// Closes the menu a player has open.
     async fn close_panel(&self, _player: &Self::Player) {}
 
+    /// Whether the game has an item of this name. True if the platform cannot tell.
+    async fn item_exists(&self, _item: &str) -> bool {
+        true
+    }
+
     /// Milliseconds since the Unix epoch.
     fn now_ms(&self) -> u64;
 

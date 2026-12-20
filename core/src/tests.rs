@@ -117,7 +117,7 @@ impl GameMode for TestMode {
 }
 
 fn env(storage: Arc<MemoryStorage>) -> Env {
-    Env { data_dir: "unused".into(), storage, minecraft_version: "26.4".into() }
+    Env { data_dir: "unused".into(), storage, minecraft_version: "26.4".into(), blocks: Default::default() }
 }
 
 #[test]
