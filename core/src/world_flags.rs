@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::addons::AddonSet;
 use crate::flags::{Flag, FlagKind, OFF, ON};
 use crate::gamemode::GameMode;
 use crate::island::Island;
@@ -43,6 +44,18 @@ impl<G: GameMode> BentoBox<G> {
         let mut flags = self.world_flags.write().unwrap();
         change(&mut flags);
         crate::storage::save(&*self.storage, TABLE, self.game_mode.name(), &*flags)
+    }
+
+    /// Every flag there is in this game mode: BentoBox's, the game mode's own and its
+    /// addons'.
+    pub fn flags(&self) -> Vec<Flag> {
+        let own = self.game_mode.flags().into_iter().chain(self.addons.flags());
+        Flag::ALL.into_iter().chain(own.filter(|own| own.is_for(self.game_mode.name())).map(Flag::Own)).collect()
+    }
+
+    /// The flag with this id, in any case.
+    pub fn flag(&self, id: &str) -> Option<Flag> {
+        self.flags().into_iter().find(|flag| flag.id().eq_ignore_ascii_case(id))
     }
 
     /// Whether a world setting is on, or a protection flag is allowed outside islands.

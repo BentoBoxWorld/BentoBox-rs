@@ -93,6 +93,12 @@ pub trait Addon: Send + Sync + Sized + 'static {
     ) {
     }
 
+    /// The flags the addon brings, which are then in the settings panel, the config and the admin
+    /// commands like BentoBox's own. Look at one with `Flag::Own(&THE_FLAG)`.
+    fn flags(&self) -> Vec<&'static crate::flags::OwnFlag> {
+        Vec::new()
+    }
+
     /// Permissions that are not a command's, as `(node, description, allowed by default)`.
     /// The node is written like a command's: `island.addwarp`. One that is not allowed
     /// by default is for operators.
@@ -238,6 +244,7 @@ pub trait AddonSet: Send + Sync + Sized + 'static {
         id: &str,
         click: Click,
     ) -> bool;
+    fn flags(&self) -> Vec<&'static crate::flags::OwnFlag>;
     fn permissions(&self) -> Vec<(&'static str, &'static str, bool)>;
     async fn on_sign_change<G: GameMode, P: Platform>(
         &self,
@@ -367,6 +374,12 @@ macro_rules! addon_set {
                     return true;
                 })*
                 false
+            }
+
+            fn flags(&self) -> Vec<&'static crate::flags::OwnFlag> {
+                let mut all: Vec<&'static crate::flags::OwnFlag> = Vec::new();
+                $(all.extend(self.$index.flags());)*
+                all
             }
 
             fn permissions(&self) -> Vec<(&'static str, &'static str, bool)> {

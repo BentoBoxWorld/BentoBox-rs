@@ -555,6 +555,12 @@ pub trait GameMode: Send + Sync + Sized + 'static {
         IslandStatus::default()
     }
 
+    /// The flags of the game mode's own, which are then in the settings panel, the config and the admin
+    /// commands like BentoBox's own. Look at one with `Flag::Own(&THE_FLAG)`.
+    fn flags(&self) -> Vec<&'static crate::flags::OwnFlag> {
+        Vec::new()
+    }
+
     /// Permissions of the game mode's own that belong to no command, as `(node,
     /// description, allowed by default)`. The node is written like a command's:
     /// `mod.noburn`. One that is not allowed by default is for operators.

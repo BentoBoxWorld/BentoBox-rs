@@ -1829,12 +1829,7 @@ impl<G: GameMode> BentoBox<G> {
     fn admin_reset_flags<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let flag = match call.args {
             [] => None,
-            [flag] => Some(
-                crate::Flag::ALL
-                    .into_iter()
-                    .find(|f| f.id().eq_ignore_ascii_case(flag))
-                    .ok_or_else(|| Fail::key("commands.admin.settings.unknown-setting", &[]))?,
-            ),
+            [flag] => Some(self.flag(flag).ok_or_else(|| Fail::key("commands.admin.settings.unknown-setting", &[]))?),
             _ => return Err(Fail::Usage),
         };
         self.ask_confirmation(&call, Some("commands.admin.resetflags.confirm"))?;

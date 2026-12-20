@@ -3,6 +3,86 @@ use std::sync::Arc;
 use crate::testing::*;
 use crate::*;
 
+/// An addon that brings flags.
+struct FlagAddon;
+
+static PLACE_THING: OwnFlag = OwnFlag {
+    ranks: (RanksManager::MEMBER_RANK, RanksManager::OWNER_RANK),
+    ..OwnFlag::protection("PLACE_THING", "minecraft:oak_sign", RanksManager::MEMBER_RANK)
+};
+static THING_SOUNDS: OwnFlag = OwnFlag::setting("THING_SOUNDS", "minecraft:bell", true);
+static THINGS_ANYWHERE: OwnFlag = OwnFlag::world_setting("THINGS_ANYWHERE", "minecraft:grass_block", false);
+static NOT_HERE: OwnFlag = OwnFlag { game_modes: &["SomethingElse"], ..OwnFlag::setting("NOT_HERE", "minecraft:stone", true) };
+
+impl Addon for FlagAddon {
+    const NAME: &'static str = "Things";
+
+    fn load<G: GameMode>(_env: &Env, _game_mode: &G) -> Result<Self, String> {
+        Ok(Self)
+    }
+    fn flags(&self) -> Vec<&'static OwnFlag> {
+        vec![&PLACE_THING, &THING_SOUNDS, &THINGS_ANYWHERE, &NOT_HERE]
+    }
+    fn locales(&self) -> Vec<(&'static str, &'static str)> {
+        vec![(
+            "en-US",
+            "protection:\n  flags:\n    PLACE_THING:\n      name: Place things\n      description: Who may place things\n      hint: No placing things\n",
+        )]
+    }
+}
+
+/// [`TestMode`] with [`FlagAddon`].
+struct ModeWithAddon(WorldSettings);
+
+impl GameMode for ModeWithAddon {
+    type Addons = (FlagAddon,);
+
+    const NAME: &'static str = "Test";
+
+    fn settings(&self) -> &WorldSettings {
+        &self.0
+    }
+    fn load(_env: &Env) -> Result<Self, String> {
+        let default_island_flags = [("PLACE_THING".to_string(), RanksManager::OWNER_RANK)].into();
+        Ok(Self(WorldSettings { world_name: "test_world".into(), default_island_flags, ..Default::default() }))
+    }
+    async fn create_island<W: WorldAccess>(&self, world: &W, island: &Island) -> Result<(), PlatformError> {
+        world.set_block(island.center, "minecraft:bedrock").await
+    }
+}
+
+#[test]
+fn addons_bring_flags_that_work_like_the_others() {
+    let bb: Arc<BentoBox<ModeWithAddon>> = Arc::new(BentoBox::load(&env(Arc::new(MemoryStorage::default()))).unwrap());
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let alice = platform.join("alice");
+    run(&bb, &platform, &alice, &[]);
+    platform.run_ticks();
+    let island = || bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();
+
+    // Those for this game mode are found, in any case; those for others are not.
+    let place = bb.flag("place_thing").unwrap();
+    assert_eq!((place, place.kind(), place.rank_range()), (Flag::Own(&PLACE_THING), FlagKind::Protection, (500, 1000)));
+    assert!(bb.flag("NOT_HERE").is_none() && bb.flag("BREAK_BLOCKS").is_some());
+    // The config's value for new islands wins over the addon's.
+    assert_eq!(bb.flag_value(&island(), place), RanksManager::OWNER_RANK);
+    assert!(bb.setting_on(&island(), Flag::Own(&THING_SOUNDS)) && !bb.world_flag(Flag::Own(&THINGS_ANYWHERE)));
+    // It guards things, and refuses with the addon's own hint.
+    let c = island().center;
+    let refused = bb.check("test_world", c, &PlayerId("bob".into()), "en-US", false, place).unwrap_err();
+    assert!(text::to_plain(&refused).contains("No placing things"), "{refused}");
+    assert!(bb.check("test_world", c, &alice.id(), "en-US", false, place).is_ok());
+
+    // In the settings panel a click changes it, within the ranks it allows.
+    run(&bb, &platform, &alice, &["settings"]);
+    let shown = || platform.panels.borrow()[&alice.id()].clone();
+    let button = || shown().items.into_iter().find(|i| i.id == "PLACE_THING").unwrap();
+    assert_eq!((text::to_plain(&button().name), button().icon), ("Place things".to_string(), "minecraft:oak_sign".to_string()));
+    assert!(bb.panel_click(&platform, &alice.id(), button().slot, Click::Left));
+    platform.run_ticks();
+    assert_eq!(bb.flag_value(&island(), place), RanksManager::MEMBER_RANK, "round from the highest to the lowest it allows");
+}
+
 /// A game mode that puts one bedrock block at the island centre.
 struct TestMode(WorldSettings);
 
@@ -303,7 +383,7 @@ fn two_islands() -> (Arc<BentoBox<TestMode>>, FakePlatform, FakePlayer, FakePlay
 }
 
 /// Runs a player command and returns the last thing the player was told.
-fn run(bb: &Arc<BentoBox<TestMode>>, platform: &FakePlatform, player: &FakePlayer, args: &[&str]) -> String {
+fn run<G: GameMode>(bb: &Arc<BentoBox<G>>, platform: &FakePlatform, player: &FakePlayer, args: &[&str]) -> String {
     block_on(bb.command(platform, player, Root::Player, args));
     platform.run_ticks();
     player.last_message()
@@ -830,7 +910,7 @@ fn the_settings_panel_shows_each_flag_and_a_click_changes_its_rank() {
     assert_eq!((at(7).icon.as_str(), text::to_plain(&at(7).name), at(7).id.as_str()), ("minecraft:iron_ingot", "Basic Settings".to_string(), "mode"));
     assert!(text::to_plain(at(7).lore.last().unwrap()).contains("Click to switch to the Advanced Settings"), "{:?}", at(7).lore);
     // Basic mode shows the basic flags, on one page.
-    let listed = || shown().items.iter().filter(|i| i.slot >= 9 && Flag::by_id(&i.id).is_some()).count();
+    let listed = || shown().items.iter().filter(|i| i.slot >= 9 && bb.flag(&i.id).is_some()).count();
     let of_mode = |mode: Mode| Flag::ALL.iter().filter(|f| f.kind() == FlagKind::Protection && f.mode() <= mode).count();
     assert_eq!(listed(), of_mode(Mode::Basic));
     assert!([46, 52].iter().all(|slot| at(*slot).id.is_empty() && at(*slot).icon.ends_with("glass_pane")));
@@ -1159,7 +1239,7 @@ fn the_settings_panel_has_modes_tabs_and_settings() {
         assert!(bb.panel_click(&platform, &alice.id(), slot, click));
         platform.run_ticks();
     };
-    let listed = || shown().items.iter().filter(|i| i.slot >= 9 && Flag::by_id(&i.id).is_some()).count();
+    let listed = || shown().items.iter().filter(|i| i.slot >= 9 && bb.flag(&i.id).is_some()).count();
     let has = |id: &str| shown().items.iter().any(|i| i.id == id);
     let protection = |mode: Mode| Flag::ALL.iter().filter(|f| f.kind() == FlagKind::Protection && f.mode() <= mode).count();
 
