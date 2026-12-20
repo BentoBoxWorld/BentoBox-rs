@@ -324,6 +324,17 @@ impl Bot {
         println!("  [{}] mines {pos:?}", self.name);
         self.client.look_at(pos.center());
         tokio::time::timeout(Duration::from_secs(20), self.client.mine(pos)).await.unwrap_or_else(|_| panic!("{} could not mine {pos:?}", self.name));
+        // `mine` can be back before the bot has begun, so wait until it is really done.
+        pause(300).await;
+        let mut late = 0;
+        while self.client.is_mining() {
+            assert!(late < 200, "{} is still mining {pos:?}", self.name);
+            late += 1;
+            pause(100).await;
+        }
+        if late > 0 {
+            println!("  [{}] was still mining for {late} tenths of a second", self.name);
+        }
         pause(500).await;
     }
 
