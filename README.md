@@ -458,8 +458,10 @@ cd bot-tests
 - Scenarios are in `bot-tests/src/scenarios.rs`; what a bot can do is in `bot-tests/src/bot.rs`.
 - Besides commands, chat, panels and dialogs, a bot can be given items, place a block
   against a face, place a sign and write or rewrite it, read what the server sent for a
-  sign (text and colours), break blocks, hit a mob or a player, and say where it stands
-  and which way it looks. Scenarios can type into the server's console and read its log.
+  sign (text and colours), break blocks, hit a mob or a player, say where it stands and
+  which way it looks, turn to look at a point, open a chest and say what is in it, and
+  say what mobs it sees (baby or grown, name, and the data the server sent, such as a
+  sheep's colour). Scenarios can type into the server's console and read its log.
 - What the scenarios cover: a new island and its magic block; the settings panel, its
   tabs, hiding a flag as an admin and the world's settings; teams by dialog; visitors
   kept from breaking blocks and from hurting mobs; PVP and locked islands; level, top ten
@@ -468,6 +470,10 @@ cd bot-tests
   commands; player counts and the spawn island; a BSkyBlock island and its End; a reset
   refused by its cool down and a teleport that waits for the player to stand still; an
   AcidIsland island, its sea and the burn of its water.
+  refused by its cool down and a teleport that waits for the player to stand still; the
+  admin blueprint commands: a box with a chest, a coloured sign, a torch, a nether portal
+  and a named baby sheep copied and pasted, saved to a file, listed, loaded, made into an
+  island through a bundle, and deleted.
 - The bots' server reads `oneblock-config.toml` (no reset cool down, as a scenario resets
   an island it has just made) `bskyblock-config.toml` (a teleport delay of two seconds) and `acidisland-config.toml`
   (weaker acid, so that a bot lives to say it was burned).

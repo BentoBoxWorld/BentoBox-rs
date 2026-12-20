@@ -1314,7 +1314,7 @@ impl<G: GameMode> CommandHandler for CommandRunner<G> {
             })
             .collect();
         let words: Vec<&str> = self.path.iter().copied().chain(given.iter().flat_map(|w| w.split_whitespace())).collect();
-        let user = PumpkinUser { player: sender.as_player(), sender };
+        let user = PumpkinUser { player: sender.as_player(), handle: sender.as_player().map(|player| PumpkinPlayer { player }), sender };
         self.bentobox.command(&PumpkinPlatform { server }, &user, self.root, &words).await;
         Ok(1)
     }
@@ -1330,7 +1330,7 @@ struct Suggester<G: GameMode> {
 
 impl<G: GameMode> CommandSuggestionHandler for Suggester<G> {
     async fn suggest(&self, sender: CommandSender, server: Server, request: SuggestionRequest) -> CommandSuggestions {
-        let user = PumpkinUser { player: sender.as_player(), sender };
+        let user = PumpkinUser { player: sender.as_player(), handle: sender.as_player().map(|player| PumpkinPlayer { player }), sender };
         let platform = PumpkinPlatform { server };
         let options = self.bentobox.tab_complete(&platform, &user, self.root, &self.path, self.index, &request.remaining);
         CommandSuggestions {
@@ -1345,9 +1345,97 @@ impl<G: GameMode> CommandSuggestionHandler for Suggester<G> {
 struct PumpkinUser {
     sender: CommandSender,
     player: Option<Player>,
+    /// The same player as a [`PumpkinPlayer`], which answers for what only a player has.
+    handle: Option<PumpkinPlayer>,
 }
 
 impl PlayerHandle for PumpkinUser {
+    // What follows is the same for a player who typed a command as for any player; the
+    // console has none of it.
+    fn game_mode(&self) -> String {
+        self.handle.as_ref().map_or_else(|| "SURVIVAL".into(), PlayerHandle::game_mode)
+    }
+    fn is_dead(&self) -> bool {
+        self.handle.as_ref().is_some_and(PlayerHandle::is_dead)
+    }
+    fn is_op(&self) -> bool {
+        self.handle.as_ref().is_some_and(PlayerHandle::is_op)
+    }
+    fn send_action_bar(&self, message: &str) {
+        if let Some(player) = &self.handle {
+            player.send_action_bar(message);
+        }
+    }
+    fn show_title(&self, title: &str, subtitle: &str, stay: u32) {
+        if let Some(player) = &self.handle {
+            player.show_title(title, subtitle, stay);
+        }
+    }
+    async fn count_item(&self, item: &str) -> u32 {
+        match &self.handle {
+            Some(player) => player.count_item(item).await,
+            None => 0,
+        }
+    }
+    async fn take_item(&self, item: &str, count: u32) -> u32 {
+        match &self.handle {
+            Some(player) => player.take_item(item, count).await,
+            None => 0,
+        }
+    }
+    async fn give_item(&self, item: &ChestItem) {
+        if let Some(player) = &self.handle {
+            player.give_item(item).await;
+        }
+    }
+    fn experience(&self) -> i32 {
+        self.handle.as_ref().map_or(0, PlayerHandle::experience)
+    }
+    async fn add_experience(&self, points: i32) {
+        if let Some(player) = &self.handle {
+            player.add_experience(points).await;
+        }
+    }
+    fn statistic(&self, name: &str) -> Option<i64> {
+        self.handle.as_ref().and_then(|player| player.statistic(name))
+    }
+    fn looked_at_block(&self, reach: f64) -> Option<BlockPos> {
+        self.handle.as_ref().and_then(|player| player.looked_at_block(reach))
+    }
+    fn vehicle(&self) -> Option<String> {
+        self.handle.as_ref().and_then(PlayerHandle::vehicle)
+    }
+    async fn armor(&self) -> [Option<String>; 4] {
+        match &self.handle {
+            Some(player) => player.armor().await,
+            None => [None, None, None, None],
+        }
+    }
+    fn armor_points(&self) -> f64 {
+        self.handle.as_ref().map_or(0.0, PlayerHandle::armor_points)
+    }
+    async fn wear_armor(&self, amount: u32) {
+        if let Some(player) = &self.handle {
+            player.wear_armor(amount).await;
+        }
+    }
+    async fn hurt(&self, amount: f32) {
+        if let Some(player) = &self.handle {
+            player.hurt(amount).await;
+        }
+    }
+    fn health(&self) -> f32 {
+        self.handle.as_ref().map_or(20.0, PlayerHandle::health)
+    }
+    async fn add_effect(&self, effect: &str, seconds: u32, amplifier: u8) {
+        if let Some(player) = &self.handle {
+            player.add_effect(effect, seconds, amplifier).await;
+        }
+    }
+    fn has_effect(&self, effect: &str) -> bool {
+        self.handle.as_ref().is_some_and(|player| player.has_effect(effect))
+    }
+
     async fn set_game_mode(&self, mode: &str) {
         if let Some(player) = &self.player {
             player.set_gamemode(game_mode(mode)).await;
