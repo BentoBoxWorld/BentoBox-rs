@@ -56,6 +56,30 @@ pub const OFF: i32 = -1;
 pub const HIDDEN: [&str; 8] =
     ["TNT_DAMAGE", "BLOCK_EXPLODE_DAMAGE", "FIRE_BURNING", "FIRE_IGNITE", "FIRE_SPREAD", "LEAF_DECAY", "ENDERMAN_TELEPORT", "SHULKER_TELEPORT"];
 
+/// What a new world's config says of the world settings, and of the protection flags that
+/// let players do things outside islands.
+pub fn world_defaults() -> std::collections::BTreeMap<String, bool> {
+    // INVINCIBLE_VISITORS opens a panel and is neither on nor off.
+    let settings = Flag::ALL
+        .into_iter()
+        .filter(|flag| flag.kind() == FlagKind::WorldSetting && *flag != Flag::InvincibleVisitors)
+        .map(|flag| (flag, flag.default_rank() >= ON));
+    let outside = Flag::ALL.into_iter().filter(|flag| flag.kind() == FlagKind::Protection && flag.allowed_outside_islands()).map(|flag| (flag, true));
+    settings.chain(outside).map(|(flag, on)| (flag.id().to_string(), on)).collect()
+}
+
+/// What a new world's config says of the rank each protection flag asks for.
+pub fn protection_defaults() -> std::collections::BTreeMap<String, i32> {
+    let flags = Flag::ALL.into_iter().filter(|flag| flag.kind() == FlagKind::Protection);
+    flags.map(|flag| (flag.id().to_string(), flag.default_rank())).collect()
+}
+
+/// What a new world's config says of the settings of islands.
+pub fn setting_defaults() -> std::collections::BTreeMap<String, bool> {
+    let flags = Flag::ALL.into_iter().filter(|flag| flag.kind() == FlagKind::Setting);
+    flags.map(|flag| (flag.id().to_string(), flag.default_rank() >= ON)).collect()
+}
+
 /// The mobs that are monsters.
 pub const MONSTERS: &[&str] = &[
     "blaze",
@@ -565,7 +589,7 @@ impl Flag {
         Some(match name {
             "chest" | "trapped_chest" | "barrel" | "hopper" | "dispenser" | "dropper" | "decorated_pot" | "crafter" => Flag::Container,
             "chiseled_bookshelf" => Flag::Bookshelf,
-            "furnace" | "blast_furnace" | "smoker" => Flag::Furnace,
+            "furnace" | "blast_furnace" | "smoker" | "campfire" | "soul_campfire" => Flag::Furnace,
             "brewing_stand" => Flag::Brewing,
             "lever" => Flag::Lever,
             "beacon" => Flag::Beacon,
@@ -611,10 +635,27 @@ impl Flag {
             "armor_stand" | "end_crystal" | "item_frame" | "glow_item_frame" | "painting" | "firework_rocket" | "bone_meal" => &[Flag::PlaceBlocks],
             "ender_eye" if block == "end_portal_frame" => &[Flag::PlaceBlocks],
             "glowstone" if block == "respawn_anchor" => &[Flag::PlaceBlocks],
+            "wheat_seeds" | "beetroot_seeds" | "melon_seeds" | "pumpkin_seeds" | "torchflower_seeds" | "pitcher_pod" | "carrot" | "potato"
+                if block == "farmland" =>
+            {
+                &[Flag::PlaceBlocks]
+            }
+            "nether_wart" if block == "soul_sand" => &[Flag::PlaceBlocks],
+            "cocoa_beans" if block.contains("jungle") => &[Flag::PlaceBlocks],
+            _ if item.ends_with("bucket") && block.ends_with("cauldron") => &[Flag::Bucket],
+            "glass_bottle" | "potion" if block.ends_with("cauldron") => &[Flag::Brewing],
             _ if item.ends_with("minecart") && block.ends_with("rail") => &[Flag::PlaceBlocks],
             _ if item.ends_with("_boat") || item.ends_with("_raft") => &[Flag::PlaceBlocks],
             _ => &[],
         }
+    }
+
+    /// The flag that guards what an arrow stuck in this block does to it, if it does
+    /// anything: it holds down a wooden button.
+    pub fn for_arrow_in(block: &str) -> Option<Flag> {
+        let name = block.strip_prefix("minecraft:").unwrap_or(block);
+        let of_stone = matches!(name, "stone_button" | "polished_blackstone_button");
+        (name.ends_with("_button") && !of_stone).then_some(Flag::Button)
     }
 
     /// The flags that guard using (right-clicking) an entity, all of which must allow it.

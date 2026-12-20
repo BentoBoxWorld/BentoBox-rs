@@ -107,11 +107,15 @@ const FLAG_RANKS: [i32; 6] = [
 const ISLAND_TABS: [&str; 2] = ["PROTECTION", "SETTING"];
 const WORLD_TABS: [&str; 3] = ["WORLD_SETTING", "WORLD_DEFAULTS", "ISLAND_DEFAULTS"];
 
+/// What is allowed outside islands, for a player who has none to look at. Nothing on it
+/// can be changed.
+const OUTSIDE_TAB: &str = "WORLD_PROTECTION";
+
 /// True if the tab lists the flag.
 fn on_tab(tab: &str, flag: Flag) -> bool {
     let top_row = flag.mode() == Mode::TopRow;
     match (tab, flag.kind()) {
-        ("PROTECTION" | "WORLD_DEFAULTS", FlagKind::Protection) => !top_row,
+        ("PROTECTION" | "WORLD_DEFAULTS" | OUTSIDE_TAB, FlagKind::Protection) => !top_row,
         ("SETTING", FlagKind::Setting) | ("WORLD_SETTING", FlagKind::WorldSetting) => true,
         ("ISLAND_DEFAULTS", FlagKind::Protection | FlagKind::Setting) => !top_row,
         _ => false,
@@ -185,6 +189,12 @@ impl<G: GameMode> BentoBox<G> {
         self.open_panel(platform, player, panel).await;
     }
 
+    /// Shows a player what is allowed outside islands.
+    pub async fn open_outside_settings<P: Platform>(&self, platform: &P, player: &P::Player) {
+        let panel = self.settings_panel(&player.locale(), &player.id(), false, None, OUTSIDE_TAB, 0);
+        self.open_panel(platform, player, panel).await;
+    }
+
     /// Shows the world's settings to an admin: world settings, what is allowed outside
     /// islands, and the defaults for islands that have not chosen for themselves.
     pub async fn open_world_settings<P: Platform>(&self, platform: &P, player: &P::Player) {
@@ -200,7 +210,12 @@ impl<G: GameMode> BentoBox<G> {
     fn settings_panel(&self, language: &str, viewer: &PlayerId, admin: bool, island: Option<&Island>, tab: &str, page: usize) -> Panel {
         let world_name = &self.game_mode.settings().friendly_name;
         let tr = |key: &str, vars: &[(&str, &str)]| self.tr(language, key, vars);
-        let tabs: &[&str] = if island.is_some() { &ISLAND_TABS } else { &WORLD_TABS };
+        let outside = island.is_none() && tab == OUTSIDE_TAB;
+        let tabs: &[&str] = match island {
+            Some(_) => &ISLAND_TABS,
+            None if outside => &[OUTSIDE_TAB],
+            None => &WORLD_TABS,
+        };
         let tab = if tabs.contains(&tab) { tab } else { tabs[0] };
         let mode = self.settings_modes.lock().unwrap().get(viewer).copied().unwrap_or(Mode::Basic);
         // A flag about the nether or the end is for game modes with islands there.
@@ -210,20 +225,24 @@ impl<G: GameMode> BentoBox<G> {
         let name_of = |flag: Flag| tr(&format!("protection.flags.{}.name", flag.id()), &[]);
         let mut flags: Vec<(String, Flag)> = self.flags().into_iter().filter(|f| on_tab(tab, *f) && shown(*f)).map(|f| (name_of(f), f)).collect();
         flags.sort_by_key(|(name, _)| crate::text::to_plain(name).to_lowercase());
-        let flag_button = |name: &str, flag: Flag| self.flag_button(language, island, tab, name, flag);
-        let template = if island.is_some() { SETTINGS_TEMPLATE } else { ADMIN_SETTINGS_TEMPLATE };
+        let flag_button = |name: &str, flag: Flag| {
+            let button = self.flag_button(language, island, tab, name, flag);
+            if outside { button.id("") } else { button }
+        };
+        let template = if island.is_some() || outside { SETTINGS_TEMPLATE } else { ADMIN_SETTINGS_TEMPLATE };
         let per_page = self.template(template).map_or(0, |t| t.content.values().filter(|b| b.kind() == "FLAG" && b.data("flag").is_none()).count()).max(1);
         let pages = flags.len().div_ceil(per_page).max(1);
         let page = page.min(pages - 1);
         let mut next_flag = page * per_page;
-        let tab_title = |tab: &str| tr(&format!("protection.panel.{tab}.title"), &[("world_name", world_name)]);
+        let words_of = |tab: &str| if tab == OUTSIDE_TAB { "WORLD_DEFAULTS".to_string() } else { tab.to_string() };
+        let tab_title = |tab: &str| tr(&format!("protection.panel.{}.title", words_of(tab)), &[("world_name", world_name)]);
         let turn = |which: &str, to: usize| Button::new("minecraft:arrow", &tr(&format!("protection.panel.{which}"), &[])).id(&format!("page:{to}"));
         let context = format!("{}|{tab}|{page}", island.map_or("", |i| i.unique_id.as_str()));
         self.build_panel(template, SETTINGS, &context, language, &[("tab", &tab_title(tab))], |button, _| match button.kind().as_str() {
             "TAB" => {
                 let this = button.data("tab")?;
                 tabs.contains(&this).then(|| {
-                    let description = tr(&format!("protection.panel.{this}.description"), &[]);
+                    let description = tr(&format!("protection.panel.{}.description", words_of(this)), &[]);
                     Button::new("minecraft:shield", &tab_title(this)).describe(description.trim_end()).glowing(this == tab).id(&format!("tab:{this}"))
                 })
             }
@@ -310,6 +329,13 @@ impl<G: GameMode> BentoBox<G> {
             },
         };
         let admin = player.has_permission(&self.permission_node("admin.settings")).await;
+        // Each of an island's settings has a permission of its own, which everyone has.
+        if let Some(flag) = self.flag(id).filter(|_| island.is_some() && !admin) {
+            let node = self.permission_node(&format!("settings.{}", flag.id()));
+            if !player.has_permission(&node).await {
+                return self.tell(player, "general.errors.no-permission", &[("permission", &node)]);
+            }
+        }
         let mut view = SettingsView { island, tab: tab.to_string(), page: page.parse().unwrap_or(0), admin, viewer: player.id(), language: player.locale() };
         let outcome = self.settings_action(&mut view, id, click);
         if let Some((key, vars)) = &outcome.message {
@@ -350,6 +376,9 @@ impl<G: GameMode> BentoBox<G> {
             modes.insert(view.viewer.clone(), mode);
             view.page = 0;
             return Outcome::redraw(Some("minecraft:ui.button.click"));
+        }
+        if view.island.is_none() && view.tab == OUTSIDE_TAB {
+            return Outcome::default();
         }
         let flag = self.flag(id);
         // Admins hide a flag from players, and show it again, with a shift-click.
@@ -499,7 +528,7 @@ impl Outcome {
 /// True if the flag is on or off where it is shown, rather than a rank: what is allowed
 /// outside islands is, on an island, a rank.
 fn toggles(flag: Flag, tab: &str) -> bool {
-    flag.kind() != FlagKind::Protection || tab == "WORLD_DEFAULTS"
+    flag.kind() != FlagKind::Protection || matches!(tab, "WORLD_DEFAULTS" | OUTSIDE_TAB)
 }
 
 /// The ranks a flag can be set to, lowest first.

@@ -396,12 +396,13 @@ pub trait PlayerHandle {
     fn send_message(&self, message: &str);
     /// Shows a line above the hotbar for a moment.
     fn send_action_bar(&self, _message: &str) {}
-    /// How many of an item, e.g. `minecraft:stone`, the player carries.
-    async fn count_item(&self, _item: &str) -> u32 {
+    /// How many of the items asked for the player carries.
+    async fn count_item(&self, _wanted: &crate::items::ItemMatch) -> u32 {
         0
     }
-    /// Takes up to `count` of an item from the player. Returns how many were taken.
-    async fn take_item(&self, _item: &str, _count: u32) -> u32 {
+    /// Takes up to `count` of the items asked for from the player. Returns how many were
+    /// taken.
+    async fn take_item(&self, _wanted: &crate::items::ItemMatch, _count: u32) -> u32 {
         0
     }
     /// Gives the player an item. What does not fit is dropped at their feet. The slot is

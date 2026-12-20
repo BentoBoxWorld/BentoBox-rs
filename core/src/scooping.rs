@@ -61,7 +61,7 @@ impl<G: GameMode> BentoBox<G> {
         // A single bucket fills in the hand. One of a stack is taken, and the full
         // bucket goes wherever there is room.
         if !player.swap_held_item(BUCKET, LAVA_BUCKET).await {
-            if player.take_item(BUCKET, 1).await == 0 {
+            if player.take_item(&crate::items::ItemMatch::any(BUCKET), 1).await == 0 {
                 return false;
             }
             player.give_item(&ChestItem { item: LAVA_BUCKET.into(), count: 1, ..ChestItem::default() }).await;

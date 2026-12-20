@@ -1313,10 +1313,14 @@ fn things_on_an_island_are_for_its_team() {
     }
     for (item, block) in
         [("flint_and_steel", "stone"), ("fire_charge", "tnt"), ("end_crystal", "obsidian"), ("minecart", "powered_rail"), ("bone_meal", "dirt")]
+            .into_iter()
+            .chain([("carrot", "farmland"), ("lava_bucket", "cauldron"), ("bucket", "water_cauldron"), ("glass_bottle", "water_cauldron")])
     {
         assert!(all(&bob, Flag::for_item_used_on(item, block)).is_err(), "{item} on {block}");
     }
     assert!(Flag::for_item_used_on("minecart", "stone").is_empty() && Flag::for_item_used_on("bread", "stone").is_empty());
+    assert!(Flag::for_item_used_on("carrot", "grass_block").is_empty(), "to eat");
+    assert_eq!((Flag::for_arrow_in("minecraft:oak_button"), Flag::for_arrow_in("stone_button")), (Some(Flag::Button), None));
     // Off the islands, items may be picked up and nothing may be lit.
     let sea = BlockPos::new(5000, 120, 0);
     assert_eq!(bb.check("test_world", sea, &bob.id(), "en_us", false, Flag::ItemPickup), Ok(()));
@@ -2574,4 +2578,61 @@ fn players_are_put_somewhere_safe_if_their_home_is_not() {
     // With nothing at all near, there is a place made to stand.
     assert_eq!(go([40.2, 121.0, 40.2]), [40.5, 121.0, 40.5]);
     assert_eq!(world.get_block(BlockPos::new(40, 120, 40)), "minecraft:cobblestone");
+}
+
+#[test]
+fn a_new_config_names_every_flag_with_its_default() {
+    let settings = WorldSettings::default();
+    for flag in Flag::ALL {
+        let (id, default) = (flag.id(), flag.default_rank());
+        match flag.kind() {
+            crate::flags::FlagKind::Protection => {
+                assert_eq!(settings.default_island_flags.get(id), Some(&default), "{id}");
+                assert_eq!(settings.flags.contains_key(id), flag.allowed_outside_islands(), "{id}");
+            }
+            crate::flags::FlagKind::Setting => assert_eq!(settings.default_island_settings.get(id), Some(&(default >= flags::ON)), "{id}"),
+            // This one opens a panel.
+            _ if flag == Flag::InvincibleVisitors => assert_eq!(settings.flags.get(id), None),
+            crate::flags::FlagKind::WorldSetting => assert_eq!(settings.flags.get(id), Some(&(default >= flags::ON)), "{id}"),
+        }
+    }
+}
+
+#[test]
+fn settings_are_of_the_island_the_player_is_on_or_of_the_world_outside() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let carol = platform.join("carol");
+    let panel = |player: &FakePlayer| bb.panel_of(&player.id()).unwrap();
+    // With no island to look at: what the world allows, and nothing to change.
+    run(&bb, &platform, &carol, &["settings"]);
+    let shown = panel(&carol);
+    assert!(shown.context.contains("WORLD_PROTECTION"), "{}", shown.context);
+    assert!(shown.items.iter().any(|item| text::to_plain(&item.name).contains("Break")), "{:?}", shown.items);
+    assert!(shown.items.iter().all(|item| !item.id.chars().any(|c| c.is_ascii_uppercase()) || item.id.starts_with("tab:")), "no flag can be clicked");
+    // On Alice's island Bob sees hers, and may not change them.
+    *bob.at.borrow_mut() = Some(("test_world".into(), [0.5, 121.0, 0.5]));
+    run(&bb, &platform, &bob, &["settings"]);
+    let hers = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().unique_id.clone();
+    assert!(panel(&bob).context.starts_with(&hers));
+    let slot = panel(&bob).items.iter().find(|item| item.id == "BREAK_BLOCKS").unwrap().slot;
+    assert!(bb.panel_click(&platform, &bob.id(), slot, Click::Left));
+    platform.run_ticks();
+    assert!(bob.heard().contains("rank is not high enough"), "{}", bob.heard());
+}
+
+#[test]
+fn an_owner_without_a_settings_permission_cannot_change_it() {
+    let (bb, platform, alice, _, _) = two_islands();
+    run(&bb, &platform, &alice, &["settings"]);
+    let slot = |id: &str| bb.panel_of(&alice.id()).unwrap().items.iter().find(|item| item.id == id).unwrap().slot;
+    let changed = |id: &str| bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().flags.contains_key(id);
+    let node = bb.permission_node("settings.BREAK_BLOCKS");
+    assert!(bb.extra_permissions().contains(&("settings.BREAK_BLOCKS".into(), "may change the island setting BREAK_BLOCKS".into(), true)));
+    alice.revoked.borrow_mut().insert(node.clone());
+    for (flag, allowed) in [("BREAK_BLOCKS", false), ("PLACE_BLOCKS", true)] {
+        assert!(bb.panel_click(&platform, &alice.id(), slot(flag), Click::Left));
+        platform.run_ticks();
+        assert_eq!(changed(flag), allowed, "{flag}");
+    }
+    assert!(alice.heard().contains(&node), "{}", alice.heard());
 }

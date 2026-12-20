@@ -137,6 +137,59 @@ fn item_meta(meta: &Value, item: &mut ChestItem) -> bool {
     understood
 }
 
+/// Which items a player is asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemMatch {
+    /// What the items must be like. Its count and slot do not matter.
+    pub item: ChestItem,
+    /// True if any item of the kind will do, whatever its name, enchantments and wear.
+    /// A potion must still be the same potion.
+    pub any_data: bool,
+}
+
+impl ItemMatch {
+    /// Any item of a kind, e.g. `minecraft:bucket`.
+    pub fn any(id: &str) -> Self {
+        Self { item: ChestItem { item: id.to_string(), ..Default::default() }, any_data: true }
+    }
+
+    /// True if an item is one of those asked for. `other_data` says it holds something
+    /// that [`ChestItem`] has no place for, such as what is in a shulker box.
+    pub fn matches(&self, item: &ChestItem, other_data: bool) -> bool {
+        let want = &self.item;
+        if item.item != want.item {
+            return false;
+        }
+        if self.any_data {
+            let is_potion =
+                matches!(want.item.as_str(), "minecraft:potion" | "minecraft:splash_potion" | "minecraft:lingering_potion" | "minecraft:tipped_arrow");
+            return !is_potion || item.potion == want.potion;
+        }
+        let sorted = |levels: &[(String, u32)]| {
+            let mut levels = levels.to_vec();
+            levels.sort();
+            levels
+        };
+        !other_data
+            && item.potion == want.potion
+            && item.name == want.name
+            && item.lore == want.lore
+            && item.damage == want.damage
+            && item.unbreakable == want.unbreakable
+            && sorted(&item.enchantments) == sorted(&want.enchantments)
+            && sorted(&item.stored_enchantments) == sorted(&want.stored_enchantments)
+    }
+}
+
+/// What to call an item: its own name, or the name of its kind, and the potion or the
+/// enchantments that set it apart: `Potion (Healing)`.
+pub fn describe(item: &ChestItem) -> String {
+    let name = item.name.as_deref().map_or_else(|| pretty(&item.item), crate::text::to_plain);
+    let levels = item.enchantments.iter().chain(&item.stored_enchantments).map(|(id, level)| format!("{} {level}", pretty(id)));
+    let details: Vec<String> = item.potion.iter().map(|potion| pretty(potion)).chain(levels).collect();
+    if details.is_empty() { name } else { format!("{name} ({})", details.join(", ")) }
+}
+
 /// Bukkit's enchantment names where they differ from Minecraft's ids.
 pub fn enchantment_id(bukkit: &str) -> String {
     let lower = bukkit.trim().to_ascii_lowercase();

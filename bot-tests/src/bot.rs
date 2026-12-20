@@ -13,8 +13,9 @@ use azalea::interact::BlockStatePredictionHandler;
 use azalea::protocol::common::optional_nbt_tag::OptionalNbtTag;
 use azalea::protocol::common::sign_text_slot::SignTextSlot;
 use azalea::protocol::packets::game::s_interact::InteractionHand;
+use azalea::protocol::packets::game::s_player_action::Action;
 use azalea::protocol::packets::game::s_use_item_on::BlockHit;
-use azalea::protocol::packets::game::{ClientboundGamePacket, ServerboundCustomClickAction, ServerboundSignUpdate, ServerboundUseItemOn};
+use azalea::protocol::packets::game::{ClientboundGamePacket, ServerboundCustomClickAction, ServerboundPlayerAction, ServerboundSignUpdate, ServerboundUseItemOn};
 use azalea::protocol::simdnbt::owned::{Nbt, NbtCompound};
 use azalea::registry::data::Dialog;
 use azalea::registry::Holder;
@@ -387,6 +388,17 @@ impl Bot {
         pause(300).await;
         self.client.start_use_item();
         pause(1000).await;
+    }
+
+    /// Draws the bow the bot holds and lets an arrow go at a point.
+    pub async fn shoot_at(&self, point: Vec3) {
+        println!("  [{}] shoots a {} at {point:?}", self.name, self.held());
+        self.client.look_at(point);
+        pause(300).await;
+        self.client.start_use_item();
+        pause(1500).await;
+        self.client.write_packet(ServerboundPlayerAction { action: Action::ReleaseUseItem, pos: BlockPos::new(0, 0, 0), direction: Direction::Down, seq: 0 });
+        pause(1500).await;
     }
 
     /// Places the sign the bot holds on top of a block and writes its front. The sign

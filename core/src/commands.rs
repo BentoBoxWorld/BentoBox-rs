@@ -405,11 +405,12 @@ const SETTABLE_RANKS: [i32; 4] = [RanksManager::COOP_RANK, RanksManager::TRUSTED
 /// Permissions that belong to no command, with what each allows. They are for operators
 /// by default. Like command permissions they go through
 /// [`BentoBox::permission_node`].
-pub const EXTRA_PERMISSIONS: [(&str, &str); 6] = [
+pub const EXTRA_PERMISSIONS: [(&str, &str); 7] = [
     ("mod.bypasscooldowns", "do not wait out command cooldowns"),
     ("mod.bypassdelays", "do not stand still before a teleport"),
     ("admin.noban", "cannot be banned from islands"),
     ("admin.noexpel", "cannot be expelled from islands"),
+    ("mod.bypassexpel", "cannot be expelled from islands"),
     ("mod.bypassban", "may be on islands they are banned from"),
     ("mod.bypasslock", "may be on locked islands"),
 ];
@@ -640,14 +641,16 @@ impl<G: GameMode> BentoBox<G> {
                 if !call.args.is_empty() {
                     return Err(Fail::Usage);
                 }
-                match (self.own_island(&call.user.id()), call.platform.player(&call.user.id())) {
-                    (Ok(island), Some(player)) => {
-                        self.open_settings(call.platform, &player, &island).await;
-                        Ok(())
+                // The island they are on, whoever's it is, or else their own.
+                let here = self.island_at(&call.user.world(), crate::visits::block_at(call.user.position()));
+                let island = here.or_else(|| self.island_of(&call.user.id()));
+                if let Some(player) = call.platform.player(&call.user.id()) {
+                    match island {
+                        Some(island) => self.open_settings(call.platform, &player, &island).await,
+                        None => self.open_outside_settings(call.platform, &player).await,
                     }
-                    (Err(fail), _) => Err(fail),
-                    (_, None) => Ok(()),
                 }
+                Ok(())
             }
             Action::DeleteHome => self.delete_home(call),
             Action::RenameHome => self.rename_home_command(call),
@@ -1725,8 +1728,10 @@ impl<G: GameMode> BentoBox<G> {
         if !Self::stands_on(&target, &island) {
             return fail("not-on-island");
         }
-        if target.has_permission(&self.permission_node("admin.noexpel")).await {
-            return fail("cannot-expel");
+        for node in ["admin.noexpel", "mod.bypassexpel"] {
+            if target.has_permission(&self.permission_node(node)).await {
+                return fail("cannot-expel");
+            }
         }
         self.tell(call.user, "commands.island.expel.success", &[("name", &target.name())]);
         self.tell(&target, "commands.island.expel.player-expelled-you", &[("name", &call.user.name())]);

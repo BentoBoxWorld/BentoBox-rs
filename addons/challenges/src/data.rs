@@ -4,15 +4,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bentobox_core::ChestItem;
-use bentobox_core::items::{bukkit_item_text, entity_id, material_id};
+use bentobox_core::items::{ItemMatch, bukkit_item_text, entity_id, material_id};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// What a challenge asks for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Requirements {
-    /// Items the player carries.
-    Inventory { items: Vec<ChestItem>, take: bool },
+    /// Items the player carries, each kind once with how many.
+    Inventory { items: Vec<(ItemMatch, u32)>, take: bool },
     /// Blocks and mobs near the player, as `(id, how many)`.
     Island(Surroundings),
     /// Experience points and island level.
@@ -157,26 +157,40 @@ impl Definitions {
         let mut out = Self::default();
         let mut unread = 0;
         let mut team = 0;
-        let mut items = |v: &Value, key: &str| -> Vec<ChestItem> {
+        let mut read_items = |v: &Value, key: &str| -> Vec<(ChestItem, bool)> {
             let mut list = Vec::new();
             for text in texts(v, key) {
                 match bukkit_item_text(&text) {
                     Some((item, understood)) => {
                         unread += usize::from(!understood);
-                        list.push(item);
+                        list.push((item, understood));
                     }
                     None => unread += 1,
                 }
             }
             list
         };
+        let plain = |items: Vec<(ChestItem, bool)>| items.into_iter().map(|(item, _)| item).collect::<Vec<_>>();
         let icon = |v: &Value| bukkit_item_text(&text(v, "icon")).map_or_else(|| "minecraft:paper".to_string(), |(item, _)| item.item);
         for c in root.get("challengeList").and_then(Value::as_array).into_iter().flatten() {
             let id = text(c, "uniqueId");
             let parameters = c.get("requirements").and_then(|r| r.get("parameters")).cloned().unwrap_or(Value::Null);
             let p = &parameters;
             let requirements = match text(c, "challengeType").as_str() {
-                "INVENTORY" => Requirements::Inventory { items: items(p, "requiredItems"), take: flag(p, "takeItems") },
+                "INVENTORY" => {
+                    let ignored: Vec<String> = texts(p, "ignoreMetaData").iter().map(|name| material_id(name)).collect();
+                    // An item with data that is not understood could never be matched by it.
+                    let mut wanted: Vec<(ItemMatch, u32)> = Vec::new();
+                    for (item, understood) in read_items(p, "requiredItems") {
+                        let (count, any_data) = (u32::from(item.count), !understood || ignored.contains(&item.item));
+                        let item = ChestItem { count: 1, ..item };
+                        match wanted.iter_mut().find(|(other, _)| other.any_data == any_data && other.matches(&item, false)) {
+                            Some((_, total)) => *total += count,
+                            None => wanted.push((ItemMatch { item, any_data }, count)),
+                        }
+                    }
+                    Requirements::Inventory { items: wanted, take: flag(p, "takeItems") }
+                }
                 "ISLAND" => Requirements::Island(Surroundings {
                     blocks: counts(p, "requiredBlocks", material_id),
                     entities: counts(p, "requiredEntities", entity_id),
@@ -210,14 +224,14 @@ impl Definitions {
                 requirements,
                 permissions: texts(p, "requiredPermissions"),
                 reward_text: text(c, "rewardText"),
-                reward_items: items(c, "rewardItems"),
+                reward_items: plain(read_items(c, "rewardItems")),
                 reward_experience: i32::try_from(number(c, "rewardExperience")).unwrap_or(0),
                 reward_commands: texts(c, "rewardCommands"),
                 repeatable: flag(c, "repeatable"),
                 repeat_reward_text: text(c, "repeatRewardText"),
                 max_times: u32::try_from(number(c, "maxTimes")).unwrap_or(0),
                 repeat_experience_reward: i32::try_from(number(c, "repeatExperienceReward")).unwrap_or(0),
-                repeat_item_reward: items(c, "repeatItemReward"),
+                repeat_item_reward: plain(read_items(c, "repeatItemReward")),
                 repeat_reward_commands: texts(c, "repeatRewardCommands"),
                 timeout: u64::try_from(number(c, "timeout")).unwrap_or(0),
                 id,
@@ -233,7 +247,7 @@ impl Definitions {
                 waiver_amount: number(l, "waiverAmount"),
                 unlock_message: text(l, "unlockMessage"),
                 reward_text: text(l, "rewardText"),
-                reward_items: items(l, "rewardItems"),
+                reward_items: plain(read_items(l, "rewardItems")),
                 reward_experience: i32::try_from(number(l, "rewardExperience")).unwrap_or(0),
                 reward_commands: texts(l, "rewardCommands"),
                 challenges: texts(l, "challenges"),

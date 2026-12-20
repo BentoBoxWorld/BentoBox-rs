@@ -603,6 +603,13 @@ async fn admin_hides_a_flag_and_opens_the_world_settings() {
 
 async fn challenge_is_completed_with_items() {
     let bot = island("Chloe").await;
+    // Apples with a name of their own are not the plain ones that are asked for.
+    console("give Chloe minecraft:apple[custom_name=\"Odd\"] 5");
+    bot.pause(1000).await;
+    assert_eq!(bot.count_of("Apple"), 5);
+    bot.command_says("ob challenges complete applecollector", "do not have enough").await;
+    console("clear Chloe");
+    bot.pause(500).await;
     bot.give("apple", 5).await;
     assert_eq!(bot.count_of("Apple"), 5);
     bot.command("ob challenges");
@@ -1178,7 +1185,42 @@ async fn flags_guard_things_fire_and_blasts() {
     visitor.pause(1000).await;
     let after = visitor.position();
     assert!((after.x - before.x).abs() < 0.5 && (after.z - before.z).abs() < 0.5, "the pearl takes nobody anywhere: {before:?}, {after:?}");
+
+    // Campfires, and a burning arrow at TNT.
+    let campfire = set(4, 1, 1, "campfire");
+    visitor.pause(500).await;
+    visitor.forget();
+    visitor.place_against(campfire, Direction::Up).await;
+    visitor.expect_action_bar("protected").await;
+    console("clear Verity");
+    console("give Verity minecraft:bow[enchantments={flame:1}]");
+    visitor.give("arrow", 5).await;
+    console(&format!("execute at Percy run fill {0} {1} {2} {0} {3} {4} minecraft:tnt", wall.x, wall.y - 2, wall.z - 2, wall.y + 2, wall.z + 2));
+    visitor.hold(0).await;
+    assert_eq!(visitor.held(), "Bow");
+    visitor.forget();
+    visitor.shoot_at(wall.center()).await;
+    visitor.expect_action_bar("TNT").await;
+    assert!(visitor.count_of("Arrow") < 5, "it was shot");
+    assert!(visitor.mobs("Tnt").is_empty(), "no TNT is lit");
+    // Nor does an arrow press a button.
+    let button = set(5, 2, 0, "oak_button[face=wall,facing=west]");
+    console(&format!("setblock {} {} {} minecraft:bedrock", button.x + 1, button.y, button.z));
+    set(5, 2, 0, "oak_button[face=wall,facing=west]");
+    visitor.pause(500).await;
+    visitor.forget();
+    visitor.shoot_at(azalea::Vec3::new(mid(button.x) + 0.4, f64::from(button.y) + 0.53, mid(button.z))).await;
+    visitor.expect_action_bar("Button").await;
     visitor.leave();
+    set(5, 2, 0, "air");
+    set(6, 2, 0, "air");
+    // The owner's arrow lights it.
+    console("clear Percy");
+    console("give Percy minecraft:bow[enchantments={flame:1}]");
+    owner.give("arrow", 5).await;
+    owner.hold(0).await;
+    owner.shoot_at(wall.center()).await;
+    assert!(!owner.mobs("Tnt").is_empty(), "the owner may light it");
 
     // TNT does nothing here, and a creeper takes blocks, but never the magic block.
     console(&format!("execute at Percy run tp Percy {} {} {}", mid(magic.x), magic.y + 30, mid(magic.z)));
@@ -1275,6 +1317,12 @@ async fn leavers_lose_their_things_and_some_commands_are_banned() {
     let high = owner.block_below().y + 1;
     let visit = |name: &str| console(&format!("execute at Perdita run tp {name} ~ {high} ~"));
     let friend = Bot::join("Quinn").await;
+    // With no island, the settings are what the world allows, to look at.
+    friend.command("ob settings");
+    let panel = friend.panel("World Protections").await;
+    assert!(!panel.items.iter().any(|item| item.name.trim() == "Settings"), "only the one tab");
+    panel.close();
+    friend.pause(500).await;
     let join = async |friend: &Bot| {
         owner.command(&format!("ob team invite {}", friend.name));
         friend.answer_dialog(0).await;
