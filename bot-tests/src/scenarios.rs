@@ -974,6 +974,11 @@ const KNOWN_PHASE: &str = "'15500':
     COW: 1000000
 ";
 
+/// The middle of a block, as commands want it: -2 is from -2 to -1, so its middle is -1.5.
+fn mid(block: i32) -> f64 {
+    f64::from(block) + 0.5
+}
+
 async fn magic_blocks_of_every_kind() {
     let bot = island("Magda").await;
     console("op Magda");
@@ -987,7 +992,7 @@ async fn magic_blocks_of_every_kind() {
     // Beside the magic block, to leave the space over it free.
     let stand = BlockPos::new(magic.x + 2, magic.y, magic.z);
     console(&format!("execute at Magda run setblock {} {} {} minecraft:bedrock", stand.x, stand.y, stand.z));
-    console(&format!("execute at Magda run tp Magda {}.5 {} {}.5", stand.x, stand.y + 1, stand.z));
+    console(&format!("execute at Magda run tp Magda {} {} {}", mid(stand.x), stand.y + 1, mid(stand.z)));
     bot.pause(1500).await;
 
     // A plant with nothing to cling to gets a block to grow on.
@@ -1088,8 +1093,8 @@ async fn flags_guard_things_fire_and_blasts() {
     for (dx, dz) in [(2, 0), (3, 0), (4, 0), (2, 1), (3, 1), (4, 1)] {
         set(dx, 0, dz, "bedrock");
     }
-    let visitor = Bot::join("Vera").await;
-    console(&format!("execute at Percy run tp Vera {}.5 {} {}.5", magic.x + 3, magic.y + 1, magic.z));
+    let visitor = Bot::join("Verity").await;
+    console(&format!("execute at Percy run tp Verity {} {} {}", mid(magic.x + 3), magic.y + 1, mid(magic.z)));
     visitor.pause(2500).await;
 
     // Fire.
@@ -1103,7 +1108,7 @@ async fn flags_guard_things_fire_and_blasts() {
     assert_eq!(visitor.block_at(BlockPos::new(stone.x, stone.y + 1, stone.z)), "Air", "nothing burns");
 
     // Armour stands.
-    console(&format!("execute at Percy run summon minecraft:armor_stand {}.5 {} {}.5", magic.x + 2, magic.y + 1, magic.z + 1));
+    console(&format!("execute at Percy run summon minecraft:armor_stand {} {} {}", mid(magic.x + 2), magic.y + 1, mid(magic.z + 1)));
     visitor.pause(1500).await;
     visitor.forget();
     visitor.attack_nearest("ArmorStand");
@@ -1114,7 +1119,7 @@ async fn flags_guard_things_fire_and_blasts() {
 
     // Items on the ground.
     let pick_up = format!("summon minecraft:item ~ ~ ~ {{Item:{{id:\"minecraft:apple\",count:1}}}}");
-    console(&format!("execute at Vera run {pick_up}"));
+    console(&format!("execute at Verity run {pick_up}"));
     visitor.pause(3000).await;
     assert_eq!(visitor.count_of("Apple"), 0, "the visitor leaves the apple");
     console(&format!("execute at Percy run {pick_up}"));
@@ -1143,13 +1148,13 @@ async fn flags_guard_things_fire_and_blasts() {
     visitor.leave();
 
     // TNT does nothing here, and a creeper takes blocks, but never the magic block.
-    console(&format!("execute at Percy run tp Percy {}.5 {} {}.5", magic.x, magic.y + 30, magic.z));
+    console(&format!("execute at Percy run tp Percy {} {} {}", mid(magic.x), magic.y + 30, mid(magic.z)));
     console("gamemode creative Percy");
     let glass = set(0, 1, 1, "glass");
-    console(&format!("execute at Percy run summon minecraft:tnt {}.5 {} {}.5 {{fuse:20}}", magic.x, magic.y + 1, magic.z));
+    console(&format!("execute at Percy run summon minecraft:tnt {} {} {} {{fuse:20}}", mid(magic.x), magic.y + 1, mid(magic.z)));
     owner.pause(6000).await;
     assert_eq!((owner.block_at(glass), owner.block_at(magic)), ("Glass".into(), "GrassBlock".into()), "TNT damage is off");
-    console(&format!("execute at Percy run summon minecraft:creeper {}.5 {} {}.5 {{ignited:1b}}", magic.x, magic.y + 1, magic.z));
+    console(&format!("execute at Percy run summon minecraft:creeper {} {} {} {{ignited:1b}}", mid(magic.x), magic.y + 1, mid(magic.z)));
     owner.pause(5000).await;
     assert_eq!((owner.block_at(glass), owner.block_at(magic)), ("Air".into(), "GrassBlock".into()), "creeper damage is on");
     console("gamemode survival Percy");
