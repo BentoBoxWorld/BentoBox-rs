@@ -88,7 +88,14 @@ roadmap for what is still to come.
 - Admin commands beyond the basics: `tpuser`, `setmaxhomes`, `resethome`, `deletehomes`,
   `range set|reset|add|remove`, `team maxsize`, `team disbandall`, `register` and
   `unregister`. `switch` turns an admin's bypass of protection off and on, and
-  `why <player>` reports that player's protection checks to the console.
+  `why <player>` reports that player's protection checks to the console, with Java's
+  reasons (`RANK_ALLOWED`, `NOT_ALLOWED_ON_ISLAND`, `BYPASS_ISLAND`, ...).
+- Permissions to bypass protection, as in Java BentoBox: `<gamemode>.mod.bypassprotect`
+  for everything (and for banned commands), or one flag at a time with
+  `<gamemode>.mod.bypass.<FLAG>.island` (on islands) and
+  `<gamemode>.mod.bypass.<FLAG>.everywhere` (between them too), such as
+  `bentobox:oneblock.mod.bypass.BREAK_BLOCKS.island`. Operators of level 2 have them all.
+  Settings such as PVP are never bypassed.
 - Limits from permissions, as in Java BentoBox. A permission that ends in a number, held
   by an island's owner, sets that island's limit: `<gamemode>.team.maxsize.N` (team,
   owner included; default `max-team-size`), `<gamemode>.coop.maxsize.N` (`max-coop-size`),
@@ -177,16 +184,22 @@ roadmap for what is still to come.
   break a warp sign. With Level, `warplevelrestriction` in `warps/config.yml` sets the
   island level needed, and the top ten's heads warp to their owners' signs.
 - **Challenges** addon: reads Java Challenges' `default.json` (62 challenges in five
-  levels) from `plugins/data/bentobox/challenges/`, where it can be edited. `/ob
-  challenges` opens the panel laid out by Java's `main_panel.yml`: click a challenge to
-  complete it, right-click to choose how many times (`multiple_panel.yml`), shift-click
-  for as many as possible. `/ob challenges complete <id> [count]` does the same.
-  Inventory, island (blocks and mobs near you, which a challenge can remove), other (experience, island level) and
-  statistic challenges; first-time and repeat rewards of items, experience and
+  levels) from `plugins/data/bentobox/challenges/`, where it can be edited. All game
+  modes share that file, unless one has a file of its own beside it, named after it:
+  `oneblock.json`, `bskyblock.json`, `acidisland.json`. To give a game mode its own, copy
+  `default.json` to that name, edit it and use the admin command `challenges reload`.
+  Files exported by Java Challenges load too. Challenges can be done in a game mode's
+  nether and end, where `environment` allows it. `/ob challenges` is for players who are
+  on their island (`open-anywhere: true` in `challenges/config.yml` lifts that). It opens
+  the panel laid out by Java's `main_panel.yml`: click a challenge to complete it,
+  right-click to choose how many times (`multiple_panel.yml`), shift-click for as many as
+  possible. `/ob challenges complete <id> [count]` does the same. Inventory, island
+  (blocks and mobs near you, which a challenge can remove), other (experience, island
+  level) and statistic challenges; first-time and repeat rewards of items, experience and
   commands; level rewards; waivers; cool downs; broadcasts and titles. Progress is kept
-  for the island, or for each player with `store-island-data: false`. Admin
-  `challenges complete|reset|show|reload`. Items must be just like those asked for, with
-  the same potion, enchantments, name and wear, unless the challenge lists their kind in
+  for the island, or for each player with `store-island-data: false`. Admin `challenges
+  complete|reset|show|reload`. Items must be just like those asked for, with the same
+  potion, enchantments, name and wear, unless the challenge lists their kind in
   `ignoreMetaData`.
 - **InvSwitcher** addon: each game has its own inventory, ender chest, experience, health,
   food, game mode, advancements and general statistics; its nether and end share them.
@@ -553,7 +566,7 @@ cd bot-tests
   tabs, hiding a flag as an admin and the world's settings; teams by dialog; visitors
   kept from breaking blocks and from hurting mobs; PVP and locked islands; level, top ten
   and the level report in the console; the challenges panel and completing a challenge
-  with items; warp signs (written, refused, warped to and broken); homes; reset; admin
+  with items; a game mode with challenges of its own, done in its nether; warp signs (written, refused, warped to and broken); homes; reset; admin
   commands; player counts and the spawn island; a BSkyBlock island and its End; a reset
   refused by its cool down and a teleport that waits for the player to stand still; an
   AcidIsland island, its sea and the burn of its water; an inventory for each game; a challenge

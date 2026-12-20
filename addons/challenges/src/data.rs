@@ -176,7 +176,9 @@ impl Definitions {
             let id = text(c, "uniqueId");
             let parameters = c.get("requirements").and_then(|r| r.get("parameters")).cloned().unwrap_or(Value::Null);
             let p = &parameters;
-            let requirements = match text(c, "challengeType").as_str() {
+            // Java writes `INVENTORY_TYPE` now, and wrote `INVENTORY` before.
+            let kind = text(c, "challengeType");
+            let requirements = match kind.strip_suffix("_TYPE").unwrap_or(&kind) {
                 "INVENTORY" => {
                     let ignored: Vec<String> = texts(p, "ignoreMetaData").iter().map(|name| material_id(name)).collect();
                     // An item with data that is not understood could never be matched by it.

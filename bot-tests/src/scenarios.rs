@@ -23,6 +23,7 @@ scenarios!(
     island_and_magic_block, settings_panel, team_invite_and_kick_by_dialog, visitors_cannot_break_blocks,
     level_and_top_ten,
     challenges_panel,
+    a_game_has_its_own_challenges_also_in_its_nether,
     warps_without_signs,
     homes_are_renamed_in_chat_and_picked_by_dialog,
     settings_tabs,
@@ -137,7 +138,17 @@ async fn level_and_top_ten() {
 }
 
 async fn challenges_panel() {
-    let bot = island("Chad").await;
+    // Not for those who have no island, or are away from it.
+    let bot = Bot::join("Chad").await;
+    bot.command_says("ob challenges", "do not have an island").await;
+    bot.command("ob");
+    bot.expect_chat("Your island is ready").await;
+    bot.pause(2000).await;
+    console("execute in minecraft:overworld run tp Chad 0 100 0");
+    bot.pause(1500).await;
+    bot.command_says("ob challenges", "must be on your island").await;
+    bot.command("ob go");
+    bot.pause(2500).await;
     bot.command("ob challenges");
     let panel = bot.panel("Challenges Menu").await;
     for name in ["Cobble Stone Generator", "Cactus farm", "Apple Picker"] {
@@ -599,6 +610,45 @@ async fn admin_hides_a_flag_and_opens_the_world_settings() {
     world.close();
     player.leave();
     boss.leave();
+}
+
+async fn a_game_has_its_own_challenges_also_in_its_nether() {
+    let file = data_folder().join("challenges/bskyblock.json");
+    // As Java writes its types, and for the nether only.
+    let own = serde_json::json!({"challengeList": [{
+        "uniqueId": "hotstone", "friendlyName": "Hot Stone", "deployed": true, "description": [], "icon": "", "order": 1, "challengeType": "ISLAND_TYPE",
+        "environment": ["NETHER"], "level": "", "repeatable": true,
+        "requirements": {"parameters": {"requiredBlocks": {"GOLD_BLOCK": 1}, "removeBlocks": true, "searchRadius": 5}}
+    }], "challengeLevelList": []});
+    std::fs::write(&file, own.to_string()).unwrap();
+    console("bsbadmin challenges reload");
+    let bot = Bot::join("Nils").await;
+    console("op Nils");
+    bot.pause(1000).await;
+    bot.command("island create default");
+    bot.expect_chat("Your island is ready").await;
+    bot.pause(2000).await;
+    bot.command("island challenges");
+    let panel = bot.panel("Challenges Menu").await;
+    assert!(panel.has("Hot Stone") && !panel.has("Apple Picker"), "BSkyBlock has its own");
+    panel.close();
+    bot.command_says("island challenges complete hotstone", "wrong environment").await;
+    bot.command_says("ob challenges complete hotstone", "Unknown challenge").await;
+    bot.command("bsbadmin tpnether Nils");
+    bot.pause(5000).await;
+    bot.command_says("island challenges complete hotstone", "You still need").await;
+    let below = bot.block_below();
+    let gold = BlockPos::new(below.x, below.y + 4, below.z);
+    console(&format!("execute at Nils run setblock {} {} {} minecraft:gold_block", gold.x, gold.y, gold.z));
+    bot.pause(1000).await;
+    assert_eq!(bot.block_at(gold), "GoldBlock");
+    bot.command_says("island challenges complete hotstone", "You completed the").await;
+    bot.pause(1000).await;
+    assert_eq!(bot.block_at(gold), "Air", "it is taken in the nether");
+    bot.leave();
+    // The others go back to the file they share.
+    std::fs::remove_file(&file).unwrap();
+    console("bsbadmin challenges reload");
 }
 
 async fn challenge_is_completed_with_items() {
