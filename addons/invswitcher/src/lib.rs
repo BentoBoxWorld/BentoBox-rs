@@ -411,12 +411,12 @@ impl Addon for InvSwitcher {
     /// A reset in a game the player is not in clears what is saved there, and leaves alone
     /// what they carry, as in Java. If they are offline and left from that game, it is done
     /// when they are back.
-    fn on_player_reset<G: GameMode>(&self, bentobox: &BentoBox<G>, player: &PlayerId, in_world: bool, what: &PlayerReset) {
+    fn on_player_reset<G: GameMode>(&self, bentobox: &BentoBox<G>, player: &PlayerId, in_world: bool, what: &PlayerReset) -> bool {
         if in_world {
-            return;
+            return false;
         }
         let key = self.config.key(&bentobox.game_mode.settings().world_name);
-        let Ok(mut record) = self.shared.record(player) else { return };
+        let Ok(mut record) = self.shared.record(player) else { return true };
         if record.live_key.as_ref() == Some(&key) {
             let old = record.pending_reset.take().filter(|old| old.key == key);
             let or = |new: bool, old_one: fn(&PendingReset) -> bool| new || old.as_ref().is_some_and(old_one);
@@ -432,9 +432,10 @@ impl Addon for InvSwitcher {
         } else if let Some(state) = record.states.get_mut(&key) {
             state.reset(what);
         } else {
-            return;
+            return true;
         }
         let _ = self.shared.save(&record);
+        true
     }
 }
 

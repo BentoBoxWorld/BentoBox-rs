@@ -469,6 +469,9 @@ pub(crate) struct PlayerRecord {
     /// How many times the player has died in the game world.
     #[serde(default)]
     pub deaths: u32,
+    /// What is still to be cleared, because they left a team while they were offline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_reset: Option<crate::resets::PlayerReset>,
     /// When the player was last on the server, in milliseconds since the Unix epoch.
     #[serde(default)]
     pub last_seen: u64,
@@ -660,8 +663,8 @@ impl<G: GameMode> BentoBox<G> {
             Action::TeamInvite => self.team_invite(call),
             Action::TeamAccept => self.team_accept(call).await,
             Action::TeamReject => self.team_reject(call),
-            Action::TeamLeave => self.team_leave(call),
-            Action::TeamKick => self.team_kick(call),
+            Action::TeamLeave => self.team_leave(call).await,
+            Action::TeamKick => self.team_kick(call).await,
             Action::Help => self.help(root, call).await,
             Action::TeamRank(change) => self.team_rank(call, change),
             Action::Info => self.info(call, false),
@@ -785,6 +788,7 @@ impl<G: GameMode> BentoBox<G> {
                 meta: Default::default(),
                 resets: 0,
                 deaths: 0,
+                pending_reset: None,
                 last_seen: 0,
             });
             record.player_name = name;
@@ -1185,6 +1189,9 @@ impl<G: GameMode> BentoBox<G> {
             }
         }
         self.remove_island(call.platform, &island).await?;
+        for member in island.team() {
+            self.left_island(call.platform, member, island.owner.as_ref(), false).await;
+        }
         // With no island left, this makes a new one, asking which kind if there is a choice.
         let made = self.start_go_or_create(call.platform, call.user, "", bundle.as_deref());
         made.map_err(|error| Fail::key("bentobox-rs.errors.general", &[("error", &error)]))
@@ -1292,8 +1299,10 @@ impl<G: GameMode> BentoBox<G> {
         if self.game_mode.settings().deaths_team_join_reset {
             self.change_player(&id, |record| record.deaths = 0);
         }
-        island.members.insert(id, RanksManager::MEMBER_RANK);
+        island.members.insert(id.clone(), RanksManager::MEMBER_RANK);
+        let owner = island.owner.clone();
         self.save_island(island)?;
+        self.joined_island(call.platform, &id, owner.as_ref()).await;
         self.tell(call.user, "commands.island.team.invite.accept.you-joined-island", &[("label", &self.root_label(Root::Player))]);
         if let Some(inviter) = call.platform.player(&invite.inviter) {
             let key = "commands.island.team.invite.accept.name-joined-your-island";
@@ -1319,7 +1328,7 @@ impl<G: GameMode> BentoBox<G> {
         Ok(())
     }
 
-    fn team_leave<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+    async fn team_leave<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         if !call.args.is_empty() {
             return Err(Fail::Usage);
         }
@@ -1343,13 +1352,14 @@ impl<G: GameMode> BentoBox<G> {
             self.change_player(&id, |record| record.resets += 1);
             self.tell_resets_left(call.user);
         }
+        self.left_island(call.platform, &id, owner.as_ref(), false).await;
         if let Some(owner) = owner.and_then(|o| call.platform.player(&o)) {
             self.tell(&owner, "commands.island.team.leave.left-your-island", &[("name", &call.user.name())]);
         }
         Ok(())
     }
 
-    fn team_kick<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
+    async fn team_kick<P: Platform, U: PlayerHandle>(self: &Arc<Self>, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let [name] = call.args else { return Err(Fail::Usage) };
         let id = call.user.id();
         let mut island = self.owned_island(&id)?;
@@ -1371,6 +1381,7 @@ impl<G: GameMode> BentoBox<G> {
             let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
             self.tell(&kicked, "commands.island.team.kick.player-kicked", &vars);
         }
+        self.left_island(call.platform, &target, island.owner.as_ref(), true).await;
         Ok(())
     }
 

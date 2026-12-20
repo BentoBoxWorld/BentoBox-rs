@@ -10,6 +10,7 @@ use crate::island::Island;
 use crate::panels::{Click, Panel};
 use crate::platform::{Platform, PlayerHandle};
 use crate::platform::{PlatformError, WorldAccess};
+use crate::resets::PlayerReset;
 use crate::status::IslandStatus;
 use crate::storage::Storage;
 use crate::types::{BlockPos, Environment, PlayerId};
@@ -90,6 +91,42 @@ pub struct WorldSettings {
     /// island by themselves and can only join a team.
     /// Leave this true to avoid players exploiting free islands
     pub leavers_lose_reset: bool,
+    /// Allow kicked players to keep their inventory.
+    /// Overrides the on-leave inventory reset for kicked players.
+    pub kicked_keep_inventory: bool,
+    /// What the addon should reset when the player joins or creates an island
+    pub on_join_reset: PlayerReset,
+    /// What the plugin should reset when the player leaves or is kicked from an island,
+    /// or resets it
+    pub on_leave_reset: PlayerReset,
+    /// List of commands to run when a player joins an island or creates one.
+    /// These commands are run by the console, unless otherwise stated using the [SUDO] prefix,
+    /// in which case they are executed by the player.
+    ///
+    /// Available placeholders for the commands are the following:
+    ///    * [player]: name of the player
+    ///    * [owner]: name of the owner of the island
+    ///
+    /// Here is an example of a valid command to execute: "bsbadmin deaths set [player] 0"
+    pub on_join_commands: Vec<String>,
+    /// List of commands to run when a player leaves an island, resets his island or gets kicked from it.
+    /// These commands are run by the console, unless otherwise stated using the [SUDO] prefix,
+    /// in which case they are executed by the player.
+    ///
+    /// Available placeholders for the commands are the following:
+    ///    * [player]: name of the player
+    ///    * [owner]: name of the owner of the island
+    ///
+    /// Note that player-executed commands might not work, as these commands can be run with said player being offline.
+    pub on_leave_commands: Vec<String>,
+    /// List of commands that should be executed when the player respawns after death if the ISLAND_RESPAWN flag is true.
+    /// These commands are run by the console, unless otherwise stated using the [SUDO] prefix,
+    /// in which case they are executed by the player.
+    ///
+    /// Available placeholders for the commands are the following:
+    ///    * [player]: name of the player
+    ///    * [owner]: name of the owner of the island
+    pub on_respawn_commands: Vec<String>,
     /// Whether deaths are counted or not.
     /// If false, BentoBox does not count deaths and the Level addon does not record deaths against islands.
     pub deaths_counted: bool,
@@ -257,6 +294,12 @@ impl Default for WorldSettings {
             end_islands: false,
             reset_limit: -1,
             leavers_lose_reset: false,
+            kicked_keep_inventory: false,
+            on_join_reset: PlayerReset { health: true, hunger: true, ..PlayerReset::default() },
+            on_leave_reset: PlayerReset::default(),
+            on_join_commands: Vec::new(),
+            on_leave_commands: Vec::new(),
+            on_respawn_commands: Vec::new(),
             deaths_counted: true,
             deaths_max: 10,
             deaths_team_join_reset: true,

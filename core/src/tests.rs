@@ -2278,3 +2278,96 @@ fn a_lone_obsidian_block_is_scooped_back_into_lava_with_an_empty_bucket() {
     bb.set_world_flag(Flag::ObsidianScooping, false).unwrap();
     assert!(!scoop(&alice));
 }
+
+#[test]
+fn joining_and_leaving_an_island_resets_players_and_runs_commands() {
+    let storage = Arc::new(MemoryStorage::default());
+    let load = |kicked_keep_inventory: bool| {
+        let mut bb: BentoBox<TestMode> = BentoBox::load(&env(storage.clone())).unwrap();
+        bb.game_mode.0 = WorldSettings {
+            kicked_keep_inventory,
+            on_join_reset: PlayerReset { experience: true, ..Default::default() },
+            on_leave_reset: PlayerReset { inventory: true, hunger: true, ..Default::default() },
+            on_join_commands: vec!["greet [player] of [owner]".into()],
+            on_leave_commands: vec!["[SUDO]wave".into(), "nonsense [player]".into()],
+            on_respawn_commands: vec!["heal [player]".into()],
+            ..bb.game_mode.0.clone()
+        };
+        Arc::new(bb)
+    };
+    let bb = load(false);
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let (alice, bob) = (platform.join("alice"), platform.join("bob"));
+    let commands = || std::mem::take(&mut *platform.commands.borrow_mut());
+    let full = || PlayerState {
+        inventory: Some([(0, Nbt::Compound(Default::default()))].into()),
+        food: Some(3),
+        experience: Some((7, 0)),
+        health: Some(4.0),
+        ..Default::default()
+    };
+    for player in [&alice, &bob] {
+        *player.state.borrow_mut() = full();
+    }
+    let has = |player: &FakePlayer| {
+        let state = player.state.borrow();
+        (state.inventory.as_ref().is_some_and(|items| !items.is_empty()), state.food, state.experience.is_some(), state.health)
+    };
+
+    // A new island: what is reset on joining goes, and nothing else does.
+    run(&bb, &platform, &alice, &[]);
+    platform.run_ticks();
+    assert_eq!((has(&alice), commands()), ((true, Some(3), false, Some(4.0)), vec!["console: greet alice of alice".to_string()]));
+    // So it is for one who joins a team.
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    platform.run_ticks();
+    assert_eq!((has(&bob), commands()), ((true, Some(3), false, Some(4.0)), vec!["console: greet bob of alice".to_string()]));
+
+    // Leaving takes the inventory. A command that fails is logged.
+    run(&bb, &platform, &bob, &["team", "leave"]);
+    run(&bb, &platform, &bob, &["team", "leave"]);
+    assert_eq!(has(&bob), (false, None, false, Some(4.0)));
+    let ran = commands();
+    assert_eq!(ran[..2], ["bob: wave", "console: nonsense bob"]);
+    assert!(ran[2].starts_with("ERROR Could not execute leave command for bob"), "{ran:?}");
+
+    // One who is kicked while away loses it when they are next in the game, once.
+    let back_on_team = |bb: &Arc<BentoBox<TestMode>>| {
+        let mut island = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();
+        island.members.insert(bob.id(), RanksManager::MEMBER_RANK);
+        bb.islands.lock().unwrap().save(island).unwrap();
+        *bob.state.borrow_mut() = full();
+    };
+    let kick = |bb: &Arc<BentoBox<TestMode>>| {
+        back_on_team(bb);
+        platform.online.borrow_mut().retain(|p| p.id != "bob");
+        run(bb, &platform, &alice, &["team", "kick", "bob"]);
+        run(bb, &platform, &alice, &["team", "kick", "bob"]);
+        platform.online.borrow_mut().push(bob.clone());
+    };
+    kick(&bb);
+    let bb = load(false);
+    *bob.at.borrow_mut() = Some(("world".into(), [0.0, 64.0, 0.0]));
+    block_on(bb.player_is_at(&platform, &bob, [0.0, 64.0, 0.0]));
+    assert!(has(&bob).0, "not in another world");
+    *bob.at.borrow_mut() = Some(("test_world".into(), [0.0, 121.0, 0.0]));
+    block_on(bb.player_is_at(&platform, &bob, [0.0, 121.0, 0.0]));
+    assert_eq!(has(&bob), (false, Some(3), true, Some(4.0)), "only the inventory is owed");
+    *bob.state.borrow_mut() = full();
+    block_on(bb.player_is_at(&platform, &bob, [0.0, 121.0, 0.0]));
+    assert!(has(&bob).0, "and only once");
+
+    // Unless the kicked keep theirs.
+    let bb = load(true);
+    kick(&bb);
+    block_on(bb.player_is_at(&platform, &bob, [0.0, 121.0, 0.0]));
+    assert!(has(&bob).0);
+
+    // Commands at a respawn, in this game's worlds only.
+    commands();
+    block_on(bb.respawned(&platform, &alice.id(), "world"));
+    assert!(commands().is_empty());
+    block_on(bb.respawned(&platform, &alice.id(), "test_world"));
+    assert_eq!(commands(), ["console: heal alice"]);
+}

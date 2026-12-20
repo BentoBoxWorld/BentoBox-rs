@@ -2687,7 +2687,11 @@ impl<G: GameMode> EventHandler<PlayerSpawnLocationEvent> for RespawnHandler<G> {
             let _ = event.update(move |e| e.spawn_pos = (pos[0], pos[1], pos[2]));
         }
         // The server empties what they carry before they are there.
-        arrive_soon(&self.bentobox, id, 2, None);
+        arrive_soon(&self.bentobox, id.clone(), 2, None);
+        let bentobox = self.bentobox.clone();
+        scheduler::schedule_delayed_task(2, move |server| async move {
+            bentobox.respawned(&PumpkinPlatform { server }, &id, &died_in).await;
+        });
     }
 }
 

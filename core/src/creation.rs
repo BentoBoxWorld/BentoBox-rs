@@ -350,6 +350,7 @@ impl<G: GameMode> BentoBox<G> {
             let home = home.unwrap_or_else(|| self.arrival_point(island, environment));
             platform.teleport(player, world_name, home).await?;
             if arrival.is_new {
+                self.joined_island(platform, &arrival.player, island.owner.as_ref()).await;
                 player.set_game_mode(&self.game_mode.settings().default_game_mode).await;
             }
         }
