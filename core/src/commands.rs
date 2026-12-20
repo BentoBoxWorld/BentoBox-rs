@@ -29,7 +29,7 @@ use crate::island::Island;
 use crate::platform::{Platform, PlayerHandle};
 use crate::ranks::RanksManager;
 use crate::storage;
-use crate::types::{BlockPos, PlayerId};
+use crate::types::{BlockPos, Environment, PlayerId};
 
 /// Which command tree: the player command (`/ob`) or the admin command (`/oba`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -986,7 +986,7 @@ impl<G: GameMode> BentoBox<G> {
             return Ok(());
         }
         self.ask_confirmation(&call, None)?;
-        island.homes.remove(&name);
+        island.remove_home(&name);
         self.save_island(island)?;
         self.tell(call.user, "general.success", &[]);
         Ok(())
@@ -997,9 +997,12 @@ impl<G: GameMode> BentoBox<G> {
         let mut island = self.own_island(&call.user.id())?;
         let at = call.user.position();
         let (x, z) = (at[0].floor() as i32, at[2].floor() as i32);
-        if call.user.world() != island.world || !island.on_island(x, z) {
+        let settings = self.game_mode.settings();
+        // The island's part of the nether and of the end are the island too.
+        let environment = settings.environment_of(&call.user.world()).filter(|_| island.on_island(x, z));
+        let Some(environment) = environment else {
             return Err(Fail::key("commands.island.sethome.must-be-on-your-island", &[]));
-        }
+        };
         // As in Java BentoBox the default home counts as one, whether or not it was moved.
         let max = self.max_homes(&island);
         let named = island.homes.keys().filter(|h| !h.is_empty()).count();
@@ -1008,7 +1011,20 @@ impl<G: GameMode> BentoBox<G> {
             self.list_homes(call.user, &island);
             return Ok(());
         }
-        island.homes.insert(name, at);
+        // As in Java BentoBox, a home in the nether or the end is for worlds that allow
+        // it, and is asked about first where the config says so.
+        let (allowed, confirm, key) = match environment {
+            Environment::Normal => (true, false, ""),
+            Environment::Nether => (settings.allow_set_home_in_nether, settings.require_confirmation_to_set_home_in_nether, "nether"),
+            Environment::TheEnd => (settings.allow_set_home_in_the_end, settings.require_confirmation_to_set_home_in_the_end, "the-end"),
+        };
+        if !allowed {
+            return Err(Fail::key(&format!("commands.island.sethome.{key}.not-allowed"), &[]));
+        }
+        if confirm {
+            self.ask_confirmation(&call, Some(&format!("commands.island.sethome.{key}.confirmation")))?;
+        }
+        island.set_home(&name, at, environment);
         self.save_island(island.clone())?;
         self.tell(call.user, "commands.island.sethome.home-set", &[]);
         if island.homes.keys().any(|h| !h.is_empty()) {
@@ -1038,8 +1054,8 @@ impl<G: GameMode> BentoBox<G> {
             if island.homes.keys().any(|h| h.eq_ignore_ascii_case(new)) {
                 return Err(Fail::key("commands.island.renamehome.already-exists", &[]));
             }
-            let at = island.homes.remove(old).ok_or_else(|| Fail::key("commands.island.go.unknown-home", &[]))?;
-            island.homes.insert(new.to_string(), at);
+            let (at, environment) = island.remove_home(old).ok_or_else(|| Fail::key("commands.island.go.unknown-home", &[]))?;
+            island.set_home(new, at, environment);
             self.save_island(island)?;
             Ok(())
         });

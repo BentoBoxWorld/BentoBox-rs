@@ -291,6 +291,27 @@ async fn bskyblock_island_from_a_bundle_and_its_end() {
     bot.expect_chat("Teleporting you to your island").await;
     bot.pause(3000).await;
     assert!((bot.position().x - home.x).abs() < 1.0 && (bot.position().y - home.y).abs() < 1.0, "home again, not at {:?}", bot.position());
+    // A home can be set in the end, after confirming; the island command then leads there.
+    bot.command("tp @s ~1 ~ ~");
+    bot.pause(5000).await;
+    let in_the_end = bot.position();
+    bot.forget();
+    bot.command("island sethome");
+    bot.answer_dialog(0).await;
+    bot.expect_chat("home has been set").await;
+    // Out by a portal beside where they stand, which leads to where the island starts.
+    bot.command("setblock ~1 ~ ~ minecraft:end_portal");
+    bot.pause(500).await;
+    bot.command("tp @s ~1 ~ ~");
+    bot.pause(5000).await;
+    assert!((bot.position().y - home.y).abs() < 1.0, "out of the end to the island, not to {:?}", bot.position());
+    bot.forget();
+    bot.command("island");
+    bot.expect_chat("Teleporting you to your island").await;
+    bot.pause(3000).await;
+    let below = bot.block_at(bot.block_below());
+    assert!(below.contains("EndStone"), "the home in the end, not {below} at {:?}", bot.position());
+    assert!((bot.position().x - in_the_end.x).abs() < 1.0 && (bot.position().z - in_the_end.z).abs() < 1.0, "the home in the end, not {:?}", bot.position());
     bot.leave();
 }
 

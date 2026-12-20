@@ -32,6 +32,9 @@ struct Arrival {
     home: String,
     /// Which of the island's worlds they are going to.
     environment: Environment,
+    /// True if they arrive at a home of the island where it has one in that world;
+    /// false for a trip through a portal, which ends where the island starts there.
+    to_a_home: bool,
     tries: u32,
 }
 
@@ -107,11 +110,14 @@ impl<G: GameMode> BentoBox<G> {
         let gm = self.game_mode.name();
         let settings = self.game_mode.settings();
         let id = player.id();
-        let Some(world) = platform.world(&settings.world_name) else {
+        let existing = self.islands.lock().unwrap().island_of(gm, &id).cloned();
+        // A home may be in the island's part of the nether or the end.
+        let environment =
+            existing.as_ref().filter(|island| island.homes.contains_key(home)).map_or(Environment::Normal, |island| island.home_environment(home));
+        let Some(world) = settings.world_for(environment).and_then(|name| platform.world(&name)) else {
             self.tell(player, "bentobox-rs.errors.no-world", &[("gamemode", &settings.friendly_name)]);
             return Ok(());
         };
-        let existing = self.islands.lock().unwrap().island_of(gm, &id).cloned();
         // A new island is one of several kinds: the player picks first.
         if existing.is_none() && bundle.is_none() && self.blueprints.bundles().len() > 1 {
             let this = self.clone();
@@ -161,7 +167,7 @@ impl<G: GameMode> BentoBox<G> {
                 }
             }
         };
-        let arrival = Arrival { island, is_new, first_ever, player: id, home: home.to_string(), environment: Environment::Normal, tries: 0 };
+        let arrival = Arrival { island, is_new, first_ever, player: id, home: home.to_string(), environment, to_a_home: true, tries: 0 };
         let (min, max) = self.chunks_for(&arrival);
         world.request_chunks(min, max);
         self.finish_later(platform, arrival);
@@ -184,7 +190,16 @@ impl<G: GameMode> BentoBox<G> {
             self.tell(player, "bentobox-rs.errors.no-world", &[("gamemode", &settings.friendly_name)]);
             return;
         };
-        let arrival = Arrival { island, is_new: false, first_ever: false, player: id.clone(), home: home.to_string(), environment, tries: 0 };
+        let arrival = Arrival {
+            island,
+            is_new: false,
+            first_ever: false,
+            player: id.clone(),
+            home: home.to_string(),
+            environment,
+            to_a_home: environment == Environment::Normal,
+            tries: 0,
+        };
         // There must be something to stand on there.
         if environment != Environment::Normal
             && !arrival.island.built_in.iter().any(|built| built == environment.id())
@@ -260,8 +275,13 @@ impl<G: GameMode> BentoBox<G> {
         if let Some(player) = &player {
             match result {
                 Ok(()) if arrival.is_new => self.tell(player, "commands.island.create.pasting.done", &[]),
-                Ok(()) if arrival.environment != Environment::Normal => {}
-                Ok(()) if island.homes.contains_key(&arrival.home) && !arrival.home.is_empty() => {
+                // Through a portal to the nether or the end, nothing is said.
+                Ok(()) if !arrival.to_a_home => {}
+                Ok(())
+                    if island.homes.contains_key(&arrival.home)
+                        && !arrival.home.is_empty()
+                        && island.home_environment(&arrival.home) == arrival.environment =>
+                {
                     self.tell(player, "commands.island.go.teleported", &[("number", &arrival.home)]);
                 }
                 // The spawn is nobody's island, and the spawn command has said where to.
@@ -297,6 +317,9 @@ impl<G: GameMode> BentoBox<G> {
                 island.spawn_points.insert(environment.id().to_string(), point);
             }
             self.islands.lock().unwrap().save(island.clone()).map_err(|e| crate::PlatformError(e.to_string()))?;
+            if environment != Environment::Normal {
+                self.addons.on_island_part_built(self, platform, &island, environment);
+            }
             arrival.island = island;
         } else if arrival.is_new {
             self.game_mode.create_island(world, &arrival.island).await?;
@@ -312,7 +335,9 @@ impl<G: GameMode> BentoBox<G> {
             }
         }
         if let Some(player) = player {
-            let home = if environment == Environment::Normal { island.homes.get(&arrival.home).or_else(|| island.homes.get("")).copied() } else { None };
+            // The home asked for, or else the main one, if it is in this world.
+            let home_here = |home: &str| island.homes.get(home).copied().filter(|_| island.home_environment(home) == environment);
+            let home = if arrival.to_a_home { home_here(&arrival.home).or_else(|| home_here("")) } else { None };
             let home = home.unwrap_or_else(|| self.arrival_point(island, environment));
             platform.teleport(player, world_name, home).await?;
             if arrival.is_new {

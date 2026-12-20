@@ -80,7 +80,7 @@ impl<G: GameMode> BentoBox<G> {
     pub(crate) fn admin_reset_home<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let [name] = call.args else { return Err(Fail::Usage) };
         let mut island = self.island_of_named(name)?;
-        island.homes.remove("");
+        island.remove_home("");
         self.save_island(island)?;
         self.tell(call.user, "commands.admin.resethome.cleared", &[("name", name)]);
         self.tell(call.user, "general.success", &[]);
@@ -93,6 +93,7 @@ impl<G: GameMode> BentoBox<G> {
         let mut island = self.island_of_named(name)?;
         self.ask_confirmation(&call, Some("commands.admin.deletehomes.warning"))?;
         island.homes.retain(|home, _| home.is_empty());
+        island.home_worlds.retain(|home, _| home.is_empty());
         self.save_island(island)?;
         self.tell(call.user, "general.success", &[]);
         Ok(())

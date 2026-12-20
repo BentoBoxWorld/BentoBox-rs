@@ -448,6 +448,68 @@ mod tests {
     }
 
     #[test]
+    fn a_home_set_in_the_nether_is_gone_back_to() {
+        let (bentobox, platform, _, _nether) = setup();
+        let alice = platform.join("alice");
+        run(&bentobox, &platform, &alice, &["create", "default"]);
+        let overworld = alice.at.borrow().clone();
+        assert!(bentobox.use_portal(&platform, &alice, "minecraft:nether_portal"));
+        platform.run_ticks();
+        let there = alice.at.borrow().clone().unwrap();
+        assert_eq!(there.0, NETHER);
+
+        // A home in the nether is asked about first, as in Java BentoBox.
+        alice.messages.borrow_mut().clear();
+        run(&bentobox, &platform, &alice, &["sethome"]);
+        let heard = bentobox_core::text::to_plain(&alice.heard());
+        assert!(heard.contains("Are you sure you want to set your home in the Nether?"), "{heard}");
+        let island = || bentobox.own_island(&PlayerHandle::id(&alice)).unwrap();
+        assert!(island().homes.is_empty());
+        run(&bentobox, &platform, &alice, &["sethome"]);
+        assert_eq!(island().homes.get(""), Some(&there.1));
+        assert_eq!(island().home_environment(""), bentobox_core::Environment::Nether);
+
+        // Out through the portal, which leads to where the island starts and not to a
+        // home in another world; then `go` takes them to the home, in the nether.
+        assert!(bentobox.use_portal(&platform, &alice, "minecraft:nether_portal"));
+        platform.run_ticks();
+        assert_eq!(*alice.at.borrow(), overworld);
+        run(&bentobox, &platform, &alice, &["go"]);
+        assert_eq!(*alice.at.borrow(), Some(there));
+        // A player who dies in the overworld is not sent to coordinates meant for the nether.
+        let respawn = bentobox.respawn_point(WORLD, &PlayerHandle::id(&alice)).unwrap();
+        assert_eq!(Some(respawn), overworld);
+    }
+
+    #[test]
+    fn pvp_is_set_apart_for_the_nether_and_the_end() {
+        let (bentobox, platform, _, _nether) = setup();
+        let alice = platform.join("alice");
+        run(&bentobox, &platform, &alice, &["create", "default"]);
+        let mut island = bentobox.own_island(&PlayerHandle::id(&alice)).unwrap();
+        let bob = PlayerHandle::id(&platform.join("bob"));
+        let hurt = |world: &str| bentobox.check_hurt(world, island.center, &bob, "en-US", false, "minecraft:player");
+        assert!(bentobox_core::text::to_plain(&hurt(NETHER).unwrap_err()).contains("PVP disabled in the Nether"));
+        assert!(bentobox_core::text::to_plain(&hurt("bskyblock_world_the_end").unwrap_err()).contains("PVP disabled in the End"));
+
+        // Turned on for the nether, it is still off in the overworld and the end.
+        island.flags.insert("PVP_NETHER".into(), bentobox_core::flags::ON);
+        bentobox.islands.lock().unwrap().save(island.clone()).unwrap();
+        assert_eq!(hurt(NETHER), Ok(()));
+        assert!(hurt(WORLD).is_err() && hurt("bskyblock_world_the_end").is_err());
+
+        // Both are in the settings panel of a game mode with islands in those worlds.
+        run(&bentobox, &platform, &alice, &["settings"]);
+        let shown = || platform.panels.borrow()[&PlayerHandle::id(&alice)].clone();
+        let tab = shown().items.iter().find(|item| item.id == "tab:SETTING").unwrap().slot;
+        assert!(bentobox.panel_click(&platform, &PlayerHandle::id(&alice), tab, Click::Left));
+        platform.run_ticks();
+        let nether_pvp = shown().items.into_iter().find(|item| item.id == "PVP_NETHER").expect("nether PVP is listed");
+        assert_eq!((nether_pvp.icon.as_str(), bentobox_core::text::to_plain(&nether_pvp.name)), ("minecraft:iron_axe", "Nether PVP".to_string()));
+        assert!(shown().items.iter().any(|item| item.id == "PVP_END" && item.icon == "minecraft:end_crystal"));
+    }
+
+    #[test]
     fn a_nether_portal_leads_to_the_islands_nether_and_back() {
         let (bentobox, platform, _, nether) = setup();
         let alice = platform.join("alice");

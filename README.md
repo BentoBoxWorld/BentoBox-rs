@@ -174,6 +174,16 @@ islands and go to its nether and end. See the roadmap for what is still to come.
   protection in all three. A portal takes a player to the island's part of the other
   world, which is built from the bundle's blueprint the first time anyone goes, and
   back again. Deleting or resetting an island clears all three.
+  - A home can be set in the island's part of the nether or the end, and `go` leads
+    there. As in Java BentoBox, `allow-set-home-in-nether` and
+    `require-confirmation-to-set-home-in-nether` under `[world]` (both true), and the
+    same two ending in `-the-end`, say whether it may be done and whether it is asked
+    about first.
+  - Players hurting each other there is a setting of its own: `PVP_NETHER` and
+    `PVP_END`, beside `PVP_OVERWORLD` in the settings panel of a game mode whose
+    islands have a part in those worlds.
+  - The Level addon counts those parts with `nether: true` and `end: true` in its
+    config. What a part is made of when it is built does not count, as with a new island.
 - `reload` (admin) reads the game mode's config, the addons' configs, OneBlock's phase
   files, blueprints, panel templates and locale files again without a restart. A file
   with a mistake is reported and what was loaded stays in use. The world name, the
@@ -187,7 +197,7 @@ islands and go to its nether and end. See the roadmap for what is still to come.
 The [roadmap](ROADMAP.md) has the order things will be done in. In short:
 
 - **Framework**
-  - Most of Java's 150 flags (42 are in), command ranks, typing "confirm" before a reset.
+  - Most of Java's 150 flags (44 are in), command ranks, typing "confirm" before a reset.
   - The `language` command; the team, invite and homes panels.
   - Admin `purge`, `team fix`, `setprotectionlocation`, `range display` and bonus ranges.
   - Team invitations and pending confirmations do not outlast a restart.
@@ -199,8 +209,10 @@ The [roadmap](ROADMAP.md) has the order things will be done in. In short:
   - What the server gives a plugin no way to read or set: what item frames hold,
     paintings' pictures, horses' looks and saddles, villager types and trades.
 - **Nether and End**
-  - Homes and PVP settings of their own; the level of an island's nether and end parts;
-    a vanilla nether or end for a game mode without islands there.
+  - A vanilla nether or end for a game mode without islands there, with the nether's
+    spawn protection; making a portal where a player arrives (`create-and-link-portals`,
+    `make-nether-portals`, `make-end-portals`); block values of their own for a world
+    in Level's `blockconfig.yml`.
 - **Game modes**: AcidIsland, CaveBlock, SkyGrid and Boxed.
 - **OneBlock**: MythicMobs bosses in finales; a finale boss can still change blocks
   (creepers, withers); the bank and economy phase requirements.
