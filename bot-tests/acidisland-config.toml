@@ -1,0 +1,4 @@
+# AcidIsland settings for the bot tests. What is not given here keeps its default.
+[acid.damage.acid]
+# Little enough for a bot to live through a few seconds of it and say what it felt.
+player = 4.0

@@ -1,0 +1,17 @@
+[package]
+name = "bentobox-acidisland"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "AcidIsland game mode for BentoBox-rs"
+
+[dependencies]
+bentobox-core.workspace = true
+serde.workspace = true
+include_dir.workspace = true
+
+[dev-dependencies]
+bentobox-core = { workspace = true, features = ["testing"] }
+toml.workspace = true
+bentobox-level.workspace = true

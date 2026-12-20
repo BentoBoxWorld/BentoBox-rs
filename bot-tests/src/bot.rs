@@ -211,6 +211,11 @@ impl Bot {
         seen.dialogs.clear();
     }
 
+    /// The bot's health points: 20 when unhurt.
+    pub fn health(&self) -> f32 {
+        self.client.health().expect("the bot's health")
+    }
+
     pub fn deaths(&self) -> u32 {
         self.seen.lock().unwrap().deaths
     }

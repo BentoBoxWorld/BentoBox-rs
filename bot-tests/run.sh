@@ -29,6 +29,8 @@ mkdir -p "$SERVER/plugins/data/bentobox/oneblock"
 cp oneblock-config.toml "$SERVER/plugins/data/bentobox/oneblock/config.toml"
 mkdir -p "$SERVER/plugins/data/bentobox/bskyblock"
 cp bskyblock-config.toml "$SERVER/plugins/data/bentobox/bskyblock/config.toml"
+mkdir -p "$SERVER/plugins/data/bentobox/acidisland"
+cp acidisland-config.toml "$SERVER/plugins/data/bentobox/acidisland/config.toml"
 
 # The server's console is a pipe, so that scenarios can type commands into it.
 mkfifo "$SERVER/console"

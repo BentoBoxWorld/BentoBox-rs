@@ -37,6 +37,7 @@ scenarios!(
     visitors_cannot_hurt_mobs,
     console_level_report,
     cooldown_refuses_a_reset_and_teleports_wait_for_standing_still,
+    acidisland_water_burns,
 );
 
 /// A new island for the bot, standing on it.
@@ -291,6 +292,35 @@ async fn bskyblock_island_from_a_bundle_and_its_end() {
     bot.expect_chat("Teleporting you to your island").await;
     bot.pause(3000).await;
     assert!((bot.position().x - home.x).abs() < 1.0 && (bot.position().y - home.y).abs() < 1.0, "home again, not at {:?}", bot.position());
+    bot.leave();
+}
+
+async fn acidisland_water_burns() {
+    // A third game mode: an island in a sea of acid.
+    let bot = Bot::join("Acie").await;
+    bot.command("ai");
+    let panel = bot.panel("Pick").await;
+    assert!(panel.has("The Original AcidIsland"), "the game mode's own bundles are offered");
+    panel.click("The Original AcidIsland");
+    bot.expect_chat("Your island is ready").await;
+    bot.pause(3000).await;
+    let home = bot.position();
+    assert!(home.y > 64.0, "the player stands on the island above the sea, not at {home:?}");
+    assert_ne!(bot.block_at(bot.block_below()), "Air", "the island was built");
+    // Dry land does not burn.
+    bot.pause(4000).await;
+    assert_eq!((bot.health(), bot.deaths()), (20.0, 0), "nobody is burned on their island");
+    // The world is a sea up to its sea height, well away from the island too.
+    let sea = BlockPos::new(home.x as i32 + 40, 63, home.z as i32);
+    console(&format!("tp Acie {} 62 {}", sea.x, sea.z));
+    bot.pause(1500).await;
+    assert_eq!(bot.block_at(sea), "Water", "the sea is there at {sea:?}");
+    // In it, after two seconds of grace, the acid burns every second.
+    bot.pause(5000).await;
+    assert!(bot.health() < 20.0 || bot.deaths() > 0, "the acid burns: health {} at {:?}", bot.health(), bot.position());
+    // Home is dry again.
+    bot.command("ai");
+    bot.expect_chat("Teleporting you to your island").await;
     bot.leave();
 }
 
