@@ -149,6 +149,25 @@ pub struct WorldSettings {
     /// As a result, only one island per gamemode are allowed to share the same name.
     /// Note that island names are purely cosmetics and are not used as a way to programmatically identify islands.
     pub name_uniqueness: bool,
+    /// Disable teams entirely in this world. If true, players cannot invite others to their island
+    /// team; they can still use trust and coop. Existing teams stay until they are disbanded with
+    /// the admin team disbandall command.
+    pub teams_disabled: bool,
+    /// How long a team, trust or coop invite stays open, in hours.
+    /// An invite that is not accepted or declined in this time is withdrawn automatically.
+    /// Set to 0 for invites that never expire.
+    pub invite_expiry_hours: u64,
+    /// Ask the recipient to confirm trust or coop invites.
+    /// Team invites will always require confirmation, for safety concerns.
+    pub invite_confirmation: bool,
+    /// Time in seconds that players have to confirm sensitive commands, e.g. island reset.
+    pub confirmation_time: u64,
+    /// Ask the player to confirm the kick command by typing it again.
+    pub kick_confirmation: bool,
+    /// Ask the player to confirm the leave command by typing it again.
+    pub leave_confirmation: bool,
+    /// Ask the player to confirm the reset command by typing it again.
+    pub reset_confirmation: bool,
     /// How long a player must wait until they can rejoin a team island after being kicked in minutes.
     /// This slows the effectiveness of players repeating challenges
     /// by repetitively being invited to a team island.
@@ -187,6 +206,13 @@ pub struct WorldSettings {
     /// Invincible visitors. List of damages that will not affect visitors.
     /// Make list blank if visitors should receive all damages
     pub invincible_visitors: Vec<String>,
+    /// By default, if the destination is not safe, the plugin will try to search for a safe spot around the destination.
+    /// This allows to change the distance for searching this spot. Larger value will mean longer position search.
+    pub safe_spot_search_range: i32,
+    /// If the destination is not safe, the search also goes up and down from the destination.
+    /// This setting limits how far.
+    /// If set to 0, the search stays at the destination's height.
+    pub safe_spot_search_vertical_range: i32,
     /// Remove hostile mob on teleport box radius
     /// If hostile mobs are cleared on player teleport, then this sized box will be cleared
     /// around the player. e.g. 5 means a 10 x 10 x 10 box around the player
@@ -215,6 +241,11 @@ pub struct WorldSettings {
     /// These settings/flags are hidden from users
     /// Ops can toggle hiding in-game using SHIFT-LEFT-CLICK on flags in settings
     pub hidden_flags: Vec<String>,
+    /// Visitor banned commands - Visitors to islands cannot use these commands in this world
+    pub visitor_banned_commands: Vec<String>,
+    /// Falling banned commands - players cannot use these commands when falling
+    /// if the PREVENT_TELEPORT_WHEN_FALLING world setting flag is active
+    pub falling_banned_commands: Vec<String>,
     /// Sea height (don't changes this mid-game unless you delete the world)
     /// Minimum is 0, which means you are playing Skyblock!
     /// If sea height is less than about 10, then players will drop right through it
@@ -309,6 +340,13 @@ impl Default for WorldSettings {
             name_uniqueness: false,
             obsidian_scooping_radius: 2,
             obsidian_scooping_cooldown: 1,
+            teams_disabled: false,
+            invite_expiry_hours: 24,
+            invite_confirmation: false,
+            confirmation_time: 10,
+            kick_confirmation: true,
+            leave_confirmation: true,
+            reset_confirmation: true,
             invite_cooldown: 60,
             coop_cooldown: 5,
             trust_cooldown: 5,
@@ -319,6 +357,8 @@ impl Default for WorldSettings {
             default_game_mode: "SURVIVAL".into(),
             dialogs: Default::default(),
             invincible_visitors: crate::visitors::INVINCIBLE_VISITORS.map(String::from).to_vec(),
+            safe_spot_search_range: 16,
+            safe_spot_search_vertical_range: 400,
             clear_radius: 5.0,
             flingback: 5.0,
             teleport_remove_mobs: false,
@@ -327,6 +367,8 @@ impl Default for WorldSettings {
             default_island_flags: Default::default(),
             default_island_settings: Default::default(),
             hidden_flags: Vec::new(),
+            visitor_banned_commands: ["spawner", "spawnmob"].map(String::from).to_vec(),
+            falling_banned_commands: ["warp", "spawn"].map(String::from).to_vec(),
             sea_height: 0,
             water_block: "minecraft:water".into(),
             ocean_floor: false,
@@ -490,6 +532,12 @@ pub trait GameMode: Send + Sync + Sized + 'static {
     fn spawn_point(&self, island: &Island) -> [f64; 3] {
         let c = island.center;
         [f64::from(c.x) + 0.5, f64::from(c.y) + 1.0, f64::from(c.z) + 0.5]
+    }
+
+    /// True if players are harmed by the water in this game's worlds, so that they must
+    /// not be put in it.
+    fn water_unsafe(&self) -> bool {
+        false
     }
 
     /// Called when an island is deleted: clear what can be cleared of its blocks, and the

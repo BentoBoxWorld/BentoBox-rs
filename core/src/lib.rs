@@ -6,8 +6,10 @@
 // So that what `#[derive(ConfigComments)]` writes also works inside this crate.
 extern crate self as bentobox_core;
 
+mod about;
 pub mod addons;
 mod admin_commands;
+mod banned_commands;
 pub mod bentobox;
 pub mod blueprint_admin;
 pub mod blueprints;
@@ -23,6 +25,7 @@ pub mod effects;
 pub mod flags;
 pub mod gamemode;
 pub mod grid;
+mod invites;
 pub mod island;
 pub mod islands_manager;
 pub mod items;
@@ -60,6 +63,7 @@ pub mod testing;
 #[cfg(test)]
 mod tests;
 
+pub use about::{COMMAND as ABOUT_COMMAND, GameInfo, VERSION as ABOUT_VERSION};
 pub use addons::{Addon, AddonSet, NoAddon};
 pub use bentobox::BentoBox;
 pub use blueprint_admin::BlueprintCommand;

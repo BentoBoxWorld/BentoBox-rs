@@ -595,6 +595,31 @@ pub fn to_item_json(message: &str) -> String {
     serde_json::json!({ "text": "", "italic": false, "extra": spans }).to_string()
 }
 
+/// Finds what a player meant by a name they typed, among names that each lead somewhere:
+/// the name itself, else the one that is the same but for case, colours, underscores and
+/// spaces, else the only one it is the beginning of. Nothing if that is not clear.
+pub fn best_match<'a>(typed: &str, names: impl Iterator<Item = (&'a str, &'a str)>) -> Option<&'a str> {
+    let plain = |name: &str| to_plain(name).to_lowercase().replace('_', " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let names: Vec<(&str, &str, String)> = names.map(|(name, leads_to)| (name, leads_to, plain(name))).collect();
+    if let Some((_, leads_to, _)) = names.iter().find(|(name, ..)| *name == typed) {
+        return Some(leads_to);
+    }
+    let typed = plain(typed);
+    if typed.is_empty() {
+        return None;
+    }
+    let only = |matches: &dyn Fn(&str) -> bool| {
+        let mut found: Vec<&str> = names.iter().filter(|(.., name)| matches(name)).map(|(_, leads_to, _)| *leads_to).collect();
+        found.dedup();
+        (found.len(), found.first().copied())
+    };
+    match only(&|name| name == typed) {
+        (0, _) => Some(only(&|name| name.starts_with(&typed))).filter(|(count, _)| *count == 1).and_then(|(_, found)| found),
+        (1, found) => found,
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

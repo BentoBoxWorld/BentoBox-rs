@@ -11,9 +11,11 @@ use crate::gamemode::GameMode;
 use crate::island::Island;
 use crate::panels::{Click, Panel};
 use crate::platform::{Platform, PlayerHandle, WorldAccess};
+use crate::safety::{nearest_safe_spot, safe_in_water_or_out};
 use crate::standard_worlds::PortalWay;
 use crate::templates::Button;
-use crate::types::{Environment, PlayerId};
+use crate::types::{BlockPos, Environment, PlayerId};
+use crate::visits::block_at;
 
 /// How long to wait for an island's chunks before giving up (10 seconds).
 pub(crate) const MAX_CHUNK_WAIT_TICKS: u32 = 200;
@@ -36,6 +38,9 @@ struct Arrival {
     /// True if they arrive at a home of the island where it has one in that world;
     /// false for a trip through a portal, which ends where the island starts there.
     to_a_home: bool,
+    /// True once where they were to arrive turned out not to be safe, and the chunks
+    /// around it are loaded to find somewhere that is.
+    searching: bool,
     tries: u32,
 }
 
@@ -168,7 +173,7 @@ impl<G: GameMode> BentoBox<G> {
                 }
             }
         };
-        let arrival = Arrival { island, is_new, first_ever, player: id, home: home.to_string(), environment, to_a_home: true, tries: 0 };
+        let arrival = Arrival { island, is_new, first_ever, player: id, home: home.to_string(), environment, to_a_home: true, searching: false, tries: 0 };
         let (min, max) = self.chunks_for(&arrival);
         world.request_chunks(min, max);
         self.finish_later(platform, arrival);
@@ -208,7 +213,17 @@ impl<G: GameMode> BentoBox<G> {
             self.tell(player, "bentobox-rs.errors.no-world", &[("gamemode", &settings.friendly_name)]);
             return;
         };
-        let arrival = Arrival { island, is_new: false, first_ever: false, player: id.clone(), home: home.to_string(), environment, to_a_home, tries: 0 };
+        let arrival = Arrival {
+            island,
+            is_new: false,
+            first_ever: false,
+            player: id.clone(),
+            home: home.to_string(),
+            environment,
+            to_a_home,
+            searching: false,
+            tries: 0,
+        };
         // There must be something to stand on there.
         if environment != Environment::Normal
             && !arrival.island.built_in.iter().any(|built| built == environment.id())
@@ -239,11 +254,59 @@ impl<G: GameMode> BentoBox<G> {
         own.or_else(|| self.blueprints.default_bundle().and_then(|bundle| self.blueprints.blueprint(&bundle.unique_id, environment)))
     }
 
-    /// The chunks an arrival needs loaded: the island's centre, and all a blueprint covers.
+    /// The chunks an arrival needs loaded: where the player will stand, and all a
+    /// blueprint covers.
     fn chunks_for(&self, arrival: &Arrival) -> Chunks {
         let center = arrival.island.center;
-        let chunk = (center.x >> 4, center.z >> 4);
-        self.blueprint_for(arrival).map_or((chunk, chunk), |blueprint| blueprint.chunks(center))
+        let at = if arrival.is_new { center } else { block_at(self.destination(arrival)) };
+        let range = if arrival.searching { self.game_mode.settings().safe_spot_search_range.max(0) } else { 0 };
+        let (min, max) = (((at.x - range) >> 4, (at.z - range) >> 4), ((at.x + range) >> 4, (at.z + range) >> 4));
+        match self.blueprint_for(arrival) {
+            None => (min, max),
+            Some(blueprint) => {
+                let (from, to) = blueprint.chunks(center);
+                ((min.0.min(from.0), min.1.min(from.1)), (max.0.max(to.0), max.1.max(to.1)))
+            }
+        }
+    }
+
+    /// Where the player is to arrive: the home asked for, or else the main one, if it is in
+    /// this world; or else where the island starts.
+    fn destination(&self, arrival: &Arrival) -> [f64; 3] {
+        let (island, environment) = (&arrival.island, arrival.environment);
+        let home_here = |home: &str| island.homes.get(home).copied().filter(|_| island.home_environment(home) == environment);
+        let home = if arrival.to_a_home { home_here(&arrival.home).or_else(|| home_here("")) } else { None };
+        home.unwrap_or_else(|| self.arrival_point(island, environment))
+    }
+
+    /// Where to put a player who goes to `to`: there if it is safe, or else the nearest
+    /// place on the island that is. Nothing if the chunks around must be loaded first.
+    async fn safe_arrival<W: crate::WorldAccess>(&self, world: &W, arrival: &Arrival, to: [f64; 3]) -> Option<[f64; 3]> {
+        let (feet, water_unsafe, settings) = (block_at(to), self.game_mode.water_unsafe(), self.game_mode.settings());
+        // On a slab or a carpet the feet are inside the block stood on.
+        let on_top = BlockPos::new(feet.x, feet.y + 1, feet.z);
+        if [feet, on_top].into_iter().any(|feet| safe_in_water_or_out(world, feet, water_unsafe)) {
+            return Some(to);
+        }
+        if !arrival.searching {
+            return None;
+        }
+        let island = &arrival.island;
+        let ranges = (settings.safe_spot_search_range.max(0), settings.safe_spot_search_vertical_range.max(0));
+        let on_island = |x: i32, z: i32| island.on_island(x, z);
+        if let Some(found) = nearest_safe_spot(world, feet, ranges, water_unsafe, on_island) {
+            return Some(found);
+        }
+        // As in Java BentoBox, a place to stand is made where there is none.
+        let block = match arrival.environment {
+            Environment::Normal => "minecraft:cobblestone",
+            Environment::Nether => "minecraft:netherrack",
+            Environment::TheEnd => "minecraft:end_stone",
+        };
+        for (dy, block) in [(-1, block), (0, "minecraft:air"), (1, "minecraft:air"), (2, block)] {
+            let _ = world.set_block(BlockPos::new(feet.x, feet.y + dy, feet.z), block).await;
+        }
+        Some([f64::from(feet.x) + 0.5, f64::from(feet.y), f64::from(feet.z) + 0.5])
     }
 
     fn finish_later<P: Platform>(self: &Arc<Self>, platform: &P, arrival: Arrival) {
@@ -267,9 +330,15 @@ impl<G: GameMode> BentoBox<G> {
                 Err(format!("the island's chunks did not load within {} seconds", MAX_CHUNK_WAIT_TICKS / 20))
             }
             Some(world) => {
-                let built = self.build_and_arrive(&platform, &world, &world_name, &mut arrival, player.as_ref()).await;
+                let arrived = self.build_and_arrive(&platform, &world, &world_name, &mut arrival, player.as_ref()).await;
                 world.release_chunks(min, max);
-                built.map_err(|e| e.0)
+                if let Ok(false) = arrived {
+                    (arrival.searching, arrival.tries) = (true, 0);
+                    let (min, max) = self.chunks_for(&arrival);
+                    world.request_chunks(min, max);
+                    return self.finish_later(&platform, arrival);
+                }
+                arrived.map(drop).map_err(|e| e.0)
             }
         };
         let island = &arrival.island;
@@ -296,12 +365,18 @@ impl<G: GameMode> BentoBox<G> {
                 // The spawn is nobody's island, and the spawn command has said where to.
                 Ok(()) if island.spawn => {}
                 Ok(()) => self.tell(player, "commands.island.go.teleport", &[]),
-                Err(error) => self.tell(player, "bentobox-rs.errors.general", &[("error", &error)]),
+                Err(error) if arrival.is_new => self.tell(player, "bentobox-rs.errors.general", &[("error", &error)]),
+                Err(error) => {
+                    self.tell(player, "commands.island.go.failure", &[]);
+                    platform.log(true, &format!("{} could not teleport to their island: {error}", player.name()));
+                }
             }
         }
     }
 
     /// Builds what is not built yet of the island in this world, then brings the player.
+    /// False if they have not been brought, because it is not safe there and the chunks
+    /// around must be loaded to find somewhere that is.
     async fn build_and_arrive<P: Platform>(
         self: &Arc<Self>,
         platform: &P,
@@ -309,7 +384,7 @@ impl<G: GameMode> BentoBox<G> {
         world_name: &str,
         arrival: &mut Arrival,
         player: Option<&P::Player>,
-    ) -> Result<(), crate::PlatformError> {
+    ) -> Result<bool, crate::PlatformError> {
         let environment = arrival.environment;
         let language = player.map_or_else(|| crate::locale::DEFAULT_LANGUAGE.to_string(), PlayerHandle::locale);
         if let Some(blueprint) = self.blueprint_for(arrival) {
@@ -344,17 +419,17 @@ impl<G: GameMode> BentoBox<G> {
             }
         }
         if let Some(player) = player {
-            // The home asked for, or else the main one, if it is in this world.
-            let home_here = |home: &str| island.homes.get(home).copied().filter(|_| island.home_environment(home) == environment);
-            let home = if arrival.to_a_home { home_here(&arrival.home).or_else(|| home_here("")) } else { None };
-            let home = home.unwrap_or_else(|| self.arrival_point(island, environment));
-            platform.teleport(player, world_name, home).await?;
+            let to = self.destination(arrival);
+            // A new island is as its maker meant it to be.
+            let to = if arrival.is_new { Some(to) } else { self.safe_arrival(world, arrival, to).await };
+            let Some(to) = to else { return Ok(false) };
+            platform.teleport(player, world_name, to).await?;
             if arrival.is_new {
                 self.joined_island(platform, &arrival.player, island.owner.as_ref()).await;
                 player.set_game_mode(&self.game_mode.settings().default_game_mode).await;
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Who an island's blueprints are pasted for: the owner's name, and the welcome sign's

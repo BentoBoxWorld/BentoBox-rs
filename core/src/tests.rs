@@ -405,6 +405,8 @@ fn admin(bb: &Arc<BentoBox<TestMode>>, platform: &FakePlatform, player: &FakePla
 #[test]
 fn sethome_moves_where_go_takes_you_and_only_works_on_your_island() {
     let (bb, platform, alice, bob, _) = two_islands();
+    let floor = |x: i32, y: i32, z: i32| platform.world.as_ref().unwrap().blocks.borrow_mut().insert(BlockPos::new(x, y, z), "minecraft:stone".into());
+    floor(10, 129, -4);
     *alice.at.borrow_mut() = Some(("test_world".into(), [10.5, 130.0, -3.5]));
     assert!(run(&bb, &platform, &alice, &["sethome"]).contains("home has been set"));
     *alice.at.borrow_mut() = None;
@@ -419,7 +421,11 @@ fn sethome_moves_where_go_takes_you_and_only_works_on_your_island() {
 #[test]
 fn homes_can_be_named_up_to_the_limit_gone_to_listed_and_deleted() {
     let (bb, platform, alice, _bob, _) = two_islands();
-    let stand = |x: f64| *alice.at.borrow_mut() = Some(("test_world".into(), [x, 130.0, 0.5]));
+    let stand = |x: f64| {
+        let floor = BlockPos::new(x as i32, 129, 0);
+        platform.world.as_ref().unwrap().blocks.borrow_mut().insert(floor, "minecraft:stone".into());
+        *alice.at.borrow_mut() = Some(("test_world".into(), [x, 130.0, 0.5]));
+    };
     let at = || alice.at.borrow().clone().unwrap().1[0];
     stand(5.5);
     let heard = said(&bb, &platform, &alice, &["sethome", "farm"]);
@@ -1944,6 +1950,7 @@ fn an_admin_makes_a_spawn_island_and_gives_islands_spawn_points() {
     *admin_player.at.borrow_mut() = Some(("test_world".into(), [0.5, 500.0, 99_999.5]));
     assert_eq!(adm(&["setspawn"]), "There is no island here.");
     let spot = [f64::from(center.x) + 3.5, 121.0, f64::from(center.z) + 0.5];
+    platform.world.as_ref().unwrap().blocks.borrow_mut().insert(BlockPos::new(center.x + 3, 120, center.z), "minecraft:stone".into());
     *admin_player.at.borrow_mut() = Some(("test_world".into(), spot));
     assert!(adm(&["setspawn"]).contains("again"), "asks first");
     assert_eq!(adm(&["setspawn"]), "Successfully set this island as the spawn for this world.");
@@ -2370,4 +2377,201 @@ fn joining_and_leaving_an_island_resets_players_and_runs_commands() {
     assert!(commands().is_empty());
     block_on(bb.respawned(&platform, &alice.id(), "test_world"));
     assert_eq!(commands(), ["console: heal alice"]);
+    // A second respawn for the same death does not count; one for a later death does.
+    block_on(bb.respawned(&platform, &alice.id(), "test_world"));
+    assert!(commands().is_empty());
+    platform.advance(5000);
+    block_on(bb.respawned(&platform, &alice.id(), "test_world"));
+    assert_eq!(commands(), ["console: heal alice"]);
+}
+
+#[test]
+fn some_commands_are_not_for_visitors_or_the_falling() {
+    let (bb, _, alice, bob, _) = two_islands();
+    for player in [&alice, &bob] {
+        *player.at.borrow_mut() = Some(("test_world".into(), [0.5, 121.0, 0.5]));
+    }
+    let refused = |player: &FakePlayer, command: &str| bb.command_refused(player, command, false).map(|why| text::to_plain(&why));
+    // Alice's island: she may, and Bob may not.
+    assert_eq!(refused(&alice, "/spawner pig"), None);
+    assert_eq!(refused(&bob, "/Spawner pig").as_deref(), Some("Island protected: Command is banned for visitors."));
+    assert_eq!((refused(&bob, "/spawners"), refused(&bob, "/")), (None, None));
+    assert_eq!(bb.command_refused(&bob, "/spawner", true), None, "operators may");
+    // Falling counts once the world setting is on.
+    bob.falling.set(true);
+    assert_eq!(refused(&bob, "/warp alice"), None);
+    bb.set_world_flag(Flag::PreventTeleportWhenFalling, true).unwrap();
+    assert!(refused(&bob, "warp alice").is_some_and(|why| why.contains("fall")));
+    assert_eq!(refused(&alice, "/warp bob"), None, "she is not falling");
+    // Elsewhere none of it matters.
+    *bob.at.borrow_mut() = Some(("world".into(), [0.5, 121.0, 0.5]));
+    assert_eq!((refused(&bob, "/spawner"), refused(&bob, "/warp alice")), (None, None));
+}
+
+#[test]
+fn the_frameworks_own_command_says_what_is_running() {
+    let bb: Arc<BentoBox<ModeWithAddon>> = Arc::new(BentoBox::load(&env(Arc::new(MemoryStorage::default()))).unwrap());
+    let admin = FakePlayer::named("admin");
+    let other = GameInfo {
+        name: "Sky".into(),
+        world: "a_world".into(),
+        worlds: vec![(Environment::Normal, true), (Environment::Nether, false)],
+        addons: vec!["Things"],
+    };
+    let games = [bb.game_info(), other];
+    bb.about_command(&admin, &["VER"], ("Pumpkin", "26.4"), &games);
+    let heard: Vec<String> = admin.messages.borrow().iter().map(|line| text::to_plain(line)).collect();
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(
+        heard,
+        [
+            "Running Pumpkin 26.4.".to_string(),
+            format!("BentoBox version: {version}"),
+            "Database: JSON".into(),
+            "Loaded Game Worlds:".into(),
+            "a_world (Sky): Overworld, Nether*".into(),
+            "test_world (Test): Overworld".into(),
+            "Loaded Addons:".into(),
+            format!("Sky {version} (ENABLED)"),
+            format!("Test {version} (ENABLED)"),
+            format!("Things {version} (ENABLED)"),
+        ]
+    );
+    admin.messages.borrow_mut().clear();
+    bb.about_command(&admin, &[], ("Pumpkin", "26.4"), &games);
+    assert!(admin.heard().contains("/bentobox version"), "{}", admin.heard());
+}
+
+#[test]
+fn invitations_are_saved_run_out_and_are_made_once() {
+    let storage = Arc::new(MemoryStorage::default());
+    let load = |invite_confirmation: bool| {
+        let mut bb: BentoBox<TestMode> = BentoBox::load(&env(storage.clone())).unwrap();
+        bb.game_mode.0.invite_confirmation = invite_confirmation;
+        Arc::new(bb)
+    };
+    let bb = load(false);
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let (alice, bob, carol) = (platform.join("alice"), platform.join("bob"), platform.join("carol"));
+    for owner in [&alice, &carol] {
+        run(&bb, &platform, owner, &[]);
+        platform.run_ticks();
+    }
+    let rank = |bb: &Arc<BentoBox<TestMode>>| bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().rank_of(&bob.id());
+    assert!(run(&bb, &platform, &alice, &["team", "invite", "bob"]).contains("Invitation sent"));
+    assert!(run(&bb, &platform, &alice, &["team", "invite", "bob"]).contains("already invited"));
+    // After a restart it is still there. Another's takes its place.
+    let bb = load(false);
+    assert!(run(&bb, &platform, &carol, &["team", "invite", "bob"]).contains("Invitation sent"));
+    assert!(carol.heard().contains("Removing invite"));
+    let bb = load(false);
+    assert!(run(&bb, &platform, &alice, &["team", "uninvite", "bob"]).contains("bob"));
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+    // A day later it has run out, for good.
+    platform.advance(24 * 60 * 60 * 1000 + 1);
+    assert!(run(&bb, &platform, &bob, &["team", "accept"]).contains("No one invited you"));
+    assert!(run(&load(false), &platform, &bob, &["team", "accept"]).contains("No one invited you"));
+
+    // With the setting on, the trusted and the cooped are asked as well.
+    let bb = load(true);
+    run(&bb, &platform, &alice, &["team", "coop", "bob"]);
+    assert_eq!(rank(&bb), RanksManager::VISITOR_RANK);
+    assert!(bob.heard().contains("as a coop member"));
+    assert!(run(&bb, &platform, &alice, &["team", "coop", "bob"]).contains("already invited"));
+    assert!(run(&bb, &platform, &bob, &["team", "accept"]).contains("You were cooped by alice"));
+    assert_eq!((rank(&bb), alice.last_message().contains("You cooped bob")), (RanksManager::COOP_RANK, true));
+    run(&bb, &platform, &alice, &["team", "trust", "bob"]);
+    assert!(run(&bb, &platform, &bob, &["team", "accept"]).contains("You are trusted by alice"));
+    assert_eq!(rank(&bb), RanksManager::TRUSTED_RANK);
+}
+
+#[test]
+fn teams_can_be_turned_off_and_confirmations_too() {
+    let storage = Arc::new(MemoryStorage::default());
+    let load = |change: &dyn Fn(&mut WorldSettings)| {
+        let mut bb: BentoBox<TestMode> = BentoBox::load(&env(storage.clone())).unwrap();
+        change(&mut bb.game_mode.0);
+        Arc::new(bb)
+    };
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let (alice, bob) = (platform.join("alice"), platform.join("bob"));
+    let bb = load(&|settings| settings.leave_confirmation = false);
+    run(&bb, &platform, &alice, &[]);
+    platform.run_ticks();
+    alice.messages.borrow_mut().clear();
+    run(&bb, &platform, &alice, &["team"]);
+    assert!(alice.heard().contains("You can invite 3 more players"), "{}", alice.heard());
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+
+    // Off: no new members, and an invitation does not help.
+    let off = load(&|settings| settings.teams_disabled = true);
+    assert!(run(&off, &platform, &alice, &["team", "invite", "bob"]).contains("Teams are disabled"));
+    assert!(run(&off, &platform, &bob, &["team", "accept"]).contains("Teams are disabled"));
+    assert!(run(&off, &platform, &bob, &["team", "accept"]).contains("No one invited you"));
+
+    let bb = load(&|settings| settings.leave_confirmation = false);
+    run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+    run(&bb, &platform, &bob, &["team", "accept"]);
+    platform.run_ticks();
+    // Away for three hours, as the others can see.
+    platform.online.borrow_mut().retain(|p| p.id != "bob");
+    bb.change_player(&bob.id(), |record| record.last_seen = platform.now_ms());
+    platform.advance(3 * 60 * 60 * 1000);
+    run(&bb, &platform, &alice, &["team"]);
+    assert!(alice.heard().contains("bob (3 hours ago)"), "{}", alice.heard());
+    // Leaving takes one command.
+    assert!(run(&bb, &platform, &bob, &["team", "leave"]).contains("You left this island"));
+}
+
+#[test]
+fn going_home_forgives_how_a_name_is_typed() {
+    let names = [("Home", "1"), ("Iron Farm", "2"), ("iron_mine", "3"), ("<red>Tower</red>", "4"), ("home", "5")];
+    let go = |typed: &str| text::best_match(typed, names.into_iter());
+    assert_eq!((go("Home"), go("home")), (Some("1"), Some("5")), "as it is written, first");
+    assert_eq!(go("HOME"), None, "either of two");
+    assert_eq!((go("iron  farm"), go("IRON_FARM"), go("tower")), (Some("2"), Some("2"), Some("4")));
+    assert_eq!((go("iron f"), go("iron"), go("tow"), go("cave"), go(" ")), (Some("2"), None, Some("4"), None, None));
+}
+
+#[test]
+fn players_are_put_somewhere_safe_if_their_home_is_not() {
+    use crate::safety::nearest_safe_spot;
+    let world = FakeWorld::default();
+    let put = |x: i32, y: i32, z: i32, block: &str| world.blocks.borrow_mut().insert(BlockPos::new(x, y, z), format!("minecraft:{block}"));
+    let find = |water_unsafe: bool| nearest_safe_spot(&world, BlockPos::new(0, 100, 0), (16, 400), water_unsafe, |x, _| x < 10);
+    assert_eq!(find(false), None, "nothing in the void");
+    put(12, 99, 0, "stone");
+    assert_eq!(find(false), None, "not past the island's edge");
+    put(9, 80, 0, "stone");
+    assert_eq!(find(false), Some([9.5, 81.0, 0.5]), "far below, if there is nothing nearer");
+    put(5, 99, 0, "lava");
+    put(4, 99, 0, "cactus");
+    put(3, 99, 0, "oak_fence[north=true]");
+    put(0, 110, 3, "stone");
+    put(0, 112, 3, "stone");
+    assert_eq!(find(false), Some([0.5, 113.0, 3.5]), "where there is room to stand");
+    put(2, 99, 0, "sand");
+    put(2, 100, 0, "water");
+    assert_eq!((find(false), find(true)), (Some([2.5, 100.0, 0.5]), Some([0.5, 113.0, 3.5])), "water, unless it is acid");
+
+    // A player whose home has been dug away.
+    let (bb, platform, alice, _, _) = two_islands();
+    let world = platform.world.clone().unwrap();
+    let go = |home: [f64; 3]| {
+        let mut island = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();
+        island.set_home("", home, Environment::Normal);
+        bb.islands.lock().unwrap().save(island).unwrap();
+        run(&bb, &platform, &alice, &["go"]);
+        for _ in 0..4 {
+            let asked: Vec<_> = world.requested.borrow().clone();
+            world.loaded.borrow_mut().extend(asked);
+            platform.tick();
+        }
+        alice.at.borrow().clone().unwrap().1
+    };
+    assert_eq!(go([0.2, 121.0, 0.7]), [0.2, 121.0, 0.7], "a safe home is where it was set");
+    assert_eq!(go([4.5, 121.0, 0.5]), [0.5, 121.0, 0.5], "the block of the island is the nearest");
+    // With nothing at all near, there is a place made to stand.
+    assert_eq!(go([40.2, 121.0, 40.2]), [40.5, 121.0, 40.5]);
+    assert_eq!(world.get_block(BlockPos::new(40, 120, 40)), "minecraft:cobblestone");
 }

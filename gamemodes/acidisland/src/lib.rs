@@ -105,6 +105,10 @@ impl<A: AddonSet> GameMode for AcidIslandWith<A> {
         Ok(())
     }
 
+    fn water_unsafe(&self) -> bool {
+        true
+    }
+
     /// Islands come from blueprints. This is what is built if every blueprint has been
     /// taken away: one block to stand on.
     async fn create_island<W: WorldAccess>(&self, world: &W, island: &Island) -> Result<(), PlatformError> {

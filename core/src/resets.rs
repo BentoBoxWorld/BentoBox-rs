@@ -47,6 +47,9 @@ impl PlayerReset {
     }
 }
 
+/// A server may respawn a player twice for one death. Respawns this close are the same.
+const SAME_RESPAWN_MS: u64 = 1000;
+
 impl<G: GameMode> BentoBox<G> {
     /// Resets a player wherever they are. An addon that keeps apart what players have in
     /// each game may see to one who is not in this game's worlds. Without one, whoever is
@@ -112,6 +115,11 @@ impl<G: GameMode> BentoBox<G> {
     pub async fn respawned<P: Platform>(self: &Arc<Self>, platform: &P, id: &PlayerId, died_in: &str) {
         let settings = self.game_mode.settings();
         if !settings.has_world(died_in) || !self.world_flag(Flag::IslandRespawn) {
+            return;
+        }
+        let now = platform.now_ms();
+        let before = self.respawned.lock().unwrap().insert(id.clone(), now);
+        if before.is_some_and(|before| now.saturating_sub(before) < SAME_RESPAWN_MS) {
             return;
         }
         let owner = self.island_of(id).and_then(|island| island.owner);

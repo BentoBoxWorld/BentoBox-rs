@@ -149,6 +149,23 @@ pub trait WorldAccess {
         (!empty).then(|| Bounds::block(pos))
     }
 
+    /// True if a player cannot be inside the block at `pos`.
+    fn blocks_motion(&self, pos: BlockPos) -> bool {
+        let block = self.get_block(pos);
+        !block.ends_with("water") && !block.ends_with("lava") && !crate::safety::is_passable(&block)
+    }
+
+    /// The height of the highest block at `x`, `z` that is not air, or below
+    /// [`bottom`](Self::bottom) if there is none. The chunk must be loaded.
+    fn top_block(&self, _x: i32, _z: i32) -> i32 {
+        319
+    }
+
+    /// The lowest height a block can have in this world.
+    fn bottom(&self) -> i32 {
+        -64
+    }
+
     /// True if one side of the block at `pos` is whole and solid, so that a plant can
     /// cling to it. `side` points out of the block, e.g. `[0, 1, 0]` for its top.
     fn side_is_solid(&self, pos: BlockPos, _side: [i32; 3]) -> bool {

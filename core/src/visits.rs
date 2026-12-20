@@ -5,7 +5,7 @@ use crate::platform::{Platform, PlayerHandle};
 use crate::ranks::RanksManager;
 use crate::{BentoBox, BlockPos, GameMode, Island, PlayerId};
 
-fn block_at(at: [f64; 3]) -> BlockPos {
+pub(crate) fn block_at(at: [f64; 3]) -> BlockPos {
     BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32)
 }
 
