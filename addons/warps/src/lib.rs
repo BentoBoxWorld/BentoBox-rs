@@ -406,19 +406,21 @@ impl Addon for Warps {
             let panel = self.panel(bentobox, &player.locale(), page.parse().unwrap_or(0));
             return bentobox.open_panel(platform, player, panel).await;
         }
-        let warp = match id.strip_prefix("warp:") {
-            Some(owner) => self.warp_of(&PlayerId(owner.to_string())).filter(|w| w.enabled),
+        let listed = self.listed(bentobox);
+        let name = match id.strip_prefix("warp:") {
+            Some(owner) => listed.into_iter().find(|(_, warp)| warp.owner.0 == owner),
             // Any warp but the player's own.
             None if id == "random" => {
-                let others: Vec<Warp> = self.listed(bentobox).into_iter().map(|(_, w)| w).filter(|w| w.owner != player.id()).collect();
+                let others: Vec<(String, Warp)> = listed.into_iter().filter(|(_, w)| w.owner != player.id()).collect();
                 (!others.is_empty()).then(|| others[(platform.now_ms() % others.len() as u64) as usize].clone())
             }
             None => return,
         };
         let _ = panel;
         platform.close_panel(player).await;
-        match warp {
-            Some(warp) => self.warp_to(bentobox, platform, player, warp),
+        match name {
+            // As in Java Warps, a click is the command: with its permission and its delay.
+            Some((name, _)) => bentobox.command(platform, player, Root::Player, &["warp", &name]).await,
             None => bentobox.tell(player, "warps.error.does-not-exist", &[]),
         }
     }
