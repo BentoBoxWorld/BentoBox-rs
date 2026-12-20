@@ -7,6 +7,7 @@
 //! there, such as `challenges/bskyblock.json`, has those instead. Progress is kept for an island or
 //! for a player, as `store-island-data` in `challenges/config.yml` says.
 
+mod admin;
 mod data;
 
 use std::collections::{HashMap, HashSet};
@@ -338,8 +339,7 @@ impl Challenges {
         progress.challenges_timestamp.insert(challenge.id.clone(), now);
 
         // The first completion of a level's last challenge completes the level.
-        let level = definitions.level(&challenge.level).filter(|level| !was_completed && !progress.levels_done.contains(&level.id));
-        if let Some(level) = level.filter(|level| definitions.challenges_of(&level.id).iter().all(|c| progress.is_done(&c.id))) {
+        if let Some(level) = definitions.level_completed_by(challenge, &progress).filter(|_| !was_completed) {
             progress.levels_done.insert(level.id.clone());
             self.reward(attempt, island.owner.as_ref(), &level.reward(), 1).await;
             bentobox.tell(player, "challenges.messages.you-completed-level", &[("value", &level.friendly_name)]);
@@ -650,6 +650,15 @@ impl Challenges {
     /// A challenge's button: its description, how often it has been done, what it needs
     /// and what it gives.
     fn challenge_button<G: GameMode>(&self, bentobox: &BentoBox<G>, language: &str, challenge: &Challenge, progress: &Progress, now: u64) -> Button {
+        let (lore, all_done) = self.challenge_lore(bentobox, language, challenge, progress, now);
+        let glow = progress.is_done(&challenge.id) && self.config.add_completed_glow;
+        let button = Button::new(&challenge.icon, &challenge.friendly_name).describe(&lore).glowing(glow);
+        if all_done { button } else { button.id(&format!("challenge:{}", challenge.id)) }
+    }
+
+    /// What is told about a challenge to someone with this progress, and whether they can
+    /// do it no more.
+    fn challenge_lore<G: GameMode>(&self, bentobox: &BentoBox<G>, language: &str, challenge: &Challenge, progress: &Progress, now: u64) -> (String, bool) {
         let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(language, &format!("challenges.gui.descriptions.challenge.{key}"), vars);
         let times = progress.times(&challenge.id);
         let (done, max) = (times > 0, challenge.max_times);
@@ -685,9 +694,7 @@ impl Challenges {
             ("requirements", requirements),
             ("rewards", rewards),
         ];
-        let button =
-            Button::new(&challenge.icon, &challenge.friendly_name).describe(&compose(&tr("lore", &[]), &vars)).glowing(done && self.config.add_completed_glow);
-        if all_done { button } else { button.id(&format!("challenge:{}", challenge.id)) }
+        (compose(&tr("lore", &[]), &vars), all_done)
     }
 
     fn requirement_lines<G: GameMode>(&self, bentobox: &BentoBox<G>, language: &str, challenge: &Challenge) -> String {
@@ -999,16 +1006,20 @@ impl Addon for Challenges {
     ) -> Result<(), Fail> {
         let tell = |key: &str, vars: &[(&str, &str)]| bentobox.tell(call.user, &format!("challenges.{key}"), vars);
         let definitions = self.definitions();
-        // The player a command is about, by name, and where their progress is filed.
-        let owner_named = |name: &str| -> Result<PlayerId, Fail> {
-            bentobox.island_of_named(name)?.owner.ok_or_else(|| Fail::key("general.errors.player-has-no-island", &[]))
-        };
+        // The player a command is about, who must have an island.
+        let player_named = |name: &str| bentobox.island_of_named(name).and_then(|_| bentobox.id_of(name));
         match (name, call.args) {
             ("main", []) => {
                 self.panel_refused(bentobox, call.user).await?;
                 if let Some(player) = call.platform.player(&call.user.id()) {
                     self.open_main(bentobox, call.platform, &player, "").await;
                 }
+                Ok(())
+            }
+            ("admin", []) => {
+                // The console has no menus: it is told the commands.
+                let player = call.platform.player(&call.user.id()).ok_or(Fail::Usage)?;
+                self.open_admin(bentobox, call.platform, &player, "").await;
                 Ok(())
             }
             ("complete", [challenge] | [challenge, _]) => {
@@ -1029,32 +1040,24 @@ impl Addon for Challenges {
                 Ok(())
             }
             ("admin-complete", [player, challenge]) => {
-                let owner = owner_named(player)?;
+                let id = player_named(player)?;
                 let challenge = definitions.challenge(challenge).ok_or_else(|| Fail::key("challenges.errors.unknown-challenge", &[]))?;
-                let mut progress = self.progress_of(bentobox, &owner);
-                if progress.is_done(&challenge.id) {
-                    tell("messages.already-completed", &[]);
-                } else {
-                    progress.challenge_status.insert(challenge.id.clone(), 1);
-                    progress.challenges_timestamp.insert(challenge.id.clone(), call.platform.now_ms());
-                    self.store(progress);
+                if self.mark_complete(bentobox, &id, challenge, call.platform.now_ms()) {
                     tell("messages.completed", &[("name", &challenge.friendly_name), ("player", player)]);
+                } else {
+                    tell("messages.already-completed", &[]);
                 }
                 Ok(())
             }
             ("admin-reset", [player, challenge]) => {
-                let owner = owner_named(player)?;
-                let mut progress = self.progress_of(bentobox, &owner);
+                let id = player_named(player)?;
                 if challenge.eq_ignore_ascii_case("all") {
-                    self.forget(&progress.unique_id);
+                    self.forget(&self.key(bentobox, &id));
                     tell("messages.reset-all", &[("player", player)]);
                     return Ok(());
                 }
                 let challenge = definitions.challenge(challenge).ok_or_else(|| Fail::key("challenges.errors.unknown-challenge", &[]))?;
-                if progress.challenge_status.remove(&challenge.id).is_some() {
-                    progress.challenges_timestamp.remove(&challenge.id);
-                    progress.levels_done.remove(&challenge.level);
-                    self.store(progress);
+                if self.mark_undone(bentobox, &id, challenge) {
                     tell("messages.reset", &[("name", &challenge.friendly_name), ("player", player)]);
                 } else {
                     tell("messages.not-completed", &[]);
@@ -1102,6 +1105,9 @@ impl Addon for Challenges {
         id: &str,
         click: Click,
     ) {
+        if self.admin_click(bentobox, platform, player, panel, id, click).await {
+            return;
+        }
         let mut parts = panel.context.splitn(3, '|');
         if panel.name == Self::panel_name("multiple") {
             // How many times: the context is the challenge, the count, and the view of
@@ -1260,7 +1266,10 @@ mod tests {
         // 62, of which five are for teams.
         assert_eq!((definitions.challenges.len(), definitions.levels.len()), (57, 5));
         assert!(definitions.challenge("allhandsondeck").is_none());
-        assert!(definitions.warnings.iter().any(|warning| warning.contains("5 team challenges are left out") && warning.contains("allhandsondeck")));
+        assert!(definitions.warnings.is_empty(), "nothing to tell an admin who changed nothing: {:?}", definitions.warnings);
+        // Those an admin adds are another matter.
+        let theirs = Definitions::parse(&DEFAULTS.replace("allhandsondeck", "teamwork")).unwrap();
+        assert!(theirs.warnings[0].contains("1 team challenges are left out, as they are not supported yet: teamwork"), "{:?}", theirs.warnings);
         let cobble = definitions.challenge("cobblecollector").unwrap();
         assert_eq!(
             (cobble.friendly_name.as_str(), cobble.icon.as_str(), cobble.repeatable, cobble.reward_experience),
@@ -1778,6 +1787,131 @@ mod tests {
         run(&bentobox, &platform, &alice, Root::Player, &["reset"]);
         run(&bentobox, &platform, &alice, Root::Player, &["reset"]);
         assert_eq!(challenges.progress_of(&bentobox, &alice.id()).times("cobblegenerator"), 0);
+    }
+
+    /// Clicks the item of that name on the panel a player has open, and returns the panel
+    /// they have then.
+    fn click(bentobox: &Arc<BentoBox<Mode>>, platform: &FakePlatform, player: &FakePlayer, name: &str, click: Click) -> Option<Panel> {
+        let panel = platform.panels.borrow().get(&player.id()).cloned().expect("a panel");
+        let slot = item_of(&panel, name).slot;
+        assert!(bentobox.panel_click(platform, &player.id(), slot, click));
+        platform.run_ticks();
+        platform.panels.borrow().get(&player.id()).cloned()
+    }
+
+    fn item_of(panel: &Panel, name: &str) -> bentobox_core::PanelItem {
+        let names = || panel.items.iter().map(|i| to_plain(&i.name)).collect::<Vec<_>>();
+        panel.items.iter().find(|i| to_plain(&i.name).trim() == name).cloned().unwrap_or_else(|| panic!("no {name} in {:?}", names()))
+    }
+
+    fn lore_of(panel: &Panel, name: &str) -> String {
+        item_of(panel, name).lore.iter().map(|l| to_plain(l)).collect::<Vec<_>>().join("|")
+    }
+
+    #[test]
+    fn admins_complete_and_reset_challenges_from_the_menu() {
+        let (bentobox, platform, alice, _island) = loaded("admin-menu");
+        let challenges = with_small(&bentobox);
+        let admin = platform.join_admin("admin");
+        let go = |name: &str| click(&bentobox, &platform, &admin, name, Click::Left).expect("a panel");
+        let done = || {
+            let progress = challenges.progress_of(&bentobox, &alice.id());
+            let mut done: Vec<String> = progress.challenge_status.into_keys().collect();
+            done.sort();
+            (done, progress.levels_done.len())
+        };
+        run(&bentobox, &platform, &admin, Root::Admin, &["challenges"]);
+        assert_eq!(to_plain(&platform.panels.borrow()[&admin.id()].title), "Challenges Admin Menu");
+
+        // The admin has no island, so nothing can be done for them.
+        let players = go("Complete User Challenge(-s)");
+        assert!(lore_of(&players, "admin").contains("does not have") && item_of(&players, "admin").id.is_empty());
+        assert!(lore_of(&players, "alice").contains("Island Owner: alice"), "{}", lore_of(&players, "alice"));
+        // The list can be of those with islands, whether they are online or not.
+        let players = go("Choose User List");
+        assert!(players.items.iter().all(|i| to_plain(&i.name) != "admin"));
+
+        // Pick the first level's three challenges, one of them by mistake at first.
+        go("alice");
+        for name in ["a1", "free", "a2", "a3"] {
+            go(name);
+        }
+        let pick = go("free");
+        assert!(item_of(&pick, "a1").glow && !item_of(&pick, "free").glow);
+        assert!(lore_of(&pick, "Accept Selected").contains("- a1|- a2|- a3"), "{}", lore_of(&pick, "Accept Selected"));
+        assert_eq!(done(), (vec![], 0), "nothing until accepted");
+        admin.messages.borrow_mut().clear();
+        let players = go("Accept Selected");
+        assert!(to_plain(&admin.heard()).contains("You completed the challenge a3 for alice!"), "{}", admin.heard());
+        // The level goes with them, and no rewards are given.
+        assert_eq!(done(), (vec!["a1".into(), "a2".into(), "a3".into()], 1));
+        assert_eq!((has(&alice, "minecraft:apple"), has(&alice, "minecraft:diamond")), (0, 0));
+        item_of(&players, "alice");
+
+        // Back, and reset one: only those that are done are listed.
+        go("Return");
+        go("Reset User Challenges");
+        let pick = go("alice");
+        assert!(pick.items.iter().all(|i| !["b1", "free"].contains(&to_plain(&i.name).trim())));
+        go("a2");
+        go("Cancel");
+        assert_eq!(done().0.len(), 3);
+        go("alice");
+        go("a2");
+        go("Accept Selected");
+        assert_eq!(done(), (vec!["a1".into(), "a3".into()], 0));
+
+        // Everything at once takes a second click on the same player.
+        go("Return");
+        let menu = click(&bentobox, &platform, &admin, "Reset User Challenges", Click::Right).unwrap();
+        assert!(item_of(&menu, "Reset User Challenges").glow);
+        go("Reset User Challenges");
+        let players = go("alice");
+        assert!(item_of(&players, "alice").glow && lore_of(&players, "alice").contains("to reset all"));
+        assert_eq!(done().0.len(), 2);
+        go("alice");
+        assert_eq!(done(), (vec![], 0));
+        go("Return");
+        assert!(click(&bentobox, &platform, &admin, "Quit", Click::Left).is_none());
+    }
+
+    #[test]
+    fn the_admin_menu_pages_and_searches() {
+        let (bentobox, platform, alice, _island) = loaded("admin-search");
+        let admin = platform.join_admin("admin");
+        let go = |name: &str| click(&bentobox, &platform, &admin, name, Click::Left).expect("a panel");
+        run(&bentobox, &platform, &admin, Root::Admin, &["challenges"]);
+        go("Complete User Challenge(-s)");
+        let first = go("alice");
+        let second = go("Next Page");
+        let shown = |panel: &Panel| panel.items.iter().filter(|i| i.id.starts_with("challenge:")).map(|i| i.id.clone()).collect::<Vec<_>>();
+        assert_eq!(shown(&first).len(), 21);
+        assert!(shown(&second).iter().all(|id| !shown(&first).contains(id)));
+        // The answer is typed in chat.
+        assert!(click(&bentobox, &platform, &admin, "Search", Click::Left).is_none());
+        assert!(bentobox.chat(&platform, &admin.id(), "Cobble"));
+        platform.run_ticks();
+        let found = platform.panels.borrow()[&admin.id()].clone();
+        assert!(!shown(&found).is_empty() && shown(&found).len() < 21 && lore_of(&found, "Search").contains("Value: Cobble"));
+        let all = click(&bentobox, &platform, &admin, "Search", Click::Right).unwrap();
+        assert_eq!(shown(&all), shown(&first));
+        let _ = alice;
+    }
+
+    #[test]
+    fn with_progress_for_each_player_admins_change_the_one_they_name() {
+        let (bentobox, platform, alice, mut island) = loaded("admin-member");
+        let challenges = bentobox.addon::<Challenges>().unwrap();
+        challenges.config.set(Config { store_island_data: false, ..Config::default() });
+        let (admin, bob) = (platform.join_admin("admin"), platform.join("bob"));
+        for player in [&alice, &bob] {
+            run(&bentobox, &platform, player, Root::Player, &["challenges", "complete", "nothing"]);
+        }
+        island.members.insert(bob.id(), RanksManager::MEMBER_RANK);
+        bentobox.islands.lock().unwrap().save(island).unwrap();
+        run(&bentobox, &platform, &admin, Root::Admin, &["challenges", "complete", "bob", "cobblegenerator"]);
+        let times = |player: &FakePlayer| challenges.progress_of(&bentobox, &player.id()).times("cobblegenerator");
+        assert_eq!((times(&alice), times(&bob)), (0, 1));
     }
 
     #[test]

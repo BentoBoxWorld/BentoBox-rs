@@ -565,6 +565,13 @@ pub trait GameMode: Send + Sync + Sized + 'static {
         false
     }
 
+    /// The flag that says who may break the block at `pos`, where that is not
+    /// `BREAK_BLOCKS`. It is then the only one asked: whoever it lets break the block may,
+    /// whatever the island says about other blocks.
+    fn break_flag(&self, _island: &Island, _pos: BlockPos) -> Option<crate::Flag> {
+        None
+    }
+
     /// The mobs named in the game mode's files, each with where it is named. The adapter
     /// reports those the server does not know when it starts.
     fn mobs_named(&self) -> Vec<(String, String)> {

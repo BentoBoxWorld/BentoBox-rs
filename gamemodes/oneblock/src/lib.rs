@@ -124,7 +124,7 @@ fn make_persistent(block: String) -> String {
     }
 }
 
-/// Who may break the magic block, of those who may break blocks.
+/// Who may break the magic block, whatever the island says about other blocks.
 static MAGIC_BLOCK_FLAG: OwnFlag = OwnFlag {
     id: "MAGIC_BLOCK",
     icon: "minecraft:grass_block",
@@ -887,6 +887,10 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
         named
     }
 
+    fn break_flag(&self, island: &Island, pos: BlockPos) -> Option<Flag> {
+        (pos == island.center).then_some(Flag::Own(&MAGIC_BLOCK_FLAG))
+    }
+
     fn load_warnings(&self) -> Vec<String> {
         self.phases.warnings.clone()
     }
@@ -901,10 +905,6 @@ impl<A: AddonSet> GameMode for OneBlockWith<A> {
     ) -> Result<(), String> {
         if pos != island.center {
             return Ok(());
-        }
-        if let Some(player) = player {
-            let holds = async |node: &str| player.has_permission(node).await;
-            bentobox.check(&island.world, pos, &player.id(), &player.locale(), &holds, Flag::Own(&MAGIC_BLOCK_FLAG)).await?;
         }
         // Is the next block the start of a phase the island is not in yet?
         let record = self.islands.lock().unwrap().get(&island.unique_id).cloned().unwrap_or_default();
@@ -1294,10 +1294,7 @@ mod tests {
         // Plains ends with a boss, which is another test's business.
         let config = Config { phase_finales: false, ..Default::default() };
         let ob = OneBlock::new(config, Phases { phases, ..(*ob.phases).clone() }, storage.clone(), 1).unwrap();
-        let (bentobox, platform, _alice, mut made) = loaded("requirements");
-        // The testers are strangers here, and the phase is what is asked about.
-        made.flags.insert("MAGIC_BLOCK".into(), RanksManager::VISITOR_RANK);
-        bentobox.islands.lock().unwrap().save(made).unwrap();
+        let (bentobox, platform, _alice, _made) = loaded("requirements");
         let island = island();
         let last_of_first = ob.phases.phases[1].start - 1;
         let may = |ob: &OneBlock, player: Option<&Tester>| {
@@ -1346,10 +1343,13 @@ mod tests {
         assert!(mine(&bb, &platform, &alice, &island).is_ok());
         let refused = mine(&bb, &platform, &bob, &island).unwrap_err();
         assert!(refused.contains("Your rank cannot break the magic block!"), "{refused}");
-        // Opened to visitors, whatever other blocks are.
-        island.flags.insert("MAGIC_BLOCK".into(), RanksManager::VISITOR_RANK);
+        // A coop player may, though the island's other blocks are not theirs to break.
+        island.members.insert(bob.id(), RanksManager::COOP_RANK);
         bb.islands.lock().unwrap().save(island.clone()).unwrap();
         assert!(mine(&bb, &platform, &bob, &island).is_ok());
+        let other = BlockPos::new(island.center.x, island.center.y + 1, island.center.z);
+        assert_eq!(bb.break_flag(&island.world, other), Flag::BreakBlocks);
+        assert!(may(&bb, &bob, &island.world, other).is_err() && may(&bb, &alice, &island.world, other).is_ok());
         // And closed to all but the owner.
         island.flags.insert("MAGIC_BLOCK".into(), RanksManager::OWNER_RANK);
         bb.islands.lock().unwrap().save(island.clone()).unwrap();
@@ -1365,8 +1365,16 @@ mod tests {
         assert_eq!(stay("minecraft:oak_log"), "minecraft:oak_log");
     }
 
+    /// Asks the flag that guards a block whether a player may break it.
+    fn may(bb: &BentoBox<OneBlock>, player: &FakePlayer, world: &str, pos: BlockPos) -> Result<(), String> {
+        let holds = async |node: &str| player.has_permission(node).await;
+        let result = block_on(bb.check(world, pos, &player.id(), &player.locale(), &holds, bb.break_flag(world, pos)));
+        result.map_err(|m| bentobox_core::text::to_plain(&m))
+    }
+
     /// Mines the magic block as a player would: asks first, then breaks.
     fn mine(bb: &Arc<BentoBox<OneBlock>>, platform: &FakePlatform, player: &FakePlayer, island: &Island) -> Result<Replacement, String> {
+        may(bb, player, &island.world, island.center)?;
         block_on(bb.may_break(platform, &island.world, island.center, Some(player))).map_err(|m| bentobox_core::text::to_plain(&m))?;
         loop {
             match bb.block_break(&island.world, island.center) {

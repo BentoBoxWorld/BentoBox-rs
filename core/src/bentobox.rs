@@ -404,6 +404,13 @@ impl<G: GameMode> BentoBox<G> {
         }
     }
 
+    /// The flag that guards the block at `pos` against being broken: `BREAK_BLOCKS`,
+    /// unless the game mode has one of its own for it.
+    pub fn break_flag(&self, world: &str, pos: BlockPos) -> Flag {
+        let own = self.island_at(world, pos).filter(|island| island.world == world).and_then(|island| self.game_mode.break_flag(&island, pos));
+        own.unwrap_or(Flag::BreakBlocks)
+    }
+
     pub fn is_fixed_block(&self, world: &str, pos: BlockPos) -> bool {
         self.island_at(world, pos).is_some_and(|island| island.world == world && self.game_mode.is_fixed_block(&island, pos))
     }

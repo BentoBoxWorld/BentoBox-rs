@@ -156,6 +156,8 @@ What it needs is offered by the framework, the same way for every game mode:
   a bar and an action bar line up to date for the players on each island.
 - **Player settings**: `bentobox.player_meta` / `set_player_meta` keep small things per
   player.
+- **A flag of its own for a block**: `break_flag` names the protection flag that guards a
+  block in place of `BREAK_BLOCKS`, as OneBlock's `MAGIC_BLOCK` does.
 - **Refusing a break**: `may_break` can stop a block being broken and say why, after asking
   the player's permissions or starting something.
 - **Boss fights**: `bentobox.start_boss(..)` with a `BossSpec` runs a fight on an island: the

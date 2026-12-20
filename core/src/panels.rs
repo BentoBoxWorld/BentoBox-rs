@@ -76,6 +76,27 @@ impl PanelItem {
     }
 }
 
+impl Panel {
+    /// The slots inside the border of a [`bordered`](Self::bordered) panel of five rows,
+    /// for a page of things.
+    pub const PAGE_SLOTS: [u32; 21] = [10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34];
+
+    /// A panel with a border of `icon` all round and nothing in it yet. It is for panels
+    /// that Java lays out in code; the others have templates.
+    pub fn bordered(name: &str, context: &str, title: &str, rows: u8, icon: &str) -> Self {
+        let last = u32::from(rows) * 9 - 1;
+        let edge = (0..=last).filter(|slot| slot / 9 == 0 || slot / 9 == last / 9 || slot % 9 == 0 || slot % 9 == 8);
+        let items = edge.map(|slot| PanelItem::new(slot, icon, " ")).collect();
+        Self { name: name.into(), context: context.into(), title: title.into(), rows, items }
+    }
+
+    /// Puts an item in its slot, in place of any that is there.
+    pub fn put(&mut self, item: PanelItem) {
+        self.items.retain(|other| other.slot != item.slot);
+        self.items.push(item);
+    }
+}
+
 /// How an item was clicked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Click {
