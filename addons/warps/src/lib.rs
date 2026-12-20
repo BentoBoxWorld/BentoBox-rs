@@ -665,7 +665,10 @@ mod tests {
 
     fn env(test: &str) -> (Env, std::path::PathBuf) {
         let data_dir = std::env::temp_dir().join(format!("bentobox-warps-test-{}-{test}", std::process::id()));
-        (Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() }, data_dir)
+        (
+            Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() },
+            data_dir,
+        )
     }
 
     /// OneBlock with Warps on a fake server, and a player with an island.

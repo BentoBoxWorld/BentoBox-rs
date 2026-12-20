@@ -70,7 +70,7 @@ impl Level {
             }
             "island_total_points" => record().total_points.to_string(),
             "points_to_next_level" => own.as_ref().map(|_| record().points_to_next_level.to_string()).unwrap_or_default(),
-            "rank_value" => (self.top(bentobox, usize::MAX).iter().filter(|(_, other)| *other > level()).count() + 1).to_string(),
+            "rank_value" => self.rank(bentobox, level()).to_string(),
             // Empty away from the game mode's worlds, 0 where there is no island.
             _ => match &viewer.place {
                 Some((world, _)) if bentobox.game_mode.settings().has_world(world) => {
@@ -98,7 +98,7 @@ mod tests {
     #[test]
     fn level_adds_its_placeholders_to_the_frameworks() {
         let data_dir = std::env::temp_dir().join(format!("bentobox-level-test-{}-placeholders", std::process::id()));
-        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into() };
+        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: Default::default() };
         let bentobox = Arc::new(BentoBox::<Mode>::load(&env).unwrap());
         let _ = std::fs::remove_dir_all(&data_dir);
         let platform = FakePlatform::with_world(FakeWorld::default());

@@ -30,6 +30,8 @@ pub struct WorldFlags {
     pub hidden: BTreeMap<String, bool>,
     /// The kinds of damage visitors are safe from, once an admin has changed them.
     pub invincible_visitors: Option<Vec<String>>,
+    /// The mobs that may not leave their island, once an admin has changed them.
+    pub geo_limit_mobs: Option<Vec<String>>,
     /// When an admin last reset everyone's resets, in milliseconds since the Unix epoch.
     /// Players last seen before then start again from none.
     pub reset_epoch: u64,

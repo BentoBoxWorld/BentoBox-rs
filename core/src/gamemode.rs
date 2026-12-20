@@ -206,6 +206,9 @@ pub struct WorldSettings {
     /// Invincible visitors. List of damages that will not affect visitors.
     /// Make list blank if visitors should receive all damages
     pub invincible_visitors: Vec<String>,
+    /// Mobs that are removed if they leave the protected area of the island they came to
+    /// life on, such as ghast, bat and blaze.
+    pub geo_limit_settings: Vec<String>,
     /// By default, if the destination is not safe, the plugin will try to search for a safe spot around the destination.
     /// This allows to change the distance for searching this spot. Larger value will mean longer position search.
     pub safe_spot_search_range: i32,
@@ -357,6 +360,7 @@ impl Default for WorldSettings {
             default_game_mode: "SURVIVAL".into(),
             dialogs: Default::default(),
             invincible_visitors: crate::visitors::INVINCIBLE_VISITORS.map(String::from).to_vec(),
+            geo_limit_settings: ["ghast", "bat", "blaze"].map(String::from).to_vec(),
             safe_spot_search_range: 16,
             safe_spot_search_vertical_range: 400,
             clear_radius: 5.0,
@@ -438,6 +442,9 @@ pub struct Env {
     pub storage: Arc<dyn Storage>,
     /// The server's Minecraft version, e.g. `26.4`.
     pub minecraft_version: String,
+    /// The name of every block the server has but air, without `minecraft:`. Empty if
+    /// the platform cannot tell.
+    pub blocks: Arc<Vec<String>>,
 }
 
 /// One stack of items in a container.

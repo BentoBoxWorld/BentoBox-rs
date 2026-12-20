@@ -261,6 +261,49 @@ pub fn pretty(id: &str) -> String {
     out
 }
 
+/// The item that stands for a block where one is shown, e.g. in a panel. Most blocks have
+/// an item of their name; the rest get the one a player would know them by.
+pub fn item_for_block(block: &str) -> String {
+    let block = block.trim_start_matches("minecraft:");
+    let item = match block {
+        "water" | "bubble_column" => "water_bucket",
+        "lava" => "lava_bucket",
+        "powder_snow" => "powder_snow_bucket",
+        "fire" => "flint_and_steel",
+        "soul_fire" => "soul_torch",
+        "nether_portal" => "purple_stained_glass_pane",
+        "end_portal" | "end_gateway" => "black_stained_glass_pane",
+        "tripwire" => "string",
+        "redstone_wire" => "redstone",
+        "piston_head" | "moving_piston" => "piston",
+        "tall_seagrass" => "seagrass",
+        "kelp_plant" => "kelp",
+        "cocoa" => "cocoa_beans",
+        "frosted_ice" => "ice",
+        "sweet_berry_bush" => "sweet_berries",
+        "cave_vines" | "cave_vines_plant" => "glow_berries",
+        "weeping_vines_plant" => "weeping_vines",
+        "twisting_vines_plant" => "twisting_vines",
+        "big_dripleaf_stem" => "big_dripleaf",
+        "bamboo_sapling" => "bamboo",
+        "carrots" => "carrot",
+        "potatoes" => "potato",
+        "beetroots" => "beetroot_seeds",
+        "torchflower_crop" => "torchflower_seeds",
+        "pitcher_crop" => "pitcher_pod",
+        "pumpkin_stem" | "attached_pumpkin_stem" => "pumpkin_seeds",
+        "melon_stem" | "attached_melon_stem" => "melon_seeds",
+        _ if block.ends_with("candle_cake") => "cake",
+        _ if block.starts_with("potted_") => "flower_pot",
+        _ if block.ends_with("_cauldron") => "cauldron",
+        // On a wall or on the floor, it is the same item.
+        _ if block.starts_with("wall_") => &block[5..],
+        _ if block.contains("_wall_") => return format!("minecraft:{}", block.replace("_wall_", "_")),
+        _ => block,
+    };
+    format!("minecraft:{item}")
+}
+
 /// The text of a display name, which Bukkit saves as chat JSON such as `{"text":"Hoe"}`.
 pub fn plain_text(name: &str) -> String {
     fn collect(v: &serde_json::Value, out: &mut String) {
@@ -291,6 +334,20 @@ pub fn plain_text(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocks_without_an_item_of_their_name_are_shown_as_another() {
+        for (block, item) in [
+            ("minecraft:stone", "stone"),
+            ("brick_wall", "brick_wall"),
+            ("wall_torch", "torch"),
+            ("oak_wall_hanging_sign", "oak_hanging_sign"),
+            ("potted_fern", "flower_pot"),
+            ("red_candle_cake", "cake"),
+        ] {
+            assert_eq!(item_for_block(block), format!("minecraft:{item}"));
+        }
+    }
 
     #[test]
     fn reads_items_as_java_bentobox_saves_them() {

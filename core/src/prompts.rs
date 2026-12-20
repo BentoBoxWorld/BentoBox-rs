@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::bentobox::BentoBox;
 use crate::commands::Root;
 use crate::gamemode::GameMode;
+use crate::panels::{Click, Panel};
 use crate::platform::{Platform, PlayerHandle};
 use crate::types::PlayerId;
 
@@ -20,6 +21,9 @@ pub enum PromptAction {
     Command { root: Root, words: Vec<String> },
     /// Gives a home of the player's island the answer as its new name.
     RenameHome { old: String },
+    /// Gives the answer to a panel's maker, as a click on that panel with the id
+    /// `answer:<answer>`.
+    Panel { name: String, context: String },
 }
 
 pub(crate) struct Prompt {
@@ -64,6 +68,10 @@ impl<G: GameMode> BentoBox<G> {
                             this.command(&platform, &player, root, &words).await;
                         }
                         PromptAction::RenameHome { old } => this.rename_home(&player, &old, &answer),
+                        PromptAction::Panel { name, context } => {
+                            let panel = Panel { name, context, ..Panel::default() };
+                            this.clicked(&platform, &player, &panel, &format!("answer:{answer}"), Click::Other).await;
+                        }
                     }
                 })
             }),

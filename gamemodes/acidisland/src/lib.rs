@@ -39,6 +39,7 @@ impl Default for Config {
                 max_team_size: 4,
                 max_homes: 1,
                 remove_mobs_whitelist: ["enderman", "zombie_villager", "wither", "zombified_piglin"].map(String::from).to_vec(),
+                geo_limit_settings: Vec::new(),
                 // Java AcidIsland allows these on islands only.
                 flags: {
                     let mut flags = bentobox_core::flags::world_defaults();

@@ -31,6 +31,7 @@ pub mod islands_manager;
 pub mod items;
 pub mod limits;
 pub mod locale;
+mod mob_limits;
 pub mod nbt;
 pub mod panels;
 pub mod placeholders;

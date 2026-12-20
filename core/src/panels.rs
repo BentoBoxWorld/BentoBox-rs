@@ -167,11 +167,13 @@ impl<G: GameMode> BentoBox<G> {
         true
     }
 
-    async fn clicked<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player, panel: &Panel, id: &str, click: Click) {
+    pub(crate) async fn clicked<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player, panel: &Panel, id: &str, click: Click) {
         if panel.name == SETTINGS {
             self.settings_click(platform, player, panel, id, click).await;
         } else if panel.name == crate::visitors::VISITORS {
             self.invincible_visitors_click(platform, player, id).await;
+        } else if panel.name == crate::mob_limits::LIMITED_MOBS {
+            self.limited_mobs_click(platform, player, id).await;
         } else if panel.name == crate::creation::CREATION {
             self.creation_click(platform, player, id, click).await;
         } else if !self.addons.on_panel_click(self, platform, player, panel, id, click).await {
@@ -276,7 +278,7 @@ impl<G: GameMode> BentoBox<G> {
         let tr = |key: &str, vars: &[(&str, &str)]| self.tr(language, &format!("protection.panel.flag-item.{key}"), vars);
         let description = self.tr(language, &format!("protection.flags.{}.description", flag.id()), &[]);
         let named = Button::new(flag.icon(), &tr("name-layout", &[("name", name)])).id(flag.id());
-        let mut button = if flag == Flag::InvincibleVisitors {
+        let mut button = if crate::mob_limits::opens_a_panel(flag) {
             named.describe(&tr("description-layout", &[("description", description.trim_end())]))
         } else if toggles(flag, tab) {
             let on = match (flag.kind(), island) {
@@ -351,7 +353,9 @@ impl<G: GameMode> BentoBox<G> {
                 self.tell(&other, key, &[]);
             }
         }
-        if outcome.visitors {
+        if outcome.opens == Some(Flag::GeoLimitMobs) {
+            self.open_limited_mobs(platform, player, 0).await;
+        } else if outcome.opens.is_some() {
             self.open_invincible_visitors(platform, player).await;
         } else if outcome.redraw {
             let panel = self.settings_panel(&view.language, &view.viewer, view.admin, view.island.as_ref(), &view.tab, view.page);
@@ -394,7 +398,7 @@ impl<G: GameMode> BentoBox<G> {
             return Outcome::refused("general.errors.insufficient-rank", vec![("rank", rank)]);
         }
         match (id, flag, click) {
-            (_, Some(Flag::InvincibleVisitors), Click::Left | Click::Right) => Outcome { visitors: true, ..Outcome::default() },
+            (_, Some(flag), Click::Left | Click::Right) if crate::mob_limits::opens_a_panel(flag) => Outcome { opens: Some(flag), ..Outcome::default() },
             ("reset", ..) => self.reset_settings(view),
             (_, Some(flag), Click::Left) => self.change_setting(view, flag, true),
             (_, Some(flag), Click::Right) => self.change_setting(view, flag, false),
@@ -505,8 +509,8 @@ struct Outcome {
     message: Option<(&'static str, Vec<(&'static str, String)>)>,
     /// A locale key to tell everyone on the island.
     announce: Option<String>,
-    /// True if the panel of what visitors are safe from is shown instead.
-    visitors: bool,
+    /// The flag whose own panel is shown instead.
+    opens: Option<Flag>,
     /// True if the panel is shown again.
     redraw: bool,
 }

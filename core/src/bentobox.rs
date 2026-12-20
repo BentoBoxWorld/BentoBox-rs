@@ -74,6 +74,8 @@ pub struct BentoBox<G: GameMode> {
     /// waiting to be written there.
     pub(crate) why: Mutex<HashSet<PlayerId>>,
     pub(crate) why_reports: Mutex<Vec<String>>,
+    /// The mobs that may not leave their island.
+    pub(crate) home_mobs: Mutex<Vec<crate::mob_limits::HomeMob>>,
     /// The addons that run with the game mode.
     pub addons: G::Addons,
     /// The layouts of panels.
@@ -131,6 +133,7 @@ impl<G: GameMode> BentoBox<G> {
             no_bypass: Default::default(),
             why: Default::default(),
             why_reports: Default::default(),
+            home_mobs: Default::default(),
             prompts: Default::default(),
             dialogs: Default::default(),
             setting_changes: Default::default(),

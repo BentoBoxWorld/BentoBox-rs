@@ -77,6 +77,9 @@ pub struct Button {
     pub vars: Vec<(String, String)>,
     pub count: u8,
     pub glow: bool,
+    /// Actions of the template, by name in upper case, that would do nothing just now:
+    /// their clicks and tooltips are left out.
+    pub without: Vec<String>,
     /// What a click means to the panel's maker; empty if clicking does nothing.
     pub id: String,
 }
@@ -93,6 +96,12 @@ impl Button {
 
     pub fn glowing(mut self, glow: bool) -> Self {
         self.glow = glow;
+        self
+    }
+
+    /// Leaves out one of the actions the template gives the button.
+    pub fn without(mut self, action: &str) -> Self {
+        self.without.push(action.to_string());
         self
     }
 
@@ -139,9 +148,9 @@ impl ButtonTemplate {
     }
 
     /// The clicks the button takes. Empty means any.
-    fn clicks(&self) -> Vec<Click> {
+    fn clicks(actions: &[&ActionTemplate]) -> Vec<Click> {
         let mut clicks = Vec::new();
-        for action in &self.actions {
+        for action in actions {
             match action.click_type.as_str() {
                 "LEFT" => clicks.push(Click::Left),
                 "RIGHT" => clicks.push(Click::Right),
@@ -301,13 +310,15 @@ impl<G: GameMode> BentoBox<G> {
         self.templates.get(name)
     }
 
-    /// A template's own text: the message for a locale key, or the text itself.
+    /// A template's own text: the message for a locale key, or the text itself. A key can
+    /// have `[placeholders]` too.
     fn template_text(&self, language: &str, text: &str, vars: &[(String, String)]) -> String {
         let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         if self.locales.has(text) {
             return self.tr(language, text, &vars);
         }
-        vars.iter().fold(text.to_string(), |text, (name, value)| text.replace(&format!("[{name}]"), value))
+        let text = vars.iter().fold(text.to_string(), |text, (name, value)| text.replace(&format!("[{name}]"), value));
+        if self.locales.has(&text) { self.tr(language, &text, &vars) } else { text }
     }
 
     /// Lays a panel out as its template says. `make` is asked for each button in turn,
@@ -377,18 +388,24 @@ impl<G: GameMode> BentoBox<G> {
         };
         let mut item = PanelItem::new(0, &icon, if crate::text::to_plain(&name).trim().is_empty() { " " } else { &name });
         match &template.description {
-            Some(description) => item = item.lore(&self.template_text(language, description, &button.vars)),
+            Some(description) => {
+                item = item.lore(&self.template_text(language, description, &button.vars));
+                // A line that was all placeholders with nothing in them is no line.
+                if button.vars.iter().any(|(_, value)| value.is_empty()) {
+                    item.lore.retain(|line| !crate::text::to_plain(line).trim().is_empty());
+                }
+            }
             None => item.lore.extend(button.description.iter().cloned()),
         }
         item.lore.extend(button.details.iter().cloned());
         if !button.id.is_empty() {
-            let tips: Vec<String> =
-                template.actions.iter().filter_map(|a| a.tooltip.as_ref()).map(|tip| self.template_text(language, tip, &button.vars)).collect();
+            let actions: Vec<&ActionTemplate> = template.actions.iter().filter(|a| !button.without.contains(&a.name)).collect();
+            let tips: Vec<String> = actions.iter().filter_map(|a| a.tooltip.as_ref()).map(|tip| self.template_text(language, tip, &button.vars)).collect();
             if !tips.is_empty() {
                 item.lore.push(" ".to_string());
                 item.lore.extend(tips.iter().flat_map(|tip| tip.trim_end().lines()).map(str::to_string));
             }
-            item.clicks = template.clicks();
+            item.clicks = ButtonTemplate::clicks(&actions);
         }
         item.count = button.count.max(1);
         item.glow = button.glow;

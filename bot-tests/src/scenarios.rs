@@ -49,6 +49,10 @@ scenarios!(
     flags_guard_things_fire_and_blasts,
     visitors_come_and_go_unharmed,
     leavers_lose_their_things_and_some_commands_are_banned,
+    an_island_comes_with_its_crafter_and_pot_filled,
+    visitors_potions_touch_nobody_else,
+    a_bat_is_gone_once_it_leaves_its_island,
+    levels_menus_show_values_and_the_islands_blocks,
 );
 
 /// A new island for the bot, standing on it.
@@ -129,7 +133,7 @@ async fn level_and_top_ten() {
     bot.command("ob level");
     bot.expect_chat("Calculating level").await;
     bot.expect_chat("Island level is 0").await;
-    bot.command_says("ob value", "no blocks in your hand").await;
+    bot.command_says("ob value hand", "no blocks in your hand").await;
     bot.command("ob top");
     let panel = bot.panel("Top Islands").await;
     assert!(panel.has("1. place"));
@@ -1440,4 +1444,164 @@ async fn leavers_lose_their_things_and_some_commands_are_banned() {
     owner.expect_chat("ENABLED").await;
     owner.leave();
     friend.leave();
+}
+
+async fn an_island_comes_with_its_crafter_and_pot_filled() {
+    let bot = Bot::join("Cherry").await;
+    bot.command("ai");
+    bot.panel("Pick").await.click("Cherry Grove Sanctuary");
+    bot.expect_chat("Your island is ready").await;
+    bot.pause(4000).await;
+    // The hidden room has one crafter, and a pot beside it with an emerald.
+    let at = bot.position();
+    let (x, y, z) = (at.x.floor() as i32, at.y.floor() as i32, at.z.floor() as i32);
+    let mut crafter = None;
+    for dy in -16..=8 {
+        for dx in -20..=20 {
+            for dz in -20..=20 {
+                let pos = BlockPos::new(x + dx, y + dy, z + dz);
+                if bot.block_at(pos).contains("Crafter") {
+                    crafter = Some(pos);
+                }
+            }
+        }
+    }
+    let crafter = crafter.expect("the island has a crafter");
+    let pot = BlockPos::new(crafter.x - 2, crafter.y, crafter.z + 2);
+    assert!(bot.block_at(pot).contains("DecoratedPot"), "a pot beside it: {}", bot.block_at(pot));
+    for (pos, holds) in [(crafter, "golden_apple"), (pot, "emerald")] {
+        console(&format!("execute in minecraft:overworld run say look at {holds}"));
+        console(&format!("execute as Cherry at Cherry run data get block {} {} {}", pos.x, pos.y, pos.z));
+        bot.pause(1000).await;
+        let log = Bot::server_log();
+        let after = log.rsplit(&format!("look at {holds}")).next().unwrap_or_default();
+        assert!(after.contains(&format!("minecraft:{holds}")), "the block at {pos:?} holds {holds}: {after}");
+    }
+    bot.leave();
+}
+
+/// What the console is told by a command, once it has had time to answer.
+async fn console_says(bot: &Bot, command: &str) -> String {
+    let before = Bot::server_log().len();
+    console(command);
+    bot.pause(1000).await;
+    Bot::server_log().get(before..).unwrap_or_default().to_string()
+}
+
+async fn visitors_potions_touch_nobody_else() {
+    let owner = island("Paula").await;
+    let visitor = Bot::join("Vinny").await;
+    console("gamemode creative Paula");
+    // Room to stand apart: a click goes to whoever the bot stands in.
+    console("execute at Paula run fill ~-3 ~-1 ~-3 ~3 ~-1 ~3 minecraft:stone keep");
+    console("execute at Paula run tp Vinny ~2 ~ ~");
+    visitor.pause(2000).await;
+    console("execute at Paula run summon minecraft:cow ~1 ~ ~1 {NoAI:1b}");
+    visitor.pause(1500).await;
+    let cow = "execute as Paula at Paula run data get entity @e[type=minecraft:cow,limit=1,sort=nearest] active_effects";
+    let poisoned = async |of: &str| console_says(&visitor, of).await.contains("poison");
+    let visitors = "data get entity Vinny active_effects";
+    for kind in ["splash", "lingering"] {
+        visitor.give(&format!("minecraft:{kind}_potion[potion_contents={{potion:\"minecraft:long_poison\"}}]"), 1).await;
+        visitor.forget();
+        // Up, to come down on everyone: looking at a block would be a click on it.
+        let at = visitor.position();
+        let up = azalea::Vec3::new(at.x, at.y + 20.0, at.z);
+        if kind == "splash" {
+            visitor.shoot_at(up).await;
+        } else {
+            // Out from under it, as its cloud lies flat where it breaks, and then in.
+            tokio::join!(visitor.shoot_at(up), async {
+                visitor.pause(700).await;
+                console("execute at Paula run tp Vinny ~-3 ~ ~");
+            });
+            console("execute at Paula run tp Vinny ~2 ~ ~");
+        }
+        visitor.expect_action_bar("disabled").await;
+        visitor.pause(2500).await;
+        assert!(poisoned(visitors).await, "the {kind} potion does reach who threw it");
+        assert!(!poisoned(cow).await, "the visitor's {kind} potion leaves the cow alone");
+        console("effect clear Vinny");
+        // The cloud is gone after thirty seconds.
+        visitor.pause(if kind == "lingering" { 32_000 } else { 500 }).await;
+    }
+    // The owner's works on their own cow.
+    owner.give("minecraft:splash_potion[potion_contents={potion:\"minecraft:long_poison\"}]", 1).await;
+    let at = owner.position();
+    owner.shoot_at(azalea::Vec3::new(at.x, at.y + 20.0, at.z)).await;
+    owner.pause(1000).await;
+    assert!(poisoned(cow).await, "the owner's potion reaches the cow");
+    console("kill @e[type=minecraft:cow]");
+    owner.leave();
+    visitor.leave();
+}
+
+async fn a_bat_is_gone_once_it_leaves_its_island() {
+    let bot = island("Batty").await;
+    for kind in ["bat", "chicken"] {
+        console(&format!("execute at Batty run summon minecraft:{kind} ~ ~1 ~ {{NoAI:1b,Tags:[\"strays\"]}}"));
+    }
+    bot.pause(2500).await;
+    let there = async |kind: &str| {
+        let said = console_says(&bot, &format!("execute as Batty at Batty if entity @e[type=minecraft:{kind},tag=strays] run say there is a {kind}")).await;
+        said.contains(&format!("] there is a {kind}"))
+    };
+    assert!(there("bat").await && there("chicken").await, "both stay while they are on the island");
+    // Out of the protected area, and still near enough to be loaded.
+    console("execute at Batty run tp @e[tag=strays] ~60 ~ ~");
+    bot.pause(3000).await;
+    assert!(there("chicken").await, "other mobs may go where they like");
+    assert!(!there("bat").await, "the bat is removed");
+    console("kill @e[tag=strays]");
+    bot.leave();
+}
+
+async fn levels_menus_show_values_and_the_islands_blocks() {
+    let bot = island("Vally").await;
+    // Named: a block with a value, one only the server's own list has, an item, and nothing.
+    bot.command_says("ob value diamond_block", "The value of 'Diamond Block' is: 300").await;
+    bot.command_says("ob value poplar_planks", "The value of 'Poplar Planks' is: 1").await;
+    bot.command_says("ob value stick", "That item has no value").await;
+    bot.command_says("ob value nonsense", "The 'nonsense' does not exist in game").await;
+
+    bot.command("ob value");
+    let panel = bot.panel("Block Values").await;
+    assert!(panel.has("Acacia Button") && !panel.has("Previous Page"), "the first page, by name");
+    panel.click("Next Page");
+    bot.pause(1000).await;
+    assert!(bot.panel("Block Values").await.has("Previous Page"), "the second page");
+    bot.panel("Block Values").await.click("Search");
+    bot.expect_chat("Please enter a search value").await;
+    bot.say("wall_torch");
+    bot.expect_chat("Search value updated").await;
+    let panel = bot.panel("Block Values").await;
+    for torch in ["Redstone Wall Torch", "Copper Wall Torch"] {
+        assert!(panel.has(torch), "{torch} is found");
+    }
+    assert!(!panel.has("Acacia Button"), "and nothing else");
+    panel.close();
+    bot.pause(500).await;
+
+    console("execute at Vally run fill ~3 ~ ~3 ~4 ~ ~3 minecraft:diamond_block");
+    console("execute at Vally run setblock ~3 ~1 ~3 minecraft:wall_torch");
+    bot.pause(500).await;
+    bot.command("ob level");
+    bot.expect_chat("Island level is").await;
+    // From the top ten, the button of the player's own island leads to its blocks.
+    bot.command("ob top");
+    let top = bot.panel("Top Islands").await;
+    let own = top.items.iter().rfind(|item| item.name.contains("Vally's Island")).expect("a button for Vally's own island");
+    top.click_item(own);
+    let panel = bot.panel("Vally's island").await;
+    let diamonds = panel.item("2 x Diamond Block");
+    assert!(diamonds.lore.iter().any(|line| line.contains("Calculated value: 600")), "{:?}", diamonds.lore);
+    panel.close();
+    bot.pause(500).await;
+    bot.command("ob detail");
+    bot.panel("Vally's island").await.click("All Blocks");
+    bot.pause(1000).await;
+    bot.panel("Vally's island").await.click("Sort by Name");
+    bot.pause(1000).await;
+    assert!(bot.panel("Vally's island").await.has("Sort by Value"), "the next order");
+    bot.leave();
 }

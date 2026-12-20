@@ -566,6 +566,11 @@ impl Panel {
         self.handle.left_click(slot);
     }
 
+    /// Clicks this one, where several have the same name.
+    pub fn click_item(&self, item: &Item) {
+        self.handle.left_click(item.slot);
+    }
+
     pub fn right_click(&self, name: &str) {
         self.handle.right_click(self.item(name).slot);
     }
