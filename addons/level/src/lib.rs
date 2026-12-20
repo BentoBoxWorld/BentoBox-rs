@@ -964,7 +964,9 @@ impl Addon for Level {
                 let island = bentobox.own_island(&id)?;
                 let (now, wait) = (call.platform.now_ms(), self.config.level_wait * 1000);
                 let last = self.asked.lock().unwrap().get(&id).copied();
-                if let Some(left) = last.map(|last| (last + wait).saturating_sub(now)).filter(|left| *left > 0) {
+                // As in Java Level, ops and those who may use the admin level command do not wait.
+                let waits = !(bentobox.skips_cooldowns(call.user).await || call.user.has_permission(&bentobox.permission_node("admin.level")).await);
+                if waits && let Some(left) = last.map(|last| (last + wait).saturating_sub(now)).filter(|left| *left > 0) {
                     return Err(Fail::key("island.level.cooldown", &[("time", &left.div_ceil(1000).to_string())]));
                 }
                 match self.calculate(bentobox, call.platform, &island, Some(id.clone()), false) {
@@ -1601,6 +1603,11 @@ mod tests {
         // Asking again straight away is refused.
         let heard = run(&bentobox, &platform, &alice, Root::Player, &["level"]);
         assert!(heard.contains("You must wait 60 seconds until you can do that again"), "{heard}");
+        // An operator does not wait.
+        let op = FakePlayer { admin: true, ..alice.clone() };
+        alice.messages.borrow_mut().clear();
+        let heard = run(&bentobox, &platform, &op, Root::Player, &["level"]);
+        assert!(heard.contains("Calculating level...") && !heard.contains("You must wait"), "{heard}");
 
         // Anybody can see the level without a new count.
         let bob = platform.join("bob");

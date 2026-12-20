@@ -574,7 +574,8 @@ impl<A: AddonSet> OneBlockWith<A> {
         }
         let (now, wait) = (call.platform.now_ms(), self.config.set_count_cooldown * 60_000);
         let last = self.set_counts.lock().unwrap().get(&id).copied();
-        if let Some(left) = last.map(|last| (last + wait).saturating_sub(now)).filter(|left| *left > 0) {
+        let waits = !bentobox.skips_cooldowns(call.user).await;
+        if waits && let Some(left) = last.map(|last| (last + wait).saturating_sub(now)).filter(|left| *left > 0) {
             return Err(Fail::key("general.errors.you-must-wait", &[("number", &left.div_ceil(1000).to_string())]));
         }
         self.set_counts.lock().unwrap().insert(id.clone(), now);

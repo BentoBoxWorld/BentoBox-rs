@@ -394,7 +394,8 @@ const SETTABLE_RANKS: [i32; 4] = [RanksManager::COOP_RANK, RanksManager::TRUSTED
 /// Permissions that belong to no command, with what each allows. They are for operators
 /// by default. Like command permissions they go through
 /// [`BentoBox::permission_node`].
-pub const EXTRA_PERMISSIONS: [(&str, &str); 4] = [
+pub const EXTRA_PERMISSIONS: [(&str, &str); 5] = [
+    ("mod.bypasscooldowns", "do not wait out command cooldowns"),
     ("admin.noban", "cannot be banned from islands"),
     ("admin.noexpel", "cannot be expelled from islands"),
     ("mod.bypassban", "may be on islands they are banned from"),
@@ -564,6 +565,12 @@ impl<G: GameMode> BentoBox<G> {
     /// The full permission node for a command, e.g. `oneblock.island.team.invite`.
     pub fn permission_node(&self, permission: &str) -> String {
         format!("{}.{permission}", self.game_mode.name().to_lowercase())
+    }
+
+    /// True for those who do not wait out a command cooldown: the console, and as in
+    /// Java BentoBox ops and holders of `mod.bypasscooldowns` (which ops have).
+    pub async fn skips_cooldowns<U: PlayerHandle>(&self, user: &U) -> bool {
+        !user.is_player() || user.has_permission(&self.permission_node("mod.bypasscooldowns")).await
     }
 
     /// Runs a command. `words` are the words after the root command's name.
