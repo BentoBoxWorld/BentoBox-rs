@@ -31,6 +31,9 @@ roadmap for what is still to come.
   hurting animals, monsters and villagers, dropping items), PVP as an island setting,
   and island locking; the magic block cannot fall, be pushed by pistons or be blown up.
 - Players who die in the game world respawn on their island.
+- A player who arrives in a game world from a world with other weather is shown the
+  right weather. The server does not tell them, so the world's weather is flipped for
+  three ticks and put back; players already there see the rain thin for a moment.
 - Obsidian scooping (the `OBSIDIAN_SCOOPING` world setting, on by default): a survival
   player who turned their lava into obsidian clicks it with an empty bucket, on their own
   island, and gets a bucket of lava back. Not if there is more obsidian within

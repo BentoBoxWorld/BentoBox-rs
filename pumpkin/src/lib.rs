@@ -22,8 +22,8 @@ use pumpkin_plugin_api::commands::{CommandHandler, CommandSuggestionHandler};
 use pumpkin_plugin_api::events::{
     BlockBreakEvent, BlockDamageEvent, BlockExplodeEvent, BlockFormEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent, BlockPlaceEvent,
     DialogClickActionEvent, EntityChangeBlockEvent, EntityDamageByEntityEvent, EntityDamageEvent, EntityDeathEvent, EntityExplodeEvent, EntityPortalEvent,
-    EventHandler, EventPriority, EventRef, InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChatEvent,
-    PlayerDeathEvent, PlayerDropItemEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerSpawnLocationEvent, SignChangeEvent,
+    EventHandler, EventPriority, EventRef, InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent,
+    PlayerChatEvent, PlayerDeathEvent, PlayerDropItemEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerSpawnLocationEvent, SignChangeEvent,
 };
 use pumpkin_plugin_api::host::boss_bar::{BossBar, BossBarColor, BossBarDivision};
 use pumpkin_plugin_api::host::common::ClickType;
@@ -236,6 +236,8 @@ fn database_of(data_dir: &std::path::Path, game_mode: &str, game_modes: &[&str])
 
 /// Every game mode's worlds, which are never the server's main world.
 static GAME_WORLDS: Shared<Vec<String>> = Shared::new();
+/// Worlds whose weather is flipped just now: see [`WeatherSync`].
+static WEATHER_FLIPS: Shared<Vec<String>> = Shared::new();
 /// Mobs spawned as babies that clients have yet to be told are babies, by UUID.
 static NEW_BABIES: Shared<Vec<String>> = Shared::new();
 
@@ -368,6 +370,7 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
     context.register_event_handler::<PlayerDeathEvent, _>(BossGuard { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(RespawnHandler { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler(Portals { bentobox: bentobox.clone() }, EventPriority::Normal, true);
+    context.register_event_handler(WeatherSync { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<PlayerJoinEvent, _>(Presence { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<PlayerLeaveEvent, _>(Presence { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     // Protection runs first, so nothing else acts on an event that is going to be refused.
@@ -2025,6 +2028,56 @@ impl<G: GameMode> EventHandler<BlockPhysicsEvent> for PhysicsHandler<G> {
         if !data.cancelled && self.bentobox.is_fixed_block(&data.target_world.get_name(), pos) {
             let _ = event.update(|e| e.cancelled = true);
         }
+    }
+}
+
+/// Shows a player who arrives in one of the game mode's worlds its weather. The server
+/// tells clients about rain only when they join or when a world's weather changes, so a
+/// player coming from a clear world would see clear sky in the rain (and the other way
+/// round). The world's weather is flipped for a few ticks and put back, which tells
+/// everyone there again. Those already there see the rain thin for a moment.
+struct WeatherSync<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+}
+
+/// Ticks the weather stays flipped: long enough for the strength of the rain to change,
+/// which is what clients are sent.
+const WEATHER_FLIP_TICKS: u64 = 3;
+
+impl<G: GameMode> EventHandler<PlayerChangedWorldEvent> for WeatherSync<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerChangedWorldEvent>) {
+        let Ok(data) = event.get() else { return };
+        let (from, to) = (data.from_world.get_name(), data.to_world.get_name());
+        // Only where the client's weather is wrong: the two worlds differ.
+        let differs = data.from_world.is_raining() != data.to_world.is_raining();
+        if data.cancelled || from == to || !differs || !self.bentobox.game_mode.settings().has_world(&to) {
+            return;
+        }
+        // Once the player is there.
+        scheduler::schedule_delayed_task(1, move |server| async move {
+            let Some(world) = server.get_world_by_name(&to) else { return };
+            // One flip at a time: a second arrival is told by the first one's flip back.
+            let busy = WEATHER_FLIPS.with(|flips| {
+                let mut flips = flips.borrow_mut();
+                let busy = flips.contains(&to);
+                if !busy {
+                    flips.push(to.clone());
+                }
+                busy
+            });
+            if busy {
+                return;
+            }
+            let (raining, thundering, left) = (world.is_raining(), world.is_thundering(), world.get_weather_duration());
+            world.set_raining(!raining).await;
+            scheduler::schedule_delayed_task(WEATHER_FLIP_TICKS, move |server| async move {
+                WEATHER_FLIPS.with(|flips| flips.borrow_mut().retain(|world| *world != to));
+                let Some(world) = server.get_world_by_name(&to) else { return };
+                world.set_raining(raining).await;
+                world.set_thundering(thundering).await;
+                world.set_weather_duration(left);
+            });
+        });
     }
 }
 
