@@ -73,7 +73,8 @@ roadmap for what is still to come.
 - Islands are stored as JSON, one file per island.
 
 - The magic block is marked by glyphs drifting into it and sparks when it is hit.
-- The settings menu (`/ob settings`), laid out by Java's `settings_panel.yml`: protection
+- The settings menu (`/ob settings`) shows the island the player is on, or else their own,
+  or what the world allows outside islands if there is none. It is laid out by Java's `settings_panel.yml`: protection
   and settings tabs, basic, advanced and expert modes, the lock, and who may change
   settings. A click changes the lowest rank allowed or turns a setting on or off; an
   admin's shift-click hides a flag from players. `/oba settings` is the world's panel

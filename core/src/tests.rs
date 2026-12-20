@@ -2593,3 +2593,25 @@ fn a_new_config_names_every_flag_with_its_default() {
         }
     }
 }
+
+#[test]
+fn settings_are_of_the_island_the_player_is_on_or_of_the_world_outside() {
+    let (bb, platform, alice, bob, _) = two_islands();
+    let carol = platform.join("carol");
+    let panel = |player: &FakePlayer| bb.panel_of(&player.id()).unwrap();
+    // With no island to look at: what the world allows, and nothing to change.
+    run(&bb, &platform, &carol, &["settings"]);
+    let shown = panel(&carol);
+    assert!(shown.context.contains("WORLD_PROTECTION"), "{}", shown.context);
+    assert!(shown.items.iter().any(|item| text::to_plain(&item.name).contains("Break")), "{:?}", shown.items);
+    assert!(shown.items.iter().all(|item| !item.id.chars().any(|c| c.is_ascii_uppercase()) || item.id.starts_with("tab:")), "no flag can be clicked");
+    // On Alice's island Bob sees hers, and may not change them.
+    *bob.at.borrow_mut() = Some(("test_world".into(), [0.5, 121.0, 0.5]));
+    run(&bb, &platform, &bob, &["settings"]);
+    let hers = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().unique_id.clone();
+    assert!(panel(&bob).context.starts_with(&hers));
+    let slot = panel(&bob).items.iter().find(|item| item.id == "BREAK_BLOCKS").unwrap().slot;
+    assert!(bb.panel_click(&platform, &bob.id(), slot, Click::Left));
+    platform.run_ticks();
+    assert!(bob.heard().contains("rank is not high enough"), "{}", bob.heard());
+}

@@ -640,14 +640,16 @@ impl<G: GameMode> BentoBox<G> {
                 if !call.args.is_empty() {
                     return Err(Fail::Usage);
                 }
-                match (self.own_island(&call.user.id()), call.platform.player(&call.user.id())) {
-                    (Ok(island), Some(player)) => {
-                        self.open_settings(call.platform, &player, &island).await;
-                        Ok(())
+                // The island they are on, whoever's it is, or else their own.
+                let here = self.island_at(&call.user.world(), crate::visits::block_at(call.user.position()));
+                let island = here.or_else(|| self.island_of(&call.user.id()));
+                if let Some(player) = call.platform.player(&call.user.id()) {
+                    match island {
+                        Some(island) => self.open_settings(call.platform, &player, &island).await,
+                        None => self.open_outside_settings(call.platform, &player).await,
                     }
-                    (Err(fail), _) => Err(fail),
-                    (_, None) => Ok(()),
                 }
+                Ok(())
             }
             Action::DeleteHome => self.delete_home(call),
             Action::RenameHome => self.rename_home_command(call),

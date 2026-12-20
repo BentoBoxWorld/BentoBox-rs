@@ -1275,6 +1275,12 @@ async fn leavers_lose_their_things_and_some_commands_are_banned() {
     let high = owner.block_below().y + 1;
     let visit = |name: &str| console(&format!("execute at Perdita run tp {name} ~ {high} ~"));
     let friend = Bot::join("Quinn").await;
+    // With no island, the settings are what the world allows, to look at.
+    friend.command("ob settings");
+    let panel = friend.panel("World Protections").await;
+    assert!(!panel.has("Settings"), "only the one tab");
+    panel.close();
+    friend.pause(500).await;
     let join = async |friend: &Bot| {
         owner.command(&format!("ob team invite {}", friend.name));
         friend.answer_dialog(0).await;
