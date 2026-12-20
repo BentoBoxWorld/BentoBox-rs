@@ -151,6 +151,8 @@ pub struct Acid {
     wet: Mutex<HashMap<PlayerId, Exposed>>,
     /// Dropped items in the acid, and when each fell in.
     items: Mutex<HashMap<(Environment, MobId), u64>>,
+    /// The sulfur vents woken so far.
+    vents: bentobox_core::vents::Vents,
 }
 
 fn block_of(at: [f64; 3]) -> BlockPos {
@@ -171,6 +173,16 @@ impl Acid {
         let world_settings = bentobox.game_mode.settings();
         let now = platform.now_ms();
         let damage = &settings.damage;
+        // The vents near players start to bubble and erupt.
+        if let Some(sea) = world_settings.sea(Environment::Normal) {
+            for player in platform.online_players() {
+                if world_settings.environment_of(&player.world()) == Some(Environment::Normal)
+                    && let Some(world) = platform.world(&player.world())
+                {
+                    self.vents.wake_near(&world, &sea, block_of(player.position())).await;
+                }
+            }
+        }
         let mut seen = Vec::new();
         if damage.rain > 0.0 || damage.acid.player > 0.0 {
             for player in platform.online_players() {

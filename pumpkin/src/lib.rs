@@ -148,8 +148,14 @@ impl SeaGenerator {
 
 impl ChunkGenerator for SeaGenerator {
     async fn generate_biomes(&self, chunk: pumpkin_plugin_api::host::world::ChunkBuffer) {
-        // Set the biome for the entire chunk.
-        if let Some(biome) = biomes::biome(&self.sea.biome) {
+        // One biome for the whole world. A name this server does not know leaves the
+        // overworld a warm ocean, as in Java.
+        let fallback = match self.environment {
+            bentobox_core::Environment::Normal => "minecraft:warm_ocean",
+            bentobox_core::Environment::Nether => "minecraft:nether_wastes",
+            bentobox_core::Environment::TheEnd => "minecraft:the_end",
+        };
+        if let Some(biome) = biomes::biome(&self.sea.biome).or_else(|| biomes::biome(fallback)) {
             chunk.fill_biome(biome);
         }
     }
@@ -197,87 +203,13 @@ impl ChunkGenerator for SeaGenerator {
     }
 
     async fn generate_features(&self, chunk: pumpkin_plugin_api::host::world::ChunkBuffer) {
-        use bentobox_core::vents::{VentShape, vent_for_chunk};
-
-        // Only place vents in the overworld with a sea floor.
-        if self.environment != bentobox_core::Environment::Normal || !self.sea.floor {
-            return;
-        }
-
-        let Some(vent) = vent_for_chunk(chunk.x(), chunk.z(), self.sea.vent_chance) else { return };
-
-        // Resolve block states for vents.
-        let Some(potent_sulfur) = Self::state("minecraft:potent_sulfur") else { return };
-        let Some(magma) = Self::state("minecraft:magma_block") else { return };
-        let Some(sulfur) = Self::state("minecraft:sulfur") else { return };
-        let Some(spike) = Self::state("minecraft:sulfur_spike") else { return };
-
-        let cap_y = self.sea.height - 3; // 3 blocks below sea surface
-        let start_x = chunk.x() << 4;
-        let start_z = chunk.z() << 4;
-
-        // Helper to convert world coords to chunk-local coords.
-        let to_local = |world_coord: i32, start: i32| ((world_coord - start) as u8).min(15);
-
-        let local_x = to_local(vent.x, start_x);
-        let local_z = to_local(vent.z, start_z);
-
-        // Place the base cap and magma.
-        chunk.set_block(local_x, cap_y, local_z, potent_sulfur);
-        chunk.set_block(local_x, cap_y - 1, local_z, magma);
-        chunk.set_block(local_x, cap_y - 2, local_z, sulfur);
-
-        // Place additional blocks based on the shape.
-        match vent.shape {
-            VentShape::Chimney { side_offset } => {
-                let sx = (local_x as i32 + side_offset.0).clamp(0, 15) as u8;
-                let sz = (local_z as i32 + side_offset.1).clamp(0, 15) as u8;
-                chunk.set_block(sx, cap_y - 1, sz, sulfur);
-            }
-            VentShape::Mound { shoulders, diagonals } => {
-                // Place shoulder blocks (4 sides).
-                let sides = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-                for (i, (dx, dz)) in sides.iter().enumerate() {
-                    let sx = (local_x as i32 + dx).clamp(0, 15) as u8;
-                    let sz = (local_z as i32 + dz).clamp(0, 15) as u8;
-                    if shoulders[i] {
-                        chunk.set_block(sx, cap_y - 1, sz, sulfur);
-                    }
-                    chunk.set_block(sx, cap_y - 2, sz, sulfur);
-                }
-                // Place diagonal blocks.
-                let diag = [(-1, -1), (-1, 1), (1, -1), (1, 1)];
-                for (i, (dx, dz)) in diag.iter().enumerate() {
-                    let sx = (local_x as i32 + dx).clamp(0, 15) as u8;
-                    let sz = (local_z as i32 + dz).clamp(0, 15) as u8;
-                    if diagonals[i] {
-                        chunk.set_block(sx, cap_y - 2, sz, sulfur);
-                    }
-                }
-            }
-            VentShape::Twin { second_offset, second_depth } => {
-                let second_x = (local_x as i32 + second_offset.0).clamp(0, 15) as u8;
-                let second_z = (local_z as i32 + second_offset.1).clamp(0, 15) as u8;
-                let second_y = cap_y - second_depth;
-                chunk.set_block(second_x, second_y, second_z, potent_sulfur);
-                chunk.set_block(second_x, second_y - 1, second_z, magma);
-                // Join blocks.
-                chunk.set_block(second_x, cap_y - 2, local_z, sulfur);
-                chunk.set_block(local_x, cap_y - 2, second_z, sulfur);
-            }
-            VentShape::Crag { shoulder_spikes } => {
-                let sides = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-                for (i, (dx, dz)) in sides.iter().enumerate() {
-                    let sx = (local_x as i32 + dx).clamp(0, 15) as u8;
-                    let sz = (local_z as i32 + dz).clamp(0, 15) as u8;
-                    if shoulder_spikes[i] {
-                        chunk.set_block(sx, cap_y - 1, sz, sulfur);
-                        // Try to place spike above.
-                        if cap_y < 319 {
-                            chunk.set_block(sx, cap_y, sz, spike);
-                        }
-                    }
-                }
+        // Sulfur vents, where the sea has them. They lie within their chunk.
+        let (start_x, start_z) = (chunk.x() << 4, chunk.z() << 4);
+        for (pos, block) in bentobox_core::vents::vent_blocks(chunk.x(), chunk.z(), &self.sea) {
+            let spec = bentobox_core::BlockSpec::parse(block);
+            let properties: Vec<(String, String)> = spec.properties.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
+            if let Some(state) = resolve_block_state(&spec.name, &properties) {
+                chunk.set_block((pos.x - start_x) as u8, pos.y, (pos.z - start_z) as u8, state);
             }
         }
     }

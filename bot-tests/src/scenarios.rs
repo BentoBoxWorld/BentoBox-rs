@@ -338,6 +338,12 @@ async fn acidisland_water_burns() {
     console(&format!("execute at Acie run tp Acie {} 62 {}", sea.x, sea.z));
     bot.pause(1500).await;
     assert_eq!(bot.block_at(sea), "Water", "the sea is there at {sea:?}");
+    // The sea has sulfur vents: a cap of potent sulfur over magma, three under the surface.
+    let chunk = (sea.x >> 4, sea.z >> 4);
+    let cells = (0..16).flat_map(|x| (0..16).map(move |z| BlockPos::new((chunk.0 << 4) + x, 61, (chunk.1 << 4) + z)));
+    let cap = cells.clone().find(|pos| bot.block_at(*pos) == "PotentSulfur");
+    let cap = cap.unwrap_or_else(|| panic!("a vent in the chunk at {chunk:?}"));
+    assert_eq!(bot.block_at(BlockPos::new(cap.x, 60, cap.z)), "MagmaBlock", "magma is under the cap at {cap:?}");
     // In it, after two seconds of grace, the acid burns every second.
     bot.pause(5000).await;
     assert!(bot.health() < 20.0 || bot.deaths() > 0, "the acid burns: health {} at {:?}", bot.health(), bot.position());

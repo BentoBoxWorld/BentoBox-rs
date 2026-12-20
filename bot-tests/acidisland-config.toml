@@ -2,3 +2,7 @@
 [acid.damage.acid]
 # Little enough for a bot to live through a few seconds of it and say what it felt.
 player = 4.0
+
+[world]
+# A vent in every chunk, so that a bot always finds one.
+sulfur-vent-chance = 100
