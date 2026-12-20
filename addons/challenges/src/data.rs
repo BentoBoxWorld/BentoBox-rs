@@ -8,6 +8,9 @@ use bentobox_core::items::{ItemMatch, bukkit_item_text, entity_id, material_id};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// The team challenges in the shipped `default.json`, which wait until teams can do them.
+const SHIPPED_TEAM_CHALLENGES: [&str; 5] = ["allhandsondeck", "pooledtribute", "synchronizedbuild", "combinedeffort", "rollcallfeast"];
+
 /// What a challenge asks for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Requirements {
@@ -259,6 +262,8 @@ impl Definitions {
                 challenges: texts(l, "challenges").into_iter().filter(|id| !team.contains(id)).collect(),
             });
         }
+        // The shipped ones are in the docs: an admin who has not touched the file is not told.
+        team.retain(|id| !SHIPPED_TEAM_CHALLENGES.contains(&id.as_str()));
         if !team.is_empty() {
             out.warnings.push(format!("{} team challenges are left out, as they are not supported yet: {}", team.len(), team.join(", ")));
         }
@@ -284,6 +289,13 @@ impl Definitions {
             Some(level) => self.challenges.iter().filter(|c| level.challenges.contains(&c.id)).collect(),
             None => self.challenges.iter().filter(|c| c.level.is_empty()).collect(),
         }
+    }
+
+    /// The level that `challenge` was the last of, if it was: all its challenges are done
+    /// and it has not been completed before.
+    pub fn level_completed_by(&self, challenge: &Challenge, progress: &Progress) -> Option<&Level> {
+        let level = self.level(&challenge.level).filter(|level| !progress.levels_done.contains(&level.id))?;
+        self.challenges_of(&level.id).iter().all(|c| progress.is_done(&c.id)).then_some(level)
     }
 }
 
