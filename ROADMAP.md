@@ -17,8 +17,7 @@ missing the item is done as far as it can be and the gap goes in the Pumpkin bug
 
 1. Bot scenarios for the admin blueprint commands (copy, save, paste, an island made from
    the saved file), so they are checked on a real server on every change.
-2. AcidIsland, which also turns on Level's underwater multiplier (it needs a sea height),
-   then CaveBlock.
+2. CaveBlock, then AcidIsland's leftovers (purified water first).
 3. More flags, in the groups listed under item 5.
 4. The `language` command and the team, invite and homes panels.
 
@@ -69,7 +68,7 @@ Flags still to add, as the server's events allow:
 | 12 | **Blueprints and bundles** | Done: reading Java BentoBox's `.blueprint`, `.blu` and bundle files, pasting islands from them (blocks, containers, signs, spawners, mobs), `create [bundle]`, `reset [bundle]`, the island creation panel, bundle permissions, the admin blueprint commands (`pos1`, `pos2`, `origin`, `copy`, `paste`, `save`, `load`, `list`, `rename`, `delete`) writing `.blueprint` files Java reads. Left: the bundle editor panel (bundles are edited as `.json` files), showing the marked box, `sink`, copying biomes, costs and use limits, banners' patterns, display entities, pasting over several ticks. What the server gives no way to copy: what item frames hold, paintings' pictures, horses' looks, villager types. |
 | 13 | **Nether and End islands** | Done: the three linked void worlds, portals between them, islands built there from the bundle on first visit, one protection for all three, deletion in all three, respawn and rejoin in the world left. Homes in the nether and the end (`allow-set-home-in-nether` and the rest), `PVP_NETHER` and `PVP_END`, and the level of the nether and end parts. Left: a vanilla nether or end for game modes without islands there (the server only links portals to its own nether and end), with the nether roof and spawn radius; making and linking portals where a player arrives. |
 | 14 | **Island spawn and world spawn** | Done: a spawn island (`setspawn`), `spawn`. Left: protection settings of its own for the spawn, removing the spawn again. |
-| 15 | **More game modes** | Done: BSkyBlock, and several game modes in one plugin. Next: AcidIsland, CaveBlock, SkyGrid, Boxed. |
+| 15 | **More game modes** | Done: BSkyBlock, and several game modes in one plugin. AcidIsland: sea worlds with an ocean floor in all three dimensions, acid water and acid rain for players (delay, effects, armour, boats, potions, permissions, operators), acid for mobs and dropped items, Java's blueprints, bundles and locales, and Level's underwater multiplier from the sea height. AcidIsland left: purified water, sulfur vents and geysers, the sea's biomes, the nether roof, rain and snow by biome, lava in acid, the bounce from under the world, mobs' armour. Next: CaveBlock, SkyGrid, Boxed. |
 | 16 | **More addons** | Border, Limits, Biomes, Magic Cobblestone Generator, Bank, Likes, Visit, Island Fly, Upgrades, Control Panel, Inventory Switcher, Greenhouses, Check Me Out. In the order server owners ask for them. |
 | 17 | **OneBlock leftovers** | `setchest`, the phase order editor, level, bank and economy requirements (after items 2 and the Bank addon), finale bosses that cannot break blocks. |
 

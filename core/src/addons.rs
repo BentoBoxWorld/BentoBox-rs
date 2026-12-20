@@ -422,6 +422,7 @@ impl<G: GameMode> BentoBox<G> {
     pub fn extra_permissions(&self) -> Vec<(&'static str, &'static str, bool)> {
         let mut all: Vec<(&'static str, &'static str, bool)> =
             crate::commands::EXTRA_PERMISSIONS.iter().map(|(node, description)| (*node, *description, false)).collect();
+        all.extend(self.game_mode.permissions());
         all.extend(self.addons.permissions());
         all
     }

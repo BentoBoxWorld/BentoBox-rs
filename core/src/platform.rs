@@ -232,7 +232,38 @@ pub trait WorldAccess {
 
     /// Shows a lightning flash that harms nothing.
     async fn strike_lightning(&self, _at: [f64; 3]) {}
+
+    /// True while it rains (or snows) in the world.
+    fn is_raining(&self) -> bool {
+        false
+    }
+
+    /// The height of the highest block in a column that stops rain, if the platform
+    /// knows it. Above it there is only sky.
+    fn top_block_y(&self, _x: i32, _z: i32) -> Option<i32> {
+        None
+    }
+
+    /// Every mob and dropped item in the loaded part of the world. Players are left out.
+    fn creatures(&self) -> Vec<Creature> {
+        Vec::new()
+    }
+
+    /// Hurts a mob by `amount` health points (2 to a heart).
+    async fn hurt_mob(&self, _id: MobId, _amount: f32) {}
 }
+
+/// A mob or a dropped item, as [`WorldAccess::creatures`] lists them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Creature {
+    pub id: MobId,
+    /// The entity type, e.g. `minecraft:zombie`, or `minecraft:item` for a dropped item.
+    pub kind: String,
+    pub at: [f64; 3],
+}
+
+/// The places armour is worn, in the order [`PlayerHandle::armor`] gives them.
+pub const ARMOR_SLOTS: [&str; 4] = ["helmet", "chestplate", "leggings", "boots"];
 
 /// Whoever sent a command or is being talked to: usually an online player, sometimes the
 /// console (Java BentoBox's `User`).
@@ -299,6 +330,37 @@ pub trait PlayerHandle {
     /// The block the player is looking at, if there is one within `reach` blocks.
     fn looked_at_block(&self, _reach: f64) -> Option<BlockPos> {
         None
+    }
+    /// True for a server operator.
+    fn is_op(&self) -> bool {
+        false
+    }
+    /// The kind of thing the player rides, e.g. `minecraft:oak_boat`, if any.
+    fn vehicle(&self) -> Option<String> {
+        None
+    }
+    /// The item worn in each of [`ARMOR_SLOTS`], e.g. `minecraft:iron_helmet`.
+    async fn armor(&self) -> [Option<String>; 4] {
+        [None, None, None, None]
+    }
+    /// The player's armour points: 20 for a full set of diamond.
+    fn armor_points(&self) -> f64 {
+        0.0
+    }
+    /// Wears each piece of armour the player has on by `amount`, breaking what wears out.
+    async fn wear_armor(&self, _amount: u32) {}
+    /// Hurts the player by `amount` health points (2 to a heart).
+    async fn hurt(&self, _amount: f32) {}
+    /// The player's health points.
+    fn health(&self) -> f32 {
+        20.0
+    }
+    /// Gives the player a status effect, e.g. `minecraft:blindness`, for some seconds.
+    /// `amplifier` 0 is level I.
+    async fn add_effect(&self, _effect: &str, _seconds: u32, _amplifier: u8) {}
+    /// True while the player has the status effect.
+    fn has_effect(&self, _effect: &str) -> bool {
+        false
     }
     /// Where the player is standing.
     fn position(&self) -> [f64; 3];

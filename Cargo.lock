@@ -24,6 +24,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bentobox-acidisland"
+version = "0.1.0"
+dependencies = [
+ "bentobox-core",
+ "bentobox-level",
+ "include_dir",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "bentobox-bskyblock"
 version = "0.1.0"
 dependencies = [
@@ -87,6 +98,7 @@ dependencies = [
 name = "bentobox-plugin"
 version = "0.1.0"
 dependencies = [
+ "bentobox-acidisland",
  "bentobox-bskyblock",
  "bentobox-challenges",
  "bentobox-core",

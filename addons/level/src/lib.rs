@@ -648,7 +648,11 @@ impl Level {
                         let from = ((min.0 << 4).max(center.x - range), (min.1 << 4).max(center.z - range));
                         let to = (((max.0 << 4) + 15).min(center.x + range - 1), ((max.1 << 4) + 15).min(center.z + range - 1));
                         // Where there is a sea, what is at or below it is counted apart.
-                        let sea = self.sea_height();
+                        // The game mode's sea, unless a height was set here.
+                        let sea = match self.sea_height() {
+                            0 => bentobox.game_mode.settings().sea_height,
+                            set => set,
+                        };
                         let mut below = if sea > 0 {
                             world.count_blocks_in(BlockPos::new(from.0, WORLD_BOTTOM, from.1), BlockPos::new(to.0, sea, to.1))
                         } else {

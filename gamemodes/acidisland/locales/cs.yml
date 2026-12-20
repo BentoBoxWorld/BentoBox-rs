@@ -1,0 +1,29 @@
+###########################################################################################
+# This is a YML file. Be careful when editing. Check your edits in a YAML checker like    #
+# the one at http://yaml-online-parser.appspot.com                                        #
+#                                                                                         #
+# Translation by: CZghost                                                                 #
+###########################################################################################
+
+acidisland:
+  sign:
+    line0: "<dark_blue>AcidIsland"
+    line1: "[name]"
+    line2: "Voda je kyselina!"
+    line3: "Buď opatrný! <red><3"
+    
+  purified-water:
+    lore-acid: "<red>Kyselá voda"
+    lore-purified: "<green>Čistá voda"
+  geyser:
+    offering: "[actionbar]<dark_aqua>Průduch syčí a pohlcuje <yellow>[item]</yellow>."
+    offering-channel: "[actionbar]<dark_aqua>Průduch syčí a pohlcuje <yellow>[item]</yellow> <gray>([channel])"
+    churning: "[actionbar]<dark_aqua>Průduch vře a začíná bobtnat..."
+    payout: "[actionbar]<gold>Gejzír vybuchuje a odpovídá na vaše oběti."
+    payout-channel: "[actionbar]<gold>Gejzír vybuchuje a odpovídá <yellow>[channel]</yellow> stejným způsobem."
+    channels:
+      gems: "drahokamy"
+      nether: "oheň"
+      mineral: "kámen a kov"
+      forestry: "zeleň"
+      husbandry: "živé tvory"

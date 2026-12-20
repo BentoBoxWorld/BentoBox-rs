@@ -36,7 +36,8 @@ use pumpkin_plugin_api::host::permission::{Permission, PermissionDefault};
 use pumpkin_plugin_api::host::screens::Screen;
 use pumpkin_plugin_api::host::server::CommandSender as ServerCommandSender;
 use pumpkin_plugin_api::host::sounds::SoundCategory;
-use pumpkin_plugin_api::host::world::BlockFlags;
+use pumpkin_plugin_api::host::status_effect::{StatusEffectInstance, StatusEffectType};
+use pumpkin_plugin_api::host::world::{BlockFlags, EquipmentSlot};
 use pumpkin_plugin_api::host::world::{WorldDifficulty, resolve_block_state};
 use pumpkin_plugin_api::worldgen::{ChunkGenerator, register_chunk_generator};
 use pumpkin_plugin_api::{Attribute, DamageType};
@@ -59,9 +60,16 @@ pub use pumpkin_plugin_api as api;
 /// ```ignore
 /// bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlock, bentobox_bskyblock::BSkyBlock);
 /// ```
+///
+/// A game mode may be left out by an attribute, which is how the plugin crate builds
+/// with only the ones whose cargo feature is on:
+///
+/// ```ignore
+/// bentobox_pumpkin::export_plugin!(#[cfg(feature = "oneblock")] bentobox_oneblock::OneBlock);
+/// ```
 #[macro_export]
 macro_rules! export_plugin {
-    ($($game_mode:ty),+ $(,)?) => {
+    ($($(#[$only:meta])* $game_mode:ty),+ $(,)?) => {
         struct BentoBoxPlugin;
 
         impl $crate::api::Plugin for BentoBoxPlugin {
@@ -74,8 +82,15 @@ macro_rules! export_plugin {
             }
 
             async fn on_load(&self, context: $crate::api::Context) -> $crate::api::Result<()> {
-                let game_modes = [$(<$game_mode as $crate::core::GameMode>::NAME),+];
-                $($crate::on_load::<$game_mode>(&context, &game_modes).await?;)+
+                let mut game_modes = Vec::new();
+                $(
+                    $(#[$only])*
+                    game_modes.push(<$game_mode as $crate::core::GameMode>::NAME);
+                )+
+                $(
+                    $(#[$only])*
+                    $crate::on_load::<$game_mode>(&context, &game_modes).await?;
+                )+
                 Ok(())
             }
 
@@ -117,6 +132,63 @@ fn host_pos(p: BlockPos) -> HostPos {
 /// void at the bottom of each chunk was tried and made no difference.
 struct VoidGenerator;
 impl ChunkGenerator for VoidGenerator {}
+
+/// A world that is a sea: water from just above the bottom of the world up to the sea's
+/// height, over a rolling floor if the game mode has one.
+struct SeaGenerator {
+    environment: bentobox_core::Environment,
+    sea: bentobox_core::Sea,
+}
+
+impl SeaGenerator {
+    fn state(block: &str) -> Option<u16> {
+        resolve_block_state(block, &[])
+    }
+}
+
+impl ChunkGenerator for SeaGenerator {
+    async fn generate_noise(&self, chunk: pumpkin_plugin_api::host::world::ChunkBuffer) {
+        use bentobox_core::sea::{FLOOR_TOP_DEPTH, floor_blocks, floor_surface, floor_top};
+        let (bottom, top) = (chunk.min_y(), self.sea.height);
+        let Some(water) = Self::state(&self.sea.block) else { return };
+        if top <= bottom {
+            return;
+        }
+        chunk.fill_cuboid(0, bottom + 1, 0, 15, top, 15, water);
+        if !self.sea.floor {
+            return;
+        }
+        // Bedrock under everything, so that sand does not fall into the void.
+        if let Some(bedrock) = Self::state("minecraft:bedrock") {
+            chunk.fill_layer(bottom, bedrock);
+        }
+        let overworld = self.environment == bentobox_core::Environment::Normal;
+        let (lower, upper) = floor_blocks(self.environment);
+        let (Some(lower), Some(upper)) = (Self::state(lower), Self::state(upper)) else { return };
+        // The few kinds of block on top of a floor are looked up once for the chunk.
+        let mut states: HashMap<&'static str, Option<u16>> = HashMap::new();
+        let mut state = |block: &'static str| *states.entry(block).or_insert_with(|| Self::state(block));
+        let (start_x, start_z) = (chunk.x() << 4, chunk.z() << 4);
+        for x in 0..16u8 {
+            for z in 0..16u8 {
+                let (wx, wz) = (start_x + i32::from(x), start_z + i32::from(z));
+                // The highest block of the floor, which stays under the sea.
+                let floor = floor_top(wx, wz).min(top) - 1;
+                if floor <= bottom {
+                    continue;
+                }
+                let split = (floor - FLOOR_TOP_DEPTH).max(bottom);
+                if split > bottom {
+                    chunk.fill_cuboid(x, bottom + 1, z, x, split, z, lower);
+                }
+                chunk.fill_cuboid(x, split + 1, z, x, floor, z, upper);
+                if overworld && let Some(block) = state(floor_surface(wx, wz)) {
+                    chunk.set_block(x, floor, z, block);
+                }
+            }
+        }
+    }
+}
 
 /// Each game mode keeps its data in a folder of its own, `database/<game mode>`. Data
 /// saved before there could be more than one game mode lies in `database` itself, and is
@@ -187,7 +259,11 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
     for (environment, dimension) in bentobox_core::Environment::ALL.into_iter().zip(dimensions) {
         if let Some(name) = settings.world_for(environment) {
             let world = server.create_world(name, dimension).await;
-            world.set_chunk_generator(register_chunk_generator(VoidGenerator));
+            let generator = match settings.sea(environment) {
+                Some(sea) => register_chunk_generator(SeaGenerator { environment, sea }),
+                None => register_chunk_generator(VoidGenerator),
+            };
+            world.set_chunk_generator(generator);
         }
     }
 
@@ -250,6 +326,11 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
     context.register_event_handler::<InventoryCloseEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<DialogClickActionEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Normal, true);
     context.register_event_handler::<PlayerChatEvent, _>(Menus { bentobox: bentobox.clone() }, EventPriority::Lowest, true);
+    let seconds = bentobox.clone();
+    scheduler::schedule_repeating_task(20, 20, move |server| {
+        let bentobox = seconds.clone();
+        async move { bentobox.game_mode.every_second(&bentobox, &PumpkinPlatform { server }).await }
+    });
     let bosses = bentobox.clone();
     scheduler::schedule_repeating_task(BOSS_TICKS, BOSS_TICKS, move |server| {
         let bentobox = bosses.clone();
@@ -950,6 +1031,35 @@ impl WorldAccess for PumpkinWorld {
         self.world.strike_lightning((at[0], at[1], at[2]), true).await;
     }
 
+    fn is_raining(&self) -> bool {
+        self.world.is_raining()
+    }
+
+    fn top_block_y(&self, x: i32, z: i32) -> Option<i32> {
+        // The height map gives the first free block over the highest one that stops rain.
+        Some(self.world.get_motion_blocking_height(x, z) - 1)
+    }
+
+    fn creatures(&self) -> Vec<bentobox_core::Creature> {
+        let mut creatures = Vec::new();
+        for entity in self.world.get_entities() {
+            let kind = snake_case(&format!("{:?}", entity.get_type()));
+            let wanted = kind == "item" || entity.as_living().is_some();
+            if kind == "player" || !wanted || !entity.is_valid() || entity.is_dead() || entity.has_scoreboard_tag(HOLOGRAM_TAG) {
+                continue;
+            }
+            let (x, y, z) = entity.get_position();
+            creatures.push(bentobox_core::Creature { id: entity.get_id() as MobId, kind: format!("minecraft:{kind}"), at: [x, y, z] });
+        }
+        creatures
+    }
+
+    async fn hurt_mob(&self, id: MobId, amount: f32) {
+        if let Some(living) = self.world.get_entity_by_id(id).and_then(|entity| entity.as_living()) {
+            living.damage(amount, DamageType::Generic).await;
+        }
+    }
+
     fn set_time_of_day(&self, ticks: u64) {
         // The two worlds' clocks are kept together (see `on_load`), so set both.
         if let Some(main) = &self.main {
@@ -1067,6 +1177,57 @@ impl PlayerHandle for PumpkinPlayer {
         // Along the line from the player's eyes; water and lava are looked through.
         let hit = self.player.as_entity().raycast(reach, false)?;
         Some(BlockPos::new(hit.pos.x, hit.pos.y, hit.pos.z))
+    }
+
+    fn is_op(&self) -> bool {
+        !matches!(self.player.get_permission_level(), PermissionLevel::Zero)
+    }
+
+    fn vehicle(&self) -> Option<String> {
+        let vehicle = self.player.as_entity().get_vehicle()?;
+        Some(format!("minecraft:{}", snake_case(&format!("{:?}", vehicle.get_type()))))
+    }
+
+    async fn armor(&self) -> [Option<String>; 4] {
+        let mut worn = [None, None, None, None];
+        let Some(living) = self.player.as_entity().as_living() else { return worn };
+        for (place, slot) in worn.iter_mut().zip(ARMOR_SLOTS) {
+            if let Some(stack) = living.get_equipment(slot) {
+                *place = Some(stack.get_registry_key().await).filter(|key| !key.is_empty() && !key.ends_with(":air"));
+            }
+        }
+        worn
+    }
+
+    fn armor_points(&self) -> f64 {
+        self.player.as_entity().as_living().map_or(0.0, |living| living.get_attribute_value(Attribute::Armor))
+    }
+
+    async fn wear_armor(&self, amount: u32) {
+        let Some(living) = self.player.as_entity().as_living() else { return };
+        for slot in ARMOR_SLOTS {
+            if living.get_equipment(slot).is_some() {
+                self.player.damage_item_in_slot(slot, amount as i32).await;
+            }
+        }
+    }
+
+    async fn hurt(&self, amount: f32) {
+        self.player.damage(amount, DamageType::Generic).await;
+    }
+
+    fn health(&self) -> f32 {
+        self.player.get_health()
+    }
+
+    async fn add_effect(&self, effect: &str, seconds: u32, amplifier: u8) {
+        let Some(effect_type) = status_effect(effect) else { return };
+        let effect = StatusEffectInstance { effect_type, duration: seconds * 20, amplifier, ambient: false, show_particles: true, show_icon: true };
+        self.player.add_effect(effect).await;
+    }
+
+    fn has_effect(&self, effect: &str) -> bool {
+        status_effect(effect).is_some_and(|effect| self.player.has_effect(effect))
     }
 
     fn position(&self) -> [f64; 3] {
@@ -2111,6 +2272,33 @@ fn item_stack(item: &ChestItem) -> pumpkin_plugin_api::ItemStack {
 /// An item id as Pumpkin's inventories match it: without `minecraft:`.
 fn bare_id(item: &str) -> &str {
     item.strip_prefix("minecraft:").unwrap_or(item)
+}
+
+/// The places armour is worn, in the order of `bentobox_core::ARMOR_SLOTS`.
+const ARMOR_SLOTS: [EquipmentSlot; 4] = [EquipmentSlot::Head, EquipmentSlot::Chest, EquipmentSlot::Legs, EquipmentSlot::Feet];
+
+/// The status effect of a name, with or without `minecraft:`. Bukkit's old names are known
+/// too (`CONFUSION` is nausea).
+fn status_effect(name: &str) -> Option<StatusEffectType> {
+    use StatusEffectType::*;
+    let name = name.rsplit(':').next().unwrap_or(name).to_lowercase();
+    Some(match name.as_str() {
+        "nausea" | "confusion" => Nausea,
+        "blindness" => Blindness,
+        "hunger" => Hunger,
+        "slowness" | "slow" => Slowness,
+        "mining_fatigue" | "slow_digging" => MiningFatigue,
+        "weakness" => Weakness,
+        "poison" => Poison,
+        "darkness" => Darkness,
+        "unluck" => Unluck,
+        "wither" => Wither,
+        "water_breathing" => WaterBreathing,
+        "conduit_power" => ConduitPower,
+        "glowing" => Glowing,
+        "levitation" => Levitation,
+        _ => return None,
+    })
 }
 
 /// `IronGolem` to `iron_golem`: the name of an API enum's variant as an id.

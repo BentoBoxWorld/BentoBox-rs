@@ -52,6 +52,7 @@ pub struct FakeWorld {
     pub entities: Rc<RefCell<Vec<([f64; 3], String, Option<String>)>>>,
     /// What else is known of some of them, by their place in `entities`.
     pub entity_details: Rc<RefCell<HashMap<usize, crate::platform::EntityDetail>>>,
+    pub raining: Rc<std::cell::Cell<bool>>,
 }
 
 fn chunks(min: (i32, i32), max: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
@@ -223,6 +224,24 @@ impl WorldAccess for FakeWorld {
             mob.alive = false;
         }
     }
+    fn is_raining(&self) -> bool {
+        self.raining.get()
+    }
+    fn top_block_y(&self, x: i32, z: i32) -> Option<i32> {
+        let blocks = self.blocks.borrow();
+        blocks.iter().filter(|(pos, block)| pos.x == x && pos.z == z && *block != "minecraft:air").map(|(pos, _)| pos.y).max()
+    }
+    fn creatures(&self) -> Vec<crate::platform::Creature> {
+        let mobs = self.mobs.borrow();
+        let alive = mobs.iter().enumerate().filter(|(_, mob)| mob.alive);
+        alive.map(|(id, mob)| crate::platform::Creature { id: id as MobId, kind: mob.spec.kind.clone(), at: mob.pos }).collect()
+    }
+    async fn hurt_mob(&self, id: MobId, amount: f32) {
+        if let Some(mob) = self.mobs.borrow_mut().get_mut(id as usize) {
+            mob.health -= amount;
+            mob.alive &= mob.health > 0.0;
+        }
+    }
     fn aim_mob(&self, id: MobId, at: &PlayerId) {
         if let Some(mob) = self.mobs.borrow_mut().get_mut(id as usize) {
             mob.target.get_or_insert_with(|| at.clone());
@@ -272,6 +291,17 @@ pub struct FakePlayer {
     pub permissions: Rc<RefCell<std::collections::HashSet<String>>>,
     /// The block the player is looking at, if any.
     pub looking_at: Rc<std::cell::Cell<Option<BlockPos>>>,
+    /// What the player rides, e.g. `minecraft:oak_boat`.
+    pub riding: Rc<RefCell<Option<String>>>,
+    /// The armour worn, in the order of `ARMOR_SLOTS`, and its armour points.
+    pub worn: Rc<RefCell<[Option<String>; 4]>>,
+    pub armor_points: Rc<std::cell::Cell<f64>>,
+    /// How much the armour has been worn with `wear_armor`.
+    pub armor_wear: Rc<std::cell::Cell<u32>>,
+    /// The health points taken with `hurt`.
+    pub hurt: Rc<std::cell::Cell<f32>>,
+    /// The status effects the player has, by id.
+    pub effects: Rc<RefCell<Vec<String>>>,
 }
 
 impl FakePlayer {
@@ -374,6 +404,35 @@ impl PlayerHandle for FakePlayer {
     }
     fn looked_at_block(&self, _reach: f64) -> Option<BlockPos> {
         self.looking_at.get()
+    }
+    fn is_op(&self) -> bool {
+        self.admin
+    }
+    fn vehicle(&self) -> Option<String> {
+        self.riding.borrow().clone()
+    }
+    async fn armor(&self) -> [Option<String>; 4] {
+        self.worn.borrow().clone()
+    }
+    fn armor_points(&self) -> f64 {
+        self.armor_points.get()
+    }
+    async fn wear_armor(&self, amount: u32) {
+        self.armor_wear.set(self.armor_wear.get() + amount);
+    }
+    async fn hurt(&self, amount: f32) {
+        self.hurt.set(self.hurt.get() + amount);
+    }
+    fn health(&self) -> f32 {
+        20.0 - self.hurt.get()
+    }
+    async fn add_effect(&self, effect: &str, _seconds: u32, _amplifier: u8) {
+        if !self.has_effect(effect) {
+            self.effects.borrow_mut().push(effect.to_string());
+        }
+    }
+    fn has_effect(&self, effect: &str) -> bool {
+        self.effects.borrow().iter().any(|held| held == effect)
     }
     fn position(&self) -> [f64; 3] {
         self.at.borrow().as_ref().map_or([0.0; 3], |at| at.1)

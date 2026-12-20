@@ -100,6 +100,27 @@ pub struct WorldSettings {
     /// The flags players are not shown in the settings panel. Admins see them, and hide
     /// and show flags with a shift-click there.
     pub hidden_flags: Vec<String>,
+    /// The height of the sea that fills the game world, and what it is made of. 0 for no
+    /// sea: the world is a void.
+    pub sea_height: i32,
+    pub water_block: String,
+    /// Whether the sea has a floor. Without one it goes down to the bottom of the world.
+    pub ocean_floor: bool,
+    /// The same for the game mode's nether and end.
+    pub nether_sea_height: i32,
+    pub nether_water_block: String,
+    pub end_sea_height: i32,
+    pub end_water_block: String,
+}
+
+/// The sea of one of a game mode's worlds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sea {
+    /// The highest layer of the sea.
+    pub height: i32,
+    /// The block it is made of, e.g. `minecraft:water`.
+    pub block: String,
+    pub floor: bool,
 }
 
 impl Default for WorldSettings {
@@ -148,6 +169,13 @@ impl Default for WorldSettings {
             default_island_flags: Default::default(),
             default_island_settings: Default::default(),
             hidden_flags: Vec::new(),
+            sea_height: 0,
+            water_block: "minecraft:water".into(),
+            ocean_floor: false,
+            nether_sea_height: 0,
+            nether_water_block: "minecraft:water".into(),
+            end_sea_height: 0,
+            end_water_block: "minecraft:water".into(),
         }
     }
 }
@@ -176,6 +204,18 @@ impl WorldSettings {
         /// The fight is for players within 192 blocks of the middle. A chunk more is left.
         const ARENA: i32 = 208;
         self.end_generate && self.end_islands && x.abs().max(z.abs()) - self.distance_between_islands < ARENA
+    }
+
+    /// The sea of the game mode's world of a kind, if it has one. A block may be named as
+    /// Java BentoBox's configs name it (`WATER`).
+    pub fn sea(&self, environment: Environment) -> Option<Sea> {
+        let (height, block) = match environment {
+            Environment::Normal => (self.sea_height, &self.water_block),
+            Environment::Nether => (self.nether_sea_height, &self.nether_water_block),
+            Environment::TheEnd => (self.end_sea_height, &self.end_water_block),
+        };
+        let block = if block.contains(':') { block.to_lowercase() } else { format!("minecraft:{}", block.to_lowercase()) };
+        (height > 0).then_some(Sea { height, block, floor: self.ocean_floor })
     }
 
     /// True if `world` is the game world or its nether or end.
@@ -381,6 +421,17 @@ pub trait GameMode: Send + Sync + Sized + 'static {
     fn island_status(&self, _bentobox: &BentoBox<Self>, _island: &Island, _language: &str) -> IslandStatus {
         IslandStatus::default()
     }
+
+    /// Permissions of the game mode's own that belong to no command, as `(node,
+    /// description, allowed by default)`. The node is written like a command's:
+    /// `mod.noburn`. One that is not allowed by default is for operators.
+    fn permissions(&self) -> Vec<(&'static str, &'static str, bool)> {
+        Vec::new()
+    }
+
+    /// Called once a second, for what a game mode does all the time (acid water, for
+    /// one). It must not wait on anything but the platform.
+    async fn every_second<P: Platform>(&self, _bentobox: &Arc<BentoBox<Self>>, _platform: &P) {}
 
     /// Called every couple of seconds for each island that has a player on it and its
     /// centre loaded. Returns what to show there: a place for standing decoration.

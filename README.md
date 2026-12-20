@@ -2,11 +2,12 @@
 
 The [BentoBox](https://github.com/BentoBoxWorld/BentoBox) island framework in Rust, built as
 one [Pumpkin](https://github.com/Pumpkin-MC/Pumpkin) WASM plugin. The game modes are
-OneBlock and BSkyBlock, with the Level, Welcome Warp Signs and Challenges addons.
+OneBlock, BSkyBlock and AcidIsland, with the Level, Welcome Warp Signs and Challenges addons.
 
 **Status: early development.** A player can run `/ob`, get an island with a magic block and
 play through Java OneBlock's phase files, or run `/island`, pick one of Java BSkyBlock's
-islands and go to its nether and end. See the roadmap for what is still to come.
+islands and go to its nether and end, or run `/ai` for an island in a sea of acid. See the
+roadmap for what is still to come.
 
 ## What works
 
@@ -114,8 +115,8 @@ islands and go to its nether and end. See the roadmap for what is still to come.
   off. Deaths are kept for each island, as in Java: a death counts if a team member dies
   in the island's space, it stays with the island when the player leaves, and the admin
   `deaths` commands change it (`sumteamdeaths` is only read once, to carry over older counts). Blocks at or below
-  sea level are worth `underwater` times their value in a world with a sea (no game mode
-  has one yet). A level asked for from the console is followed by Java's report of what
+  sea level are worth `underwater` times their value in a world with a sea (AcidIsland's:
+  the height is the game mode's `sea-height`). A level asked for from the console is followed by Java's report of what
   was counted. A phase's `level` requirement and the
   `[level]` placeholder in phase commands use it. Files are in
   `plugins/data/bentobox/level/`.
@@ -168,6 +169,31 @@ islands and go to its nether and end. See the roadmap for what is still to come.
   with `requirePermission` needs `<gamemode>.island.create.<bundle>`.
 - **BSkyBlock**: `/island` (aliases `is`, `skyblock`, `sb`) and `/bsbadmin` (`bsb`),
   with Java BSkyBlock's config defaults, locales, six blueprints and four bundles.
+- **AcidIsland**: `/ai` and `/acid`, with Java AcidIsland's config defaults, locales,
+  six blueprints and four bundles. Its config is `acidisland/config.toml`.
+  - The worlds are seas: water from the bottom of the world up to `sea-height` (64; 54
+    in the nether and end, `nether-sea-height` and `end-sea-height`), of `water-block`,
+    over a rolling floor of sand and sandstone on bedrock (`ocean-floor`). Islands are
+    built at `island-height` 60. Any game mode gets a sea by giving these under `[world]`.
+  - Water burns. A player with water at their feet or over their head takes
+    `acid.damage.acid.player` health points (10) each second after `acid.damage.delay`
+    seconds (2), gets the `acid.damage.effects` (nausea and blindness, for
+    `acid-effect-duration` seconds) and hears the hiss. Armour takes 4% of the damage
+    for each armour point and is worn by it. With `acid.damage.snow` a layer of snow
+    burns as water does.
+  - Safe from acid: in a boat or on a raft, with water breathing or conduit power, in
+    creative or spectator mode, with a full set of armour if
+    `acid.damage.protection.full-armor` is on, with `acidisland.mod.noburn` (not for
+    operators), and operators if `acid.damage-op` is off.
+    `acidisland.protection.acid.<1-100>` takes that many percent off.
+  - Rain burns in the overworld: `acid.damage.rain` health points (1) a second after the
+    same delay, with `rain-effects`, unless there is a block anywhere over the player's
+    head or they wear a helmet and `acid.damage.protection.helmet` is on.
+    `acidisland.protection.rain.<1-100>` takes that many percent off.
+  - Monsters and animals in the water take `acid.damage.acid.monster` and `animal` (5)
+    a second; chickens only with `acid.damage-chickens`; mobs that live in water are
+    left alone. Dropped items are gone after `acid.damage.acid.item` seconds in it (0,
+    the default, leaves them).
 - **Nether and end islands**: with `nether-generate`, `nether-islands`, `end-generate`
   and `end-islands` under `[world]`, the game mode has void worlds named
   `<world>_nether` and `<world>_the_end`. An island has the same place and the same
@@ -213,7 +239,12 @@ The [roadmap](ROADMAP.md) has the order things will be done in. In short:
     spawn protection; making a portal where a player arrives (`create-and-link-portals`,
     `make-nether-portals`, `make-end-portals`); block values of their own for a world
     in Level's `blockconfig.yml`.
-- **Game modes**: AcidIsland, CaveBlock, SkyGrid and Boxed.
+- **AcidIsland**: purified water (`acid.purified-water`); sulfur vents, geysers and the
+  sea's own biomes; the nether roof; rain that does not burn in cold and dry biomes (it
+  burns in every biome); lava that makes stone in acid being turned back to water;
+  throwing a player who fell under the world back up; armour taking some of a mob's
+  burn. The sea floor's shape is not Java's Perlin noise, and has no sulfur or cinnabar.
+- **Game modes**: CaveBlock, SkyGrid and Boxed.
 - **OneBlock**: MythicMobs bosses in finales; a finale boss can still change blocks
   (creepers, withers); the bank and economy phase requirements.
 - **Level**: the top ten by day, week and month; the detail, donation and value panels;
@@ -269,6 +300,10 @@ type Addons = (Level, Warps, Challenges);
 bentobox_pumpkin::export_plugin!(bentobox_oneblock::OneBlockWith<Addons>, bentobox_bskyblock::BSkyBlockWith<Addons>);
 ```
 
+Each game mode and addon is a cargo feature of the `plugin` crate, and the default build
+has them all: `--no-default-features --features acidisland,level` builds AcidIsland with
+Level alone.
+
 ## Writing a game mode
 
 A game mode implements the `GameMode` trait in `core` and never talks to the server.
@@ -304,6 +339,14 @@ What it needs is offered by the framework, the same way for every game mode:
 - **Islands from files**: return blueprint and bundle files from `blueprints()` and the
   framework pastes them; `create_island` is then only the fallback. Give the nether and
   end settings under `[world]` for islands in three worlds.
+- **A sea**: `sea-height`, `water-block` and `ocean-floor` under `[world]` (and the same
+  for the nether and end) fill the world with water; Level then counts what is under
+  it with its `underwater` multiplier.
+- **Every second**: `every_second` is called once a second with the platform, for what
+  goes on all the time. Players say what they wear and ride, and can be hurt and given
+  status effects; worlds say whether it rains, how high a column is and which mobs and
+  dropped items are in them (`PlayerHandle`, `WorldAccess`).
+- **Permissions of its own**: return them from `permissions()`.
 - **Reloading**: keep config and other things read from files in a `Reloadable` and set
   them again in `reload`.
 - **Tests**: `bentobox_core::testing` (feature `testing`) has a fake server, world and
@@ -366,6 +409,7 @@ call `BentoBox::replace_placeholders(player, text)`.
 | `core/` | The framework: islands, grid, ranks, flags, storage, locales. Knows nothing about Pumpkin. |
 | `gamemodes/oneblock/` | The OneBlock game mode and its phase files (`resources/`). |
 | `gamemodes/bskyblock/` | The BSkyBlock game mode and its blueprints (`blueprints/`). |
+| `gamemodes/acidisland/` | The AcidIsland game mode: its acid (`src/acid.rs`) and blueprints. |
 | `addons/level/` | The Level addon: island levels and the top ten. |
 | `addons/warps/` | The Welcome Warp Signs addon. |
 | `addons/challenges/` | The Challenges addon. |
@@ -422,9 +466,11 @@ cd bot-tests
   and the level report in the console; the challenges panel and completing a challenge
   with items; warp signs (written, refused, warped to and broken); homes; reset; admin
   commands; player counts and the spawn island; a BSkyBlock island and its End; a reset
-  refused by its cool down and a teleport that waits for the player to stand still.
+  refused by its cool down and a teleport that waits for the player to stand still; an
+  AcidIsland island, its sea and the burn of its water.
 - The bots' server reads `oneblock-config.toml` (no reset cool down, as a scenario resets
-  an island it has just made) and `bskyblock-config.toml` (a teleport delay of two seconds).
+  an island it has just made) `bskyblock-config.toml` (a teleport delay of two seconds) and `acidisland-config.toml`
+  (weaker acid, so that a bot lives to say it was burned).
 - The bots use [Azalea](https://github.com/azalea-rs/azalea), which needs nightly Rust
   (pinned in `bot-tests/rust-toolchain.toml`) and speaks one Minecraft version at a time.
   When Pumpkin moves to a new Minecraft version, move the Azalea commit in
