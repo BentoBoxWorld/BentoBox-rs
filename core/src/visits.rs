@@ -5,7 +5,7 @@ use crate::platform::{Platform, PlayerHandle};
 use crate::ranks::RanksManager;
 use crate::{BentoBox, BlockPos, GameMode, Island, PlayerId};
 
-fn block_at(at: [f64; 3]) -> BlockPos {
+pub(crate) fn block_at(at: [f64; 3]) -> BlockPos {
     BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32)
 }
 
@@ -38,6 +38,9 @@ impl<G: GameMode> BentoBox<G> {
     /// them off an island they are banned from or that is locked to them, and tells them
     /// which island they have left and entered. Returns false if they were sent away.
     pub async fn player_is_at<P: Platform>(self: &std::sync::Arc<Self>, platform: &P, player: &P::Player, at: [f64; 3]) -> bool {
+        if self.game_mode.settings().has_world(&player.world()) {
+            self.reset_owed(player).await;
+        }
         self.give_back_kept(platform, player).await;
         let id = player.id();
         let island = self.protected_island_at(&player.world(), block_at(at));

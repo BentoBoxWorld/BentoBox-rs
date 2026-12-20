@@ -10,6 +10,7 @@ use crate::island::Island;
 use crate::panels::{Click, Panel};
 use crate::platform::{Platform, PlayerHandle};
 use crate::platform::{PlatformError, WorldAccess};
+use crate::resets::PlayerReset;
 use crate::status::IslandStatus;
 use crate::storage::Storage;
 use crate::types::{BlockPos, Environment, PlayerId};
@@ -90,6 +91,42 @@ pub struct WorldSettings {
     /// island by themselves and can only join a team.
     /// Leave this true to avoid players exploiting free islands
     pub leavers_lose_reset: bool,
+    /// Allow kicked players to keep their inventory.
+    /// Overrides the on-leave inventory reset for kicked players.
+    pub kicked_keep_inventory: bool,
+    /// What the addon should reset when the player joins or creates an island
+    pub on_join_reset: PlayerReset,
+    /// What the plugin should reset when the player leaves or is kicked from an island,
+    /// or resets it
+    pub on_leave_reset: PlayerReset,
+    /// List of commands to run when a player joins an island or creates one.
+    /// These commands are run by the console, unless otherwise stated using the [SUDO] prefix,
+    /// in which case they are executed by the player.
+    ///
+    /// Available placeholders for the commands are the following:
+    ///    * [player]: name of the player
+    ///    * [owner]: name of the owner of the island
+    ///
+    /// Here is an example of a valid command to execute: "bsbadmin deaths set [player] 0"
+    pub on_join_commands: Vec<String>,
+    /// List of commands to run when a player leaves an island, resets his island or gets kicked from it.
+    /// These commands are run by the console, unless otherwise stated using the [SUDO] prefix,
+    /// in which case they are executed by the player.
+    ///
+    /// Available placeholders for the commands are the following:
+    ///    * [player]: name of the player
+    ///    * [owner]: name of the owner of the island
+    ///
+    /// Note that player-executed commands might not work, as these commands can be run with said player being offline.
+    pub on_leave_commands: Vec<String>,
+    /// List of commands that should be executed when the player respawns after death if the ISLAND_RESPAWN flag is true.
+    /// These commands are run by the console, unless otherwise stated using the [SUDO] prefix,
+    /// in which case they are executed by the player.
+    ///
+    /// Available placeholders for the commands are the following:
+    ///    * [player]: name of the player
+    ///    * [owner]: name of the owner of the island
+    pub on_respawn_commands: Vec<String>,
     /// Whether deaths are counted or not.
     /// If false, BentoBox does not count deaths and the Level addon does not record deaths against islands.
     pub deaths_counted: bool,
@@ -112,6 +149,25 @@ pub struct WorldSettings {
     /// As a result, only one island per gamemode are allowed to share the same name.
     /// Note that island names are purely cosmetics and are not used as a way to programmatically identify islands.
     pub name_uniqueness: bool,
+    /// Disable teams entirely in this world. If true, players cannot invite others to their island
+    /// team; they can still use trust and coop. Existing teams stay until they are disbanded with
+    /// the admin team disbandall command.
+    pub teams_disabled: bool,
+    /// How long a team, trust or coop invite stays open, in hours.
+    /// An invite that is not accepted or declined in this time is withdrawn automatically.
+    /// Set to 0 for invites that never expire.
+    pub invite_expiry_hours: u64,
+    /// Ask the recipient to confirm trust or coop invites.
+    /// Team invites will always require confirmation, for safety concerns.
+    pub invite_confirmation: bool,
+    /// Time in seconds that players have to confirm sensitive commands, e.g. island reset.
+    pub confirmation_time: u64,
+    /// Ask the player to confirm the kick command by typing it again.
+    pub kick_confirmation: bool,
+    /// Ask the player to confirm the leave command by typing it again.
+    pub leave_confirmation: bool,
+    /// Ask the player to confirm the reset command by typing it again.
+    pub reset_confirmation: bool,
     /// How long a player must wait until they can rejoin a team island after being kicked in minutes.
     /// This slows the effectiveness of players repeating challenges
     /// by repetitively being invited to a team island.
@@ -150,6 +206,13 @@ pub struct WorldSettings {
     /// Invincible visitors. List of damages that will not affect visitors.
     /// Make list blank if visitors should receive all damages
     pub invincible_visitors: Vec<String>,
+    /// By default, if the destination is not safe, the plugin will try to search for a safe spot around the destination.
+    /// This allows to change the distance for searching this spot. Larger value will mean longer position search.
+    pub safe_spot_search_range: i32,
+    /// If the destination is not safe, the search also goes up and down from the destination.
+    /// This setting limits how far.
+    /// If set to 0, the search stays at the destination's height.
+    pub safe_spot_search_vertical_range: i32,
     /// Remove hostile mob on teleport box radius
     /// If hostile mobs are cleared on player teleport, then this sized box will be cleared
     /// around the player. e.g. 5 means a 10 x 10 x 10 box around the player
@@ -178,6 +241,11 @@ pub struct WorldSettings {
     /// These settings/flags are hidden from users
     /// Ops can toggle hiding in-game using SHIFT-LEFT-CLICK on flags in settings
     pub hidden_flags: Vec<String>,
+    /// Visitor banned commands - Visitors to islands cannot use these commands in this world
+    pub visitor_banned_commands: Vec<String>,
+    /// Falling banned commands - players cannot use these commands when falling
+    /// if the PREVENT_TELEPORT_WHEN_FALLING world setting flag is active
+    pub falling_banned_commands: Vec<String>,
     /// Sea height (don't changes this mid-game unless you delete the world)
     /// Minimum is 0, which means you are playing Skyblock!
     /// If sea height is less than about 10, then players will drop right through it
@@ -257,6 +325,12 @@ impl Default for WorldSettings {
             end_islands: false,
             reset_limit: -1,
             leavers_lose_reset: false,
+            kicked_keep_inventory: false,
+            on_join_reset: PlayerReset { health: true, hunger: true, ..PlayerReset::default() },
+            on_leave_reset: PlayerReset::default(),
+            on_join_commands: Vec::new(),
+            on_leave_commands: Vec::new(),
+            on_respawn_commands: Vec::new(),
             deaths_counted: true,
             deaths_max: 10,
             deaths_team_join_reset: true,
@@ -266,6 +340,13 @@ impl Default for WorldSettings {
             name_uniqueness: false,
             obsidian_scooping_radius: 2,
             obsidian_scooping_cooldown: 1,
+            teams_disabled: false,
+            invite_expiry_hours: 24,
+            invite_confirmation: false,
+            confirmation_time: 10,
+            kick_confirmation: true,
+            leave_confirmation: true,
+            reset_confirmation: true,
             invite_cooldown: 60,
             coop_cooldown: 5,
             trust_cooldown: 5,
@@ -276,6 +357,8 @@ impl Default for WorldSettings {
             default_game_mode: "SURVIVAL".into(),
             dialogs: Default::default(),
             invincible_visitors: crate::visitors::INVINCIBLE_VISITORS.map(String::from).to_vec(),
+            safe_spot_search_range: 16,
+            safe_spot_search_vertical_range: 400,
             clear_radius: 5.0,
             flingback: 5.0,
             teleport_remove_mobs: false,
@@ -284,6 +367,8 @@ impl Default for WorldSettings {
             default_island_flags: Default::default(),
             default_island_settings: Default::default(),
             hidden_flags: Vec::new(),
+            visitor_banned_commands: ["spawner", "spawnmob"].map(String::from).to_vec(),
+            falling_banned_commands: ["warp", "spawn"].map(String::from).to_vec(),
             sea_height: 0,
             water_block: "minecraft:water".into(),
             ocean_floor: false,
@@ -449,6 +534,12 @@ pub trait GameMode: Send + Sync + Sized + 'static {
         [f64::from(c.x) + 0.5, f64::from(c.y) + 1.0, f64::from(c.z) + 0.5]
     }
 
+    /// True if players are harmed by the water in this game's worlds, so that they must
+    /// not be put in it.
+    fn water_unsafe(&self) -> bool {
+        false
+    }
+
     /// Called when an island is deleted: clear what can be cleared of its blocks, and the
     /// game mode's own data for it. Chunks that are not loaded are left as they are.
     async fn remove_island<W: WorldAccess>(&self, _world: &W, _island: &Island) {}
@@ -553,6 +644,12 @@ pub trait GameMode: Send + Sync + Sized + 'static {
     /// language to write it in.
     fn island_status(&self, _bentobox: &BentoBox<Self>, _island: &Island, _language: &str) -> IslandStatus {
         IslandStatus::default()
+    }
+
+    /// The flags of the game mode's own, which are then in the settings panel, the config and the admin
+    /// commands like BentoBox's own. Look at one with `Flag::Own(&THE_FLAG)`.
+    fn flags(&self) -> Vec<&'static crate::flags::OwnFlag> {
+        Vec::new()
     }
 
     /// Permissions of the game mode's own that belong to no command, as `(node,

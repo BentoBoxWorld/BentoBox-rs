@@ -2,9 +2,10 @@ use crate::addons::AddonSet;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use crate::commands::{CommandSpec, Invite, PLAYERS, Pending, PlayerRecord, Root};
+use crate::commands::{CommandSpec, PLAYERS, Pending, PlayerRecord, Root};
 use crate::flags::Flag;
 use crate::gamemode::{BreakOutcome, Env, GameMode};
+use crate::invites::Invite;
 use crate::island::Island;
 use crate::islands_manager::IslandsManager;
 use crate::locale::Locales;
@@ -23,6 +24,8 @@ pub struct BentoBox<G: GameMode> {
     pub(crate) clipboards: Mutex<HashMap<PlayerId, crate::blueprint_admin::Clipboard>>,
     /// Players whose island command is still in progress.
     pub(crate) busy: Mutex<HashSet<PlayerId>>,
+    /// When each player last had the respawn commands run for them.
+    pub(crate) respawned: Mutex<HashMap<PlayerId, u64>>,
     /// Command cool downs still running. See [`crate::cooldowns`].
     pub(crate) cooldowns: Mutex<crate::cooldowns::Cooldowns>,
     /// Players standing still for a teleport, and the last number given to a wait.
@@ -101,6 +104,7 @@ impl<G: GameMode> BentoBox<G> {
             .into_iter()
             .map(|p| (p.unique_id.clone(), p))
             .collect();
+        let invites = Self::load_invites(&*storage)?;
         let game_mode = G::load(env)?;
         let addons = <G::Addons as AddonSet>::load(env, &game_mode)?;
         let locales = Self::read_locales(env, &game_mode, &addons)?;
@@ -132,7 +136,7 @@ impl<G: GameMode> BentoBox<G> {
             setting_changes: Default::default(),
             storage: storage.clone(),
             players: Mutex::new(players),
-            invites: Mutex::new(HashMap::new()),
+            invites: Mutex::new(invites),
             pending: Mutex::new(HashMap::new()),
             player_commands: CommandSpec::player_root().extended(game_mode.commands(Root::Player)).extended(addons.commands(Root::Player)),
             admin_commands: CommandSpec::admin_root().extended(game_mode.commands(Root::Admin)).extended(addons.commands(Root::Admin)),
@@ -141,6 +145,7 @@ impl<G: GameMode> BentoBox<G> {
             addons,
             locales: crate::locale::LiveLocales::new(locales),
             busy: Mutex::new(HashSet::new()),
+            respawned: Default::default(),
             cooldowns: Default::default(),
             waiting: Default::default(),
             blueprints: crate::Reloadable::new(blueprints),

@@ -23,9 +23,9 @@ use pumpkin_plugin_api::events::{
     BlockBreakEvent, BlockBurnEvent, BlockDamageEvent, BlockExplodeEvent, BlockFormEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent,
     BlockPlaceEvent, BlockSpreadEvent, DialogClickActionEvent, EntityChangeBlockEvent, EntityCombustEvent, EntityDamageByEntityEvent, EntityDamageEvent,
     EntityDeathEvent, EntityExplodeEvent, EntityPickupItemEvent, EntityPortalEvent, EntityTargetEvent, EventHandler, EventPriority, EventRef,
-    InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerChatEvent, PlayerDeathEvent,
-    PlayerDropItemEvent, PlayerInteractEntityEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerMoveEvent, PlayerSpawnLocationEvent,
-    PlayerTeleportEvent, SignChangeEvent,
+    InventoryClickEvent, InventoryCloseEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerChangedWorldEvent, PlayerChatEvent,
+    PlayerCommandPreprocessEvent, PlayerDeathEvent, PlayerDropItemEvent, PlayerInteractEntityEvent, PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent,
+    PlayerMoveEvent, PlayerSpawnLocationEvent, PlayerTeleportEvent, SignChangeEvent,
 };
 use pumpkin_plugin_api::host::boss_bar::{BossBar, BossBarColor, BossBarDivision};
 use pumpkin_plugin_api::host::common::ClickType;
@@ -266,6 +266,8 @@ fn database_of(data_dir: &std::path::Path, game_mode: &str, game_modes: &[&str])
     own
 }
 
+/// The game modes that are running, for `/bentobox`.
+static GAMES: Shared<Vec<bentobox_core::GameInfo>> = Shared::new();
 /// Every game mode's worlds, which are never the server's main world.
 static GAME_WORLDS: Shared<Vec<String>> = Shared::new();
 /// Worlds whose weather is flipped just now: see [`WeatherSync`].
@@ -337,6 +339,24 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
         if let Err(e) = context.register_permission(&Permission { node: node.clone(), description: description.to_string(), default, children: vec![] }) {
             warn!("could not register permission {node}: {e}");
         }
+    }
+    // The framework's own command, once. Any game mode can answer it.
+    GAMES.with(|games| games.borrow_mut().push(bentobox.game_info()));
+    if game_modes.last() == Some(&G::NAME) {
+        let node = host_node("version");
+        let tr = |key: &str| bentobox_core::text::to_plain(&bentobox.tr(DEFAULT_LANGUAGE, key, &[]));
+        let description = tr("commands.bentobox.version.description");
+        let default = PermissionDefault::Op(PermissionLevel::Two);
+        if let Err(e) = context.register_permission(&Permission { node: node.clone(), description, default, children: vec![] }) {
+            warn!("could not register permission {node}: {e}");
+        }
+        let names: Vec<String> = bentobox_core::ABOUT_COMMAND.map(String::from).to_vec();
+        let mut command = Command::new(&names, &tr("commands.bentobox.description")).execute(AboutRunner { bentobox: bentobox.clone(), words: &[] });
+        for word in bentobox_core::ABOUT_VERSION {
+            let words = &bentobox_core::ABOUT_VERSION[..1];
+            command = command.then(CommandNode::literal(word).execute(AboutRunner { bentobox: bentobox.clone(), words }));
+        }
+        context.register_command(command, node).await;
     }
     // Both command trees are registered the same way, straight from the core's specs.
     // Commands can share a permission, which is registered once.
@@ -432,6 +452,7 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
         PlayerInteractEntityEvent,
         EntityPickupItemEvent,
         PlayerTeleportEvent,
+        PlayerCommandPreprocessEvent,
         PlayerMoveEvent,
         EntityDamageEvent,
         EntityTargetEvent,
@@ -883,6 +904,18 @@ impl WorldAccess for PumpkinWorld {
         let parts = state.outline_shapes.into_iter().map(|part| ([part.min.0, part.min.1, part.min.2], [part.max.0, part.max.1, part.max.2]));
         let whole = parts.reduce(|a, b| (std::array::from_fn(|i| a.0[i].min(b.0[i])), std::array::from_fn(|i| a.1[i].max(b.1[i]))));
         whole.map(|(min, max)| Bounds { min: std::array::from_fn(|i| corner[i] + min[i]), max: std::array::from_fn(|i| corner[i] + max[i]) })
+    }
+
+    fn blocks_motion(&self, pos: BlockPos) -> bool {
+        !self.world.get_block_state(host_pos(pos)).collision_shapes.is_empty()
+    }
+
+    fn top_block(&self, x: i32, z: i32) -> i32 {
+        self.world.get_top_block_y(x, z)
+    }
+
+    fn bottom(&self) -> i32 {
+        self.world.get_min_y()
     }
 
     fn side_is_solid(&self, pos: BlockPos, side: [i32; 3]) -> bool {
@@ -1549,6 +1582,21 @@ impl<G: GameMode> CommandHandler for CommandRunner<G> {
     }
 }
 
+/// Runs `/bentobox`.
+struct AboutRunner<G: GameMode> {
+    bentobox: Arc<BentoBox<G>>,
+    words: &'static [&'static str],
+}
+
+impl<G: GameMode> CommandHandler for AboutRunner<G> {
+    async fn handle(&self, sender: CommandSender, server: Server, _args: ConsumedArgs) -> Result<i32, CommandError> {
+        let user = PumpkinUser { player: sender.as_player(), handle: sender.as_player().map(|player| PumpkinPlayer { player }), sender };
+        let games = GAMES.with(|games| games.borrow().clone());
+        self.bentobox.about_command(&user, self.words, ("Pumpkin", &server.get_minecraft_version()), &games);
+        Ok(1)
+    }
+}
+
 /// Offers completions for one argument of a command, as the core decides.
 struct Suggester<G: GameMode> {
     bentobox: Arc<BentoBox<G>>,
@@ -2109,6 +2157,21 @@ impl<G: GameMode> Protection<G> {
                 player.show_actionbar(text(&message));
                 true
             }
+        }
+    }
+}
+
+impl<G: GameMode> EventHandler<PlayerCommandPreprocessEvent> for Protection<G> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerCommandPreprocessEvent>) {
+        let Ok(data) = event.get() else { return };
+        let player = PumpkinPlayer { player: data.player };
+        if data.cancelled {
+            return;
+        }
+        let bypass = PlayerHandle::is_op(&player);
+        if let Some(why) = self.bentobox.command_refused(&player, &data.command, bypass) {
+            player.send_action_bar(&why);
+            let _ = event.update(|e| e.cancelled = true);
         }
     }
 }
@@ -2687,7 +2750,11 @@ impl<G: GameMode> EventHandler<PlayerSpawnLocationEvent> for RespawnHandler<G> {
             let _ = event.update(move |e| e.spawn_pos = (pos[0], pos[1], pos[2]));
         }
         // The server empties what they carry before they are there.
-        arrive_soon(&self.bentobox, id, 2, None);
+        arrive_soon(&self.bentobox, id.clone(), 2, None);
+        let bentobox = self.bentobox.clone();
+        scheduler::schedule_delayed_task(2, move |server| async move {
+            bentobox.respawned(&PumpkinPlatform { server }, &id, &died_in).await;
+        });
     }
 }
 

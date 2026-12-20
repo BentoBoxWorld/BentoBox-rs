@@ -101,6 +101,49 @@ pub const MONSTERS: &[&str] = &[
     "zombified_piglin",
 ];
 
+/// A flag that an addon or a game mode brings: see [`Addon::flags`](crate::Addon::flags)
+/// and [`GameMode::flags`](crate::GameMode::flags). Its texts are in its owner's locale
+/// files, as `protection.flags.<id>.name`, `.description` and `.hint`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OwnFlag {
+    pub id: &'static str,
+    /// The item shown for it, such as `minecraft:oak_sign`.
+    pub icon: &'static str,
+    pub kind: FlagKind,
+    pub mode: Mode,
+    /// The value it has until somebody changes it: for a protection flag the lowest rank
+    /// allowed, for a setting [`ON`] or [`OFF`].
+    pub default: i32,
+    /// The lowest and highest rank a protection flag can be set to.
+    pub ranks: (i32, i32),
+    /// Whether a protection flag allows what it guards outside islands.
+    pub outside_islands: bool,
+    /// The game modes it is for, by name; none means all of them.
+    pub game_modes: &'static [&'static str],
+}
+
+impl OwnFlag {
+    /// A protection flag for every game mode, which any rank may be chosen for.
+    pub const fn protection(id: &'static str, icon: &'static str, default: i32) -> Self {
+        let ranks = (RanksManager::VISITOR_RANK, RanksManager::OWNER_RANK);
+        Self { id, icon, kind: FlagKind::Protection, mode: Mode::Basic, default, ranks, outside_islands: false, game_modes: &[] }
+    }
+
+    /// A setting of an island, for every game mode.
+    pub const fn setting(id: &'static str, icon: &'static str, on: bool) -> Self {
+        Self { kind: FlagKind::Setting, ..Self::protection(id, icon, if on { ON } else { OFF }) }
+    }
+
+    /// A setting of the whole world, for every game mode.
+    pub const fn world_setting(id: &'static str, icon: &'static str, on: bool) -> Self {
+        Self { kind: FlagKind::WorldSetting, ..Self::setting(id, icon, on) }
+    }
+
+    pub fn is_for(&self, game_mode: &str) -> bool {
+        self.game_modes.is_empty() || self.game_modes.iter().any(|name| name.eq_ignore_ascii_case(game_mode))
+    }
+}
+
 /// A flag. Ids match Java BentoBox's flag ids.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Flag {
@@ -166,9 +209,13 @@ pub enum Flag {
     InvincibleVisitors,
     RemoveMobs,
     VisitorKeepInventory,
+    /// One that an addon or the game mode brings.
+    Own(&'static OwnFlag),
 }
 
 impl Flag {
+    /// BentoBox's own flags. [`BentoBox::flags`](crate::BentoBox::flags) has those of the
+    /// game mode and its addons too.
     pub const ALL: [Flag; 62] = [
         Flag::BreakBlocks,
         Flag::PlaceBlocks,
@@ -237,6 +284,7 @@ impl Flag {
     /// The id used in saved islands, in config and in locale keys.
     pub fn id(self) -> &'static str {
         match self {
+            Flag::Own(own) => own.id,
             Flag::BreakBlocks => "BREAK_BLOCKS",
             Flag::PlaceBlocks => "PLACE_BLOCKS",
             Flag::Bucket => "BUCKET",
@@ -304,6 +352,7 @@ impl Flag {
 
     pub fn kind(self) -> FlagKind {
         match self {
+            Flag::Own(own) => own.kind,
             Flag::PvpOverworld | Flag::PvpNether | Flag::PvpEnd | Flag::FireBurning | Flag::FireSpread | Flag::TntDamage | Flag::CreeperBlockDamage => {
                 FlagKind::Setting
             }
@@ -322,6 +371,7 @@ impl Flag {
     /// The lowest mode of the settings panel that shows this flag.
     pub fn mode(self) -> Mode {
         match self {
+            Flag::Own(own) => own.mode,
             Flag::BreakBlocks
             | Flag::PlaceBlocks
             | Flag::Bucket
@@ -364,6 +414,7 @@ impl Flag {
     /// The item Java BentoBox shows for the flag.
     pub fn icon(self) -> &'static str {
         match self {
+            Flag::Own(own) => own.icon,
             Flag::BreakBlocks => "minecraft:stone_pickaxe",
             Flag::PlaceBlocks => "minecraft:oak_planks",
             Flag::Bucket => "minecraft:bucket",
@@ -434,6 +485,7 @@ impl Flag {
     /// [`OFF`]. These are the values of Java OneBlock's config.
     pub fn default_rank(self) -> i32 {
         match self {
+            Flag::Own(own) => own.default,
             Flag::Gate
             | Flag::NoteBlock
             | Flag::CraftingTable
@@ -456,7 +508,10 @@ impl Flag {
     /// Whether a protection flag lets players do what it guards outside islands, unless the
     /// world's config says otherwise.
     pub fn allowed_outside_islands(self) -> bool {
-        matches!(self, Flag::ItemDrop | Flag::ItemPickup | Flag::HurtMonsters | Flag::EnderPearl)
+        match self {
+            Flag::Own(own) => own.outside_islands,
+            _ => matches!(self, Flag::ItemDrop | Flag::ItemPickup | Flag::HurtMonsters | Flag::EnderPearl),
+        }
     }
 
     /// True if Java BentoBox hides the flag from players until an admin shows it.
@@ -467,6 +522,7 @@ impl Flag {
     /// The lowest and highest rank a click can set a protection flag to.
     pub fn rank_range(self) -> (i32, i32) {
         match self {
+            Flag::Own(own) => own.ranks,
             Flag::Lock => (RanksManager::VISITOR_RANK, RanksManager::MEMBER_RANK),
             Flag::ChangeSettings => (RanksManager::MEMBER_RANK, RanksManager::OWNER_RANK),
             _ => (RanksManager::VISITOR_RANK, RanksManager::OWNER_RANK),
@@ -500,10 +556,6 @@ impl Flag {
             Flag::PvpEnd => Some(crate::Environment::TheEnd),
             _ => None,
         }
-    }
-
-    pub fn by_id(id: &str) -> Option<Flag> {
-        Flag::ALL.into_iter().find(|f| f.id().eq_ignore_ascii_case(id))
     }
 
     /// The flag that guards using (right-clicking) this block, if any.

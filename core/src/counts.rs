@@ -14,9 +14,9 @@ impl<G: GameMode> BentoBox<G> {
     pub(crate) fn change_player(&self, player: &PlayerId, change: impl FnOnce(&mut PlayerRecord)) {
         let mut players = self.players.lock().unwrap();
         let Some(record) = players.get_mut(player) else { return };
-        let before = (record.resets, record.deaths, record.last_seen, record.logout_location);
+        let before = (record.resets, record.deaths, record.last_seen, record.logout_location, record.pending_reset);
         change(record);
-        if before != (record.resets, record.deaths, record.last_seen, record.logout_location) {
+        if before != (record.resets, record.deaths, record.last_seen, record.logout_location, record.pending_reset) {
             let _ = storage::save(&*self.storage, PLAYERS, &player.0, record);
         }
     }

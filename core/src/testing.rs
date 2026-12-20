@@ -183,6 +183,10 @@ impl WorldAccess for FakeWorld {
         self.blocks.borrow_mut().retain(|pos, _| (pos.x >> 4, pos.z >> 4) != (x, z));
         true
     }
+    fn top_block(&self, x: i32, z: i32) -> i32 {
+        let blocks = self.blocks.borrow();
+        blocks.iter().filter(|(pos, block)| pos.x == x && pos.z == z && *block != "minecraft:air").map(|(pos, _)| pos.y).max().unwrap_or(-65)
+    }
     fn get_block(&self, pos: BlockPos) -> String {
         self.blocks.borrow().get(&pos).cloned().unwrap_or_else(|| "minecraft:air".into())
     }

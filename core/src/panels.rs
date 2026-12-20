@@ -208,7 +208,7 @@ impl<G: GameMode> BentoBox<G> {
         let shown = |flag: Flag| has_world(flag) && (admin || !self.is_hidden(flag)) && (flag.mode() == Mode::TopRow || flag.mode() <= mode);
         // In the order of their names, as Java BentoBox shows them.
         let name_of = |flag: Flag| tr(&format!("protection.flags.{}.name", flag.id()), &[]);
-        let mut flags: Vec<(String, Flag)> = Flag::ALL.iter().filter(|f| on_tab(tab, **f) && shown(**f)).map(|f| (name_of(*f), *f)).collect();
+        let mut flags: Vec<(String, Flag)> = self.flags().into_iter().filter(|f| on_tab(tab, *f) && shown(*f)).map(|f| (name_of(f), f)).collect();
         flags.sort_by_key(|(name, _)| crate::text::to_plain(name).to_lowercase());
         let flag_button = |name: &str, flag: Flag| self.flag_button(language, island, tab, name, flag);
         let template = if island.is_some() { SETTINGS_TEMPLATE } else { ADMIN_SETTINGS_TEMPLATE };
@@ -230,7 +230,7 @@ impl<G: GameMode> BentoBox<G> {
             "FLAG" => match button.data("flag") {
                 // The top row's flags are an island's, so the world's panel shows them
                 // where the defaults for islands are.
-                Some(id) => Flag::by_id(id).filter(|f| shown(*f) && (island.is_some() || tab == "ISLAND_DEFAULTS")).map(|f| flag_button(&name_of(f), f)),
+                Some(id) => self.flag(id).filter(|f| shown(*f) && (island.is_some() || tab == "ISLAND_DEFAULTS")).map(|f| flag_button(&name_of(f), f)),
                 None => {
                     let flag = flags.get(next_flag);
                     next_flag += 1;
@@ -351,7 +351,7 @@ impl<G: GameMode> BentoBox<G> {
             view.page = 0;
             return Outcome::redraw(Some("minecraft:ui.button.click"));
         }
-        let flag = Flag::by_id(id);
+        let flag = self.flag(id);
         // Admins hide a flag from players, and show it again, with a shift-click.
         if let (Some(flag), Click::ShiftLeft, true) = (flag, click, view.admin) {
             let hide = !self.is_hidden(flag);

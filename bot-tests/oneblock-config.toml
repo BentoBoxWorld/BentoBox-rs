@@ -3,6 +3,9 @@
 max-homes = 3
 # The reset scenario resets an island it has just made.
 reset-cooldown = 0
+on-join-commands = ["say [player] is on the island of [owner]"]
+on-leave-commands = ["say [player] left the island of [owner]"]
+on-respawn-commands = ["say [player] lives again"]
 
 [world.default-island-flags]
 # So that there is something to refuse a visitor.

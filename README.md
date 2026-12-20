@@ -23,13 +23,28 @@ roadmap for what is still to come.
   `accept`, `reject`, `leave`, `kick`, `trust`, `untrust`, `coop`, `uncoop`, `promote`,
   `demote`, `setowner`), and `ban`, `unban`, `banlist`, `expel`, `setname` and `resetname`.
 - Admin commands: `/oba info`, `delete`, `setrange`, `tp`, `getrank`, `setrank`, `settings`,
-  `resetflags`, `resetname`, `version`, `team add|kick|setowner|disband`, `help`. All but `tp` and
+  `tpnether`, `tpend`, `resetflags`, `resetname`, `version`, `team add|kick|setowner|disband`, `help`. All but `tp` and
   `settings` also work from the console.
 - OneBlock commands: `/ob count`, `/ob phases`, `/oba setcount`.
 - Protection: 47 of Java BentoBox's protection flags by rank inside the island's
   protected area (breaking, placing, buckets, containers and work blocks, doors, redstone,
   hurting animals, monsters and villagers, dropping items), PVP as an island setting,
   and island locking; the magic block cannot fall, be pushed by pistons or be blown up.
+- `/bentobox version` (alias `/bbox`) says which server, game worlds and addons are
+  running.
+- Players can lose their inventory, health, hunger, experience or ender chest when they
+  join an island or leave one (`on-join-reset`, `on-leave-reset`), with Java's defaults
+  for each game: in OneBlock leaving a team, being kicked and `/ob reset` empty the
+  inventory. One who was kicked while away loses it when they are back in the game;
+  `kicked-keep-inventory` spares the kicked. `on-join-commands`, `on-leave-commands` and
+  `on-respawn-commands` run commands at those times.
+- Invitations are saved, run out after `invite-expiry-hours` (24), and with
+  `invite-confirmation` trust and coop are offered rather than given. `teams-disabled`
+  turns teams off.
+- Going home puts a player at the nearest safe spot if their home is not safe any more
+  (`safe-spot-search-range`), and makes one if there is none. `/ob go` forgives case,
+  underscores and half a name.
+- `visitor-banned-commands` and `falling-banned-commands`.
 - Enter and exit messages (`ENTER_EXIT_MESSAGES`). Banned and locked-out players are
   stopped at the island's edge, in the nether and the end too. Not done: turning back a
   boat or minecart they ride in; they are sent away within two seconds of arriving.
@@ -282,7 +297,7 @@ The [roadmap](ROADMAP.md) has the order things will be done in. In short:
   - Most of Java's 150 flags (62 are in), command ranks, typing "confirm" before a reset.
   - The `language` command; the team, invite and homes panels.
   - Admin `purge`, `team fix`, `setprotectionlocation`, `range display` and bonus ranges.
-  - Team invitations and pending confirmations do not outlast a restart.
+  - Un-taming the animals of a player who leaves a team, and their money.
 - **Blueprints**
   - The bundle editor panel (bundles are edited in their `.json` files), showing the
     marked box with particles, `blueprint sink`, copying biomes, costs and use limits.
@@ -334,7 +349,8 @@ wrong-argument messages and confirmation for all of them:
   each command says what tab completion offers per argument (`.completing(..)`: online
   players, team members, or the game mode's own list).
 - Commands that need confirming are confirmed by entering the same command again within
-  10 seconds.
+  `confirmation-time` seconds (10). `kick-confirmation`, `leave-confirmation` and
+  `reset-confirmation` turn it off for those commands.
 - A game mode adds its own commands to the same tree (`GameMode::commands`) and its own
   locale text (`GameMode::locales`), so they behave like every other command.
 
@@ -532,7 +548,8 @@ cd bot-tests
   refused by its cool down and a teleport that waits for the player to stand still; an
   AcidIsland island, its sea and the burn of its water; an inventory for each game; a challenge
   that takes blocks and a mob; a visitor who may not light fires, take an armour stand or
-  an item, or arrive by ender pearl; a visitor who comes and goes, falls, dies and is locked out, and TNT and a creeper beside a magic block; magic blocks of every kind (plant, water, mob); the nether
+  an item, or arrive by ender pearl; a visitor who comes and goes, falls, dies and is locked out; players who leave a team or are kicked while away and lose
+  their things, a banned command and a home that is not safe any more; TNT and a creeper beside a magic block; magic blocks of every kind (plant, water, mob); the nether
   roof and an ordinary nether; the
   admin blueprint commands: a box with a chest, a coloured sign, a torch, a nether portal
   and a named baby sheep copied and pasted, saved to a file, listed, loaded, made into an

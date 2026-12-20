@@ -93,6 +93,12 @@ pub trait Addon: Send + Sync + Sized + 'static {
     ) {
     }
 
+    /// The flags the addon brings, which are then in the settings panel, the config and the admin
+    /// commands like BentoBox's own. Look at one with `Flag::Own(&THE_FLAG)`.
+    fn flags(&self) -> Vec<&'static crate::flags::OwnFlag> {
+        Vec::new()
+    }
+
     /// Permissions that are not a command's, as `(node, description, allowed by default)`.
     /// The node is written like a command's: `island.addwarp`. One that is not allowed
     /// by default is for operators.
@@ -187,10 +193,12 @@ pub trait Addon: Send + Sync + Sized + 'static {
     async fn every_second<G: GameMode, P: Platform>(&self, _bentobox: &Arc<BentoBox<G>>, _platform: &P) {}
 
     /// A player's inventory, ender chest, experience, health or hunger is being reset.
-    /// Called before the live state changes if the player is online in a game mode world;
-    /// otherwise only the saved copy is affected.
-    /// `in_world` is true if the player is online in one of the game mode's worlds.
-    fn on_player_reset<G: GameMode>(&self, _bentobox: &BentoBox<G>, _player: &PlayerId, _in_world: bool, _what: &crate::resets::PlayerReset) {}
+    /// `in_world` is true if they are online in one of the game mode's worlds. True if the
+    /// addon has seen to it, in what it keeps for them, so that what they carry is left
+    /// alone.
+    fn on_player_reset<G: GameMode>(&self, _bentobox: &BentoBox<G>, _player: &PlayerId, _in_world: bool, _what: &crate::resets::PlayerReset) -> bool {
+        false
+    }
 }
 
 /// An addon that does nothing. It stands in a tuple of addons for one that a build
@@ -238,6 +246,7 @@ pub trait AddonSet: Send + Sync + Sized + 'static {
         id: &str,
         click: Click,
     ) -> bool;
+    fn flags(&self) -> Vec<&'static crate::flags::OwnFlag>;
     fn permissions(&self) -> Vec<(&'static str, &'static str, bool)>;
     async fn on_sign_change<G: GameMode, P: Platform>(
         &self,
@@ -277,7 +286,7 @@ pub trait AddonSet: Send + Sync + Sized + 'static {
     /// See [`Addon::every_second`].
     async fn every_second<G: GameMode, P: Platform>(&self, bentobox: &Arc<BentoBox<G>>, platform: &P);
     /// A player is being reset: see [`Addon::on_player_reset`].
-    fn on_player_reset<G: GameMode>(&self, bentobox: &BentoBox<G>, player: &PlayerId, in_world: bool, what: &crate::resets::PlayerReset);
+    fn on_player_reset<G: GameMode>(&self, bentobox: &BentoBox<G>, player: &PlayerId, in_world: bool, what: &crate::resets::PlayerReset) -> bool;
 }
 
 /// The part of `Addon:name` after the colon, if the name is that addon's.
@@ -367,6 +376,12 @@ macro_rules! addon_set {
                     return true;
                 })*
                 false
+            }
+
+            fn flags(&self) -> Vec<&'static crate::flags::OwnFlag> {
+                let mut all: Vec<&'static crate::flags::OwnFlag> = Vec::new();
+                $(all.extend(self.$index.flags());)*
+                all
             }
 
             fn permissions(&self) -> Vec<(&'static str, &'static str, bool)> {
@@ -467,8 +482,10 @@ macro_rules! addon_set {
                 player: &PlayerId,
                 in_world: bool,
                 what: &crate::resets::PlayerReset,
-            ) {
-                $(self.$index.on_player_reset(bentobox, player, in_world, what);)*
+            ) -> bool {
+                let mut seen_to = false;
+                $(seen_to |= self.$index.on_player_reset(bentobox, player, in_world, what);)*
+                seen_to
             }
         }
     };
@@ -564,6 +581,9 @@ impl<G: GameMode> BentoBox<G> {
 
     /// Call when a player has joined, with what [`player_joined`](Self::player_joined) gave.
     pub async fn tell_addons_joined<P: Platform>(self: &Arc<Self>, platform: &P, player: &P::Player, returning_to: Option<&str>) {
+        if returning_to.is_some() {
+            self.reset_owed(player).await;
+        }
         self.addons.on_player_joined(self, platform, player, returning_to).await;
     }
 

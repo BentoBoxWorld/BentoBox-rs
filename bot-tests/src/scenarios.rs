@@ -47,6 +47,7 @@ scenarios!(
     a_nether_without_islands_and_one_with_a_roof,
     flags_guard_things_fire_and_blasts,
     visitors_come_and_go_unharmed,
+    leavers_lose_their_things_and_some_commands_are_banned,
 );
 
 /// A new island for the bot, standing on it.
@@ -322,6 +323,12 @@ async fn bskyblock_island_from_a_bundle_and_its_end() {
     let below = bot.block_at(bot.block_below());
     assert!(below.contains("EndStone"), "the home in the end, not {below} at {:?}", bot.position());
     assert!((bot.position().x - in_the_end.x).abs() < 1.0 && (bot.position().z - in_the_end.z).abs() < 1.0, "the home in the end, not {:?}", bot.position());
+    // An admin goes straight to an island's part of the nether.
+    bot.command("bsbadmin tpnether Skye");
+    bot.pause(5000).await;
+    let below = bot.block_at(bot.block_below());
+    assert!(!below.contains("EndStone") && !below.contains("Air"), "the nether island, not {below} at {:?}", bot.position());
+    assert_eq!(bot.deaths(), 0, "going to the nether does not kill");
     bot.leave();
 }
 
@@ -1258,4 +1265,81 @@ async fn visitors_come_and_go_unharmed() {
     assert!(visitor.position().x >= f64::from(edge), "the visitor is kept out: {:?}", visitor.position());
     owner.leave();
     visitor.leave();
+}
+
+async fn leavers_lose_their_things_and_some_commands_are_banned() {
+    let owner = Bot::join("Perdita").await;
+    owner.command_says("ob", "Perdita is on the island of Perdita").await;
+    owner.expect_chat("Your island is ready").await;
+    owner.pause(2000).await;
+    let high = owner.block_below().y + 1;
+    let visit = |name: &str| console(&format!("execute at Perdita run tp {name} ~ {high} ~"));
+    let friend = Bot::join("Quinn").await;
+    let join = async |friend: &Bot| {
+        owner.command(&format!("ob team invite {}", friend.name));
+        friend.answer_dialog(0).await;
+        friend.expect_chat(&format!("{} is on the island of Perdita", friend.name)).await;
+        friend.pause(3000).await;
+        friend.give("diamond", 3).await;
+        friend.pause(500).await;
+        assert_eq!(friend.count_of("Diamond"), 3, "given while in the game");
+    };
+    // One who leaves the team loses what they had in the game.
+    join(&friend).await;
+    friend.command("ob team leave");
+    friend.answer_dialog(0).await;
+    friend.expect_chat("Quinn left the island of Perdita").await;
+    friend.pause(1000).await;
+    visit("Quinn");
+    friend.pause(2500).await;
+    assert_eq!(friend.count_of("Diamond"), 0, "the diamonds are gone");
+
+    // A visitor may not use some commands.
+    friend.command("spawner pig");
+    friend.expect_action_bar("Command is banned for visitors").await;
+
+    friend.leave();
+
+    // One who is kicked while away has lost it when they return.
+    let friend = Bot::join("Quincy").await;
+    join(&friend).await;
+    friend.leave();
+    owner.pause(1500).await;
+    owner.command("ob team kick Quincy");
+    owner.answer_dialog(0).await;
+    owner.expect_chat("Quincy left the island of Perdita").await;
+    let friend = Bot::join("Quincy").await;
+    visit("Quincy");
+    friend.pause(3000).await;
+    assert_eq!(friend.count_of("Diamond"), 0, "the diamonds are gone after a kick too");
+
+    // A home that is not safe any more: the block under it is gone.
+    console(&format!("execute at Perdita run setblock ~6 {} ~ minecraft:stone", high - 1));
+    owner.pause(500).await;
+    console(&format!("execute at Perdita run tp Perdita ~6 {high} ~"));
+    owner.pause(1500).await;
+    let home = owner.position();
+    owner.command("ob sethome");
+    owner.expect_chat("home has been set").await;
+    console(&format!("execute at Perdita run tp Perdita ~-6 {high} ~"));
+    owner.pause(1500).await;
+    console(&format!("execute at Perdita run setblock ~6 {} ~ minecraft:air", high - 1));
+    owner.pause(500).await;
+    owner.command("ob");
+    owner.pause(3000).await;
+    let at = owner.position();
+    assert!(at.y > 100.0 && (home.x - at.x).abs() > 1.0 && owner.deaths() == 0, "beside the hole where home was, not {at:?}");
+
+    // Commands at a respawn, and the framework's own command.
+    console("kill Perdita");
+    owner.expect_chat("Perdita lives again").await;
+    owner.pause(1500).await;
+    assert!(!owner.heard("Perdita lives again"), "once for each death");
+    console("op Perdita");
+    owner.pause(1000).await;
+    owner.command_says("bentobox version", "Loaded Game Worlds").await;
+    owner.expect_chat("oneblock").await;
+    owner.expect_chat("ENABLED").await;
+    owner.leave();
+    friend.leave();
 }

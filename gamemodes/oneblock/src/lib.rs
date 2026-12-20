@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use bentobox_core::storage::{self, Storage};
 use bentobox_core::{
     AddonSet, BentoBox, BlockPos, BlockSpec, BossSpec, BreakOutcome, Button, ButtonTemplate, Click, CommandCall, CommandSpec, Completes, Effect, Env, Fail,
-    GameMode, HIDE_ACTION_BAR, HIDE_BAR, Island, IslandStatus, MobSpec, Panel, Platform, PlatformError, PlayerHandle, PlayerId, Reloadable, Replacement, Root,
-    StatusBar, WorldAccess, WorldSettings,
+    GameMode, HIDE_ACTION_BAR, HIDE_BAR, Island, IslandStatus, MobSpec, Panel, Platform, PlatformError, PlayerHandle, PlayerId, PlayerReset, Reloadable,
+    Replacement, Root, StatusBar, WorldAccess, WorldSettings,
 };
 use phases::{Entry, Finale, Phase, Phases, Requirement};
 use serde::{Deserialize, Serialize};
@@ -87,6 +87,8 @@ impl Default for Config {
                 admin_command_aliases: vec!["oba".into()],
                 max_team_size: 4,
                 max_homes: 1,
+                on_join_reset: PlayerReset::default(),
+                on_leave_reset: PlayerReset { inventory: true, ..PlayerReset::default() },
                 name_min_length: 4,
                 name_max_length: 20,
                 name_uniqueness: false,
