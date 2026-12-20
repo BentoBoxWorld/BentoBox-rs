@@ -17,6 +17,8 @@ use phases::{Entry, Finale, Phase, Phases, Requirement};
 use serde::{Deserialize, Serialize};
 
 const TABLE: &str = "OneBlockIslands";
+/// The name the setcount command's cool down is kept under.
+const SET_COUNT_COOLDOWN: &str = "OneBlock:setcount";
 
 /// `oneblock/config.toml` in the plugin data folder.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -227,8 +229,6 @@ pub struct OneBlockWith<A: AddonSet> {
     queues: Mutex<HashMap<String, VecDeque<Entry>>>,
     /// State of the random number generator.
     rng: Mutex<u64>,
-    /// When each player last used the setcount command, in milliseconds.
-    set_counts: Mutex<HashMap<PlayerId, u64>>,
 }
 
 /// Java AOneBlock's locale files.
@@ -274,7 +274,6 @@ impl<A: AddonSet> OneBlockWith<A> {
             islands: Mutex::new(islands),
             queues: Default::default(),
             rng: Mutex::new(seed),
-            set_counts: Default::default(),
         })
     }
 
@@ -572,13 +571,9 @@ impl<A: AddonSet> OneBlockWith<A> {
         if count > lifetime {
             return Err(Fail::key("aoneblock.commands.island.setcount.too-high", &[("number", &lifetime.to_string())]));
         }
-        let (now, wait) = (call.platform.now_ms(), self.config.set_count_cooldown * 60_000);
-        let last = self.set_counts.lock().unwrap().get(&id).copied();
-        let waits = !bentobox.skips_cooldowns(call.user).await;
-        if waits && let Some(left) = last.map(|last| (last + wait).saturating_sub(now)).filter(|left| *left > 0) {
-            return Err(Fail::key("general.errors.you-must-wait", &[("number", &left.div_ceil(1000).to_string())]));
-        }
-        self.set_counts.lock().unwrap().insert(id.clone(), now);
+        let now = call.platform.now_ms();
+        bentobox.check_cooldown(call.skips_cooldowns, now, SET_COUNT_COOLDOWN, &id.0, None)?;
+        bentobox.set_cooldown(now, SET_COUNT_COOLDOWN, &id.0, None, self.config.set_count_cooldown * 60);
         self.set_count(&island.unique_id, count, None);
         bentobox.tell(call.user, "aoneblock.commands.island.setcount.set", &[("number", &count.to_string())]);
         bentobox.show_status(call.platform, &island, Some(&id)).await;
@@ -1418,7 +1413,7 @@ mod tests {
         assert_eq!(bb.game_mode.block_number(&island.unique_id), 10);
         assert!(said(&["setcount", "20"]).starts_with("You must wait 300s"), "{}", alice.last_message());
         // The phases menu offers the phases reached, other than the one the island is in.
-        bb.game_mode.set_counts.lock().unwrap().clear();
+        bb.clear_cooldown(SET_COUNT_COOLDOWN, &alice.id().0, None);
         block_on(bb.command(&platform, &alice, Root::Player, &["phases"]));
         let shown = || platform.panels.borrow()[&alice.id()].clone();
         assert_eq!((shown().items[10].id.as_str(), shown().items[11].id.as_str()), ("", "phase:700"));

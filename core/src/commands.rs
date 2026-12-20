@@ -394,8 +394,9 @@ const SETTABLE_RANKS: [i32; 4] = [RanksManager::COOP_RANK, RanksManager::TRUSTED
 /// Permissions that belong to no command, with what each allows. They are for operators
 /// by default. Like command permissions they go through
 /// [`BentoBox::permission_node`].
-pub const EXTRA_PERMISSIONS: [(&str, &str); 5] = [
+pub const EXTRA_PERMISSIONS: [(&str, &str); 6] = [
     ("mod.bypasscooldowns", "do not wait out command cooldowns"),
+    ("mod.bypassdelays", "do not stand still before a teleport"),
     ("admin.noban", "cannot be banned from islands"),
     ("admin.noexpel", "cannot be expelled from islands"),
     ("mod.bypassban", "may be on islands they are banned from"),
@@ -482,6 +483,8 @@ pub struct CommandCall<'a, P: Platform, U: PlayerHandle> {
     pub line: String,
     /// The words after the command.
     pub args: &'a [&'a str],
+    /// True if the sender does not wait out cool downs: see [`BentoBox::skips_cooldowns`].
+    pub skips_cooldowns: bool,
 }
 
 impl<G: GameMode> BentoBox<G> {
@@ -597,7 +600,8 @@ impl<G: GameMode> BentoBox<G> {
             Err(Fail::key("general.errors.no-permission", &[("permission", &node)]))
         } else {
             self.refresh_limits_for(platform, user, spec.action).await;
-            self.run(spec.action, root, CommandCall { platform, user, line, args }).await
+            let skips_cooldowns = self.skips_cooldowns(user).await;
+            self.run(spec.action, root, CommandCall { platform, user, line, args, skips_cooldowns }).await
         };
         match result {
             Ok(()) | Err(Fail::Told) => {}
@@ -789,6 +793,7 @@ impl<G: GameMode> BentoBox<G> {
         self.remember(player);
         self.panel_closed(&player.id());
         self.clipboards.lock().unwrap().remove(&player.id());
+        self.stop_waiting(&player.id());
         self.drop_coops_if_team_gone(platform, &player.id());
         let settings = self.game_mode.settings();
         let world = Some(player.world()).filter(|world| settings.has_world(world));
@@ -1138,9 +1143,12 @@ impl<G: GameMode> BentoBox<G> {
             _ => return Err(Fail::Usage),
         };
         let id = call.user.id();
+        let now = call.platform.now_ms();
+        self.check_cooldown(call.skips_cooldowns, now, "reset", &id.0, None)?;
         let island = self.owned_island(&id)?;
         self.check_resets_left(call.user)?;
         self.ask_confirmation(&call, Some("commands.island.reset.confirmation"))?;
+        self.set_cooldown(now, "reset", &id.0, None, self.game_mode.settings().reset_cooldown);
         self.change_player(&id, |record| record.resets += 1);
         // As in Java BentoBox, the team goes with the island.
         for member in island.team().filter(|m| **m != id) {
@@ -1207,6 +1215,7 @@ impl<G: GameMode> BentoBox<G> {
         if target_id == id {
             return Err(Fail::key("commands.island.team.invite.errors.cannot-invite-self", &[]));
         }
+        self.check_cooldown(call.skips_cooldowns, call.platform.now_ms(), "invite", &island.unique_id, Some(&target_id.0))?;
         if island.is_team_member(&target_id) {
             return Err(Fail::key("commands.island.team.invite.errors.already-on-team", &[]));
         }
@@ -1300,6 +1309,7 @@ impl<G: GameMode> BentoBox<G> {
         let owner = island.owner.clone();
         self.save_island(island.clone())?;
         self.addons.on_team_left(self, &island, &id);
+        self.set_cooldown(call.platform.now_ms(), "invite", &island.unique_id, Some(&id.0), self.game_mode.settings().invite_cooldown * 60);
         self.tell(call.user, "commands.island.team.leave.success", &[]);
         if lose_reset {
             self.change_player(&id, |record| record.resets += 1);
@@ -1326,6 +1336,7 @@ impl<G: GameMode> BentoBox<G> {
         island.members.remove(&target);
         self.save_island(island.clone())?;
         self.addons.on_team_left(self, &island, &target);
+        self.set_cooldown(call.platform.now_ms(), "invite", &island.unique_id, Some(&target.0), self.game_mode.settings().invite_cooldown * 60);
         self.tell(call.user, "commands.island.team.kick.success", &[("name", &self.name_of(&target))]);
         if let Some(kicked) = call.platform.player(&target) {
             let vars = [("name", call.user.name()), ("gamemode", self.game_mode.settings().friendly_name.clone())];
@@ -1358,6 +1369,17 @@ impl<G: GameMode> BentoBox<G> {
             return Err(Fail::key("general.errors.insufficient-rank", &[("rank", &self.rank_name(&call.user.locale(), my_rank))]));
         }
         let target = self.id_of(name)?;
+        // Taking the coop or trusted rank away starts a cool down on giving it back.
+        let settings = self.game_mode.settings();
+        let (cooldown, minutes) = match change {
+            Coop | Uncoop => ("coop", settings.coop_cooldown),
+            Trust | Untrust => ("trust", settings.trust_cooldown),
+            _ => ("", 0),
+        };
+        let now = call.platform.now_ms();
+        if matches!(change, Coop | Trust) {
+            self.check_cooldown(call.skips_cooldowns, now, cooldown, &island.unique_id, Some(&target.0))?;
+        }
         let rank = island.rank_of(&target);
         let member = island.is_team_member(&target);
         let itself = target == id;
@@ -1401,6 +1423,9 @@ impl<G: GameMode> BentoBox<G> {
             // As in Java BentoBox, the old owner stays on as sub-owner.
             island.members.insert(id.clone(), R::SUB_OWNER_RANK);
             island.owner = Some(target.clone());
+        }
+        if matches!(change, Uncoop | Untrust) {
+            self.set_cooldown(now, cooldown, &island.unique_id, Some(&target.0), minutes * 60);
         }
         self.save_island(island)?;
         let rank_name = self.rank_name(&call.user.locale(), new_rank.unwrap_or(R::VISITOR_RANK));
@@ -1494,6 +1519,7 @@ impl<G: GameMode> BentoBox<G> {
         if island.rank_of(&target) == RanksManager::BANNED_RANK {
             return fail("player-already-banned");
         }
+        self.check_cooldown(call.skips_cooldowns, call.platform.now_ms(), "ban", &island.unique_id, Some(&target.0))?;
         let online = call.platform.player(&target);
         if let Some(online) = &online
             && online.has_permission(&self.permission_node("admin.noban")).await
@@ -1524,6 +1550,7 @@ impl<G: GameMode> BentoBox<G> {
             return Err(Fail::key("commands.island.unban.player-not-banned", &[]));
         }
         island.members.remove(&target);
+        self.set_cooldown(call.platform.now_ms(), "ban", &island.unique_id, Some(&target.0), self.game_mode.settings().ban_cooldown * 60);
         self.save_island(island)?;
         self.tell(call.user, "commands.island.unban.player-unbanned", &[("name", &self.name_of(&target))]);
         if let Some(online) = call.platform.player(&target) {

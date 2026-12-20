@@ -1401,6 +1401,7 @@ mod tests {
         assert!(heard.contains("cobblecollector") && heard.contains("zoomaker"), "{heard}");
 
         run(&bentobox, &platform, &admin, Root::Admin, &["challenges", "complete", "alice", "cobblegenerator"]);
+        platform.advance(bentobox_core::testing::RESET_WAIT_MS);
         run(&bentobox, &platform, &alice, Root::Player, &["reset"]);
         run(&bentobox, &platform, &alice, Root::Player, &["reset"]);
         assert_eq!(challenges.progress_of(&bentobox, &alice.id()).times("cobblegenerator"), 0);

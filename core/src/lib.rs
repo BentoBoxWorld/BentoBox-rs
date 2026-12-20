@@ -10,6 +10,7 @@ pub mod blueprint_admin;
 pub mod blueprints;
 pub mod bosses;
 pub mod commands;
+pub mod cooldowns;
 mod counts;
 mod creation;
 pub mod deletion;

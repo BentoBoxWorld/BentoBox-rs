@@ -405,6 +405,7 @@ fn help_lists_only_what_the_sender_may_use() {
 #[test]
 fn confirmable_commands_run_when_repeated_in_time() {
     let (bb, platform, alice, _bob, _) = two_islands();
+    platform.advance(RESET_WAIT_MS);
     assert!(run(&bb, &platform, &alice, &["reset"]).contains("Type command again within 10s"));
     assert_eq!(bb.islands.lock().unwrap().island_of("Test", &PlayerId("alice".into())).unwrap().center.x, 0);
     // Extra words make it a different command, which confirms nothing.
@@ -425,6 +426,7 @@ fn reset_gives_a_new_island_elsewhere_and_takes_the_team_with_it() {
 
     // The old island's chunk is loaded when the command runs, so its block can be cleared.
     world.loaded.borrow_mut().push((0, 0));
+    platform.advance(RESET_WAIT_MS);
     run(&bb, &platform, &alice, &["reset"]);
     world.loaded.borrow_mut().push((0, 0));
     run(&bb, &platform, &alice, &["reset"]);
@@ -448,6 +450,7 @@ fn only_the_first_island_ever_sets_the_time() {
     assert!(islands.is_first_ever(&first));
     assert!(!islands.is_first_ever(&second));
     drop(islands);
+    platform.advance(RESET_WAIT_MS);
     run(&bb, &platform, &alice, &["reset"]);
     run(&bb, &platform, &alice, &["reset"]);
     let islands = bb.islands.lock().unwrap();
@@ -1347,6 +1350,7 @@ fn dialogs_confirm_invite_and_pick_a_home_and_chat_is_the_fallback() {
     let plain = |lines: &[String]| lines.iter().map(|l| text::to_plain(l)).collect::<Vec<_>>();
 
     // Without dialogs a reset is confirmed by typing it again.
+    platform.advance(RESET_WAIT_MS);
     assert_eq!(run(&bb, &platform, &alice, &["reset"]), "Type command again within 10s to confirm.");
     assert!(alice.dialogs.borrow().is_empty());
     platform.advance(11_000); // too late to confirm
@@ -1607,12 +1611,14 @@ fn resets_are_limited_and_deaths_are_counted_and_admins_change_both() {
     let id = alice.id();
 
     // A reset uses one of the two up; the player is told how many are left.
+    platform.advance(RESET_WAIT_MS);
     assert!(said(&bb, &platform, &alice, &["reset"]).contains("You have 2 resets left"));
     run(&bb, &platform, &alice, &["reset"]);
     assert_eq!((bb.resets(&id), bb.resets_left(&id)), (1, Some(1)));
 
     // Admins set, add to, take from and clear the count.
     assert_eq!(adm(&["resets", "set", "alice", "2"]), "alice's island reset count is now 2 .");
+    platform.advance(RESET_WAIT_MS);
     assert_eq!(run(&bb, &platform, &alice, &["reset"]), "You have no more resets left!");
     assert!(adm(&["resets", "remove", "alice", "5"]).contains("decreasing the total to 0"));
     assert!(adm(&["resets", "add", "alice", "1"]).contains("increasing the total to 1"));
@@ -1642,6 +1648,7 @@ fn resets_are_limited_and_deaths_are_counted_and_admins_change_both() {
 
     // A new island starts the count of deaths again.
     bb.count_death("test_world", &id);
+    platform.advance(RESET_WAIT_MS);
     run(&bb, &platform, &alice, &["reset"]);
     run(&bb, &platform, &alice, &["reset"]);
     assert_eq!((bb.deaths(&id), bb.resets(&id)), (0, 1));
@@ -1806,4 +1813,132 @@ fn joining_reads_the_owners_limits_and_protection_range() {
     bb.player_joined(&platform, &alice);
     platform.run_ticks();
     assert_eq!(island(&alice).protection_range, distance);
+}
+
+#[test]
+fn cooldowns_follow_leaving_a_team_losing_a_rank_and_being_unbanned() {
+    let (bb, platform, alice, bob, _storage) = two_islands();
+    let wait = |seconds: u32| format!("You must wait {seconds}s before you can do that command again.");
+
+    // A new island starts the reset cool down, which is in seconds.
+    assert_eq!(run(&bb, &platform, &alice, &["reset"]), wait(300));
+    platform.advance(299_000);
+    assert_eq!(run(&bb, &platform, &alice, &["reset"]), wait(1));
+
+    // Taking the coop rank away starts five minutes before it can be given back.
+    assert_eq!(run(&bb, &platform, &alice, &["team", "coop", "bob"]), "You cooped bob.");
+    run(&bb, &platform, &alice, &["team", "uncoop", "bob"]);
+    assert_eq!(run(&bb, &platform, &alice, &["team", "coop", "bob"]), wait(300));
+    // The cool down is the island's and the player's: bob's own island may coop alice.
+    assert_eq!(run(&bb, &platform, &bob, &["team", "coop", "alice"]), "You cooped alice.");
+    platform.advance(300_000);
+    assert_eq!(run(&bb, &platform, &alice, &["team", "coop", "bob"]), "You cooped bob.");
+    run(&bb, &platform, &alice, &["team", "uncoop", "bob"]);
+
+    // The same for trust.
+    run(&bb, &platform, &alice, &["team", "trust", "bob"]);
+    run(&bb, &platform, &alice, &["team", "untrust", "bob"]);
+    assert_eq!(run(&bb, &platform, &alice, &["team", "trust", "bob"]), wait(300));
+
+    // Unbanning starts ten minutes before the player can be banned again.
+    run(&bb, &platform, &alice, &["ban", "bob"]);
+    run(&bb, &platform, &alice, &["unban", "bob"]);
+    assert_eq!(run(&bb, &platform, &alice, &["ban", "bob"]), wait(600));
+    // Operators and those with the bypass permission do not wait.
+    let op = FakePlayer { admin: true, ..alice.clone() };
+    assert_eq!(run(&bb, &platform, &op, &["ban", "bob"]), "bob is now banned from your island.");
+    run(&bb, &platform, &alice, &["unban", "bob"]);
+
+    // A player who leaves a team cannot be invited back for an hour.
+    let join = || {
+        run(&bb, &platform, &alice, &["team", "invite", "bob"]);
+        run(&bb, &platform, &bob, &["team", "accept"]);
+        run(&bb, &platform, &bob, &["team", "accept"]);
+        assert!(bb.own_island(&bob.id()).ok().unwrap().is_team_member(&alice.id()));
+    };
+    join();
+    run(&bb, &platform, &bob, &["team", "leave"]);
+    run(&bb, &platform, &bob, &["team", "leave"]);
+    assert_eq!(run(&bb, &platform, &alice, &["team", "invite", "bob"]), wait(3600));
+    platform.advance(3_600_000);
+    // Nor one who was kicked.
+    join();
+    run(&bb, &platform, &alice, &["team", "kick", "bob"]);
+    run(&bb, &platform, &alice, &["team", "kick", "bob"]);
+    assert_eq!(run(&bb, &platform, &alice, &["team", "invite", "bob"]), wait(3600));
+
+    // A cool down of nothing is no cool down.
+    bb.set_cooldown(platform.now_ms(), "test", "id", None, 0);
+    assert_eq!(bb.cooldown_left(platform.now_ms(), "test", "id", None), None);
+}
+
+#[test]
+fn a_reset_starts_the_reset_cooldown_even_when_making_an_island_does_not() {
+    let mut bb = bentobox(Arc::new(MemoryStorage::default()));
+    Arc::get_mut(&mut bb).unwrap().game_mode.0.reset_cooldown_on_create = false;
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let alice = platform.join("alice");
+    run(&bb, &platform, &alice, &[]);
+    run(&bb, &platform, &alice, &["reset"]);
+    run(&bb, &platform, &alice, &["reset"]);
+    assert_eq!(run(&bb, &platform, &alice, &["reset"]), "You must wait 300s before you can do that command again.");
+}
+
+#[test]
+fn teleports_wait_for_the_player_to_stand_still() {
+    let mut bb = bentobox(Arc::new(MemoryStorage::default()));
+    Arc::get_mut(&mut bb).unwrap().game_mode.0.delay_time = 3;
+    let platform = FakePlatform::with_world(FakeWorld::default());
+    let alice = platform.join("alice");
+    // Making an island is not a teleport to wait for.
+    run(&bb, &platform, &alice, &[]);
+    let home = alice.at.borrow().clone().expect("arrived on the new island");
+    let away = ("test_world".to_string(), [50.5, 120.0, 50.5]);
+    let ask = |words: &[&str]| {
+        alice.messages.borrow_mut().clear();
+        block_on(bb.command(&platform, &alice, Root::Player, words));
+        platform.tick();
+        alice.heard()
+    };
+
+    // The player is told to stand still, and goes when the time is up.
+    *alice.at.borrow_mut() = Some(away.clone());
+    assert_eq!(ask(&["go"]), "Do not move! Teleporting in 3 seconds");
+    platform.tick();
+    assert_eq!(alice.at.borrow().clone(), Some(away.clone()), "not yet");
+    platform.run_ticks();
+    assert_eq!(alice.at.borrow().clone(), Some(home.clone()));
+
+    // Moving to another block calls it off; looking around within the block does not.
+    *alice.at.borrow_mut() = Some(away.clone());
+    ask(&["go"]);
+    *alice.at.borrow_mut() = Some((away.0.clone(), [50.9, 120.0, 50.1]));
+    platform.tick();
+    *alice.at.borrow_mut() = Some((away.0.clone(), [51.5, 120.0, 50.5]));
+    platform.run_ticks();
+    assert_eq!(alice.last_message(), "You moved. Teleport cancelled!");
+    assert_eq!(alice.at.borrow().as_ref().map(|at| at.1), Some([51.5, 120.0, 50.5]));
+
+    // Asking again replaces the first request.
+    ask(&["go"]);
+    assert_eq!(ask(&["go"]), "Previous command cancelled\nDo not move! Teleporting in 3 seconds");
+    platform.run_ticks();
+    assert_eq!(alice.at.borrow().clone(), Some(home.clone()));
+
+    // A player who leaves is forgotten.
+    *alice.at.borrow_mut() = Some(away.clone());
+    ask(&["go"]);
+    bb.player_left(&platform, &alice);
+    platform.run_ticks();
+    assert_eq!(alice.at.borrow().clone(), Some(away.clone()));
+
+    // Those with either bypass permission, which operators have, do not wait.
+    alice.grant("test.mod.bypasscooldowns");
+    assert!(!ask(&["go"]).contains("Do not move"));
+    platform.run_ticks();
+    assert_eq!(alice.at.borrow().clone(), Some(home));
+    alice.revoke("test.mod.bypasscooldowns");
+    *alice.at.borrow_mut() = Some(away);
+    alice.grant("test.mod.bypassdelays");
+    assert!(!ask(&["go"]).contains("Do not move"));
 }

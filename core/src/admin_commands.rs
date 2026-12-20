@@ -51,7 +51,16 @@ impl<G: GameMode> BentoBox<G> {
     /// sender is on.
     pub(crate) fn admin_max_homes<P: Platform, U: PlayerHandle>(&self, call: CommandCall<'_, P, U>) -> Result<(), Fail> {
         let (mut island, number) = match call.args {
-            [number] => (self.island_named_or_here(&CommandCall { platform: call.platform, user: call.user, line: call.line.clone(), args: &[] })?, number),
+            [number] => (
+                self.island_named_or_here(&CommandCall {
+                    platform: call.platform,
+                    user: call.user,
+                    line: call.line.clone(),
+                    args: &[],
+                    skips_cooldowns: call.skips_cooldowns,
+                })?,
+                number,
+            ),
             [name, number] => (self.island_of_named(name)?, number),
             _ => return Err(Fail::Usage),
         };

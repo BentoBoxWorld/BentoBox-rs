@@ -47,7 +47,25 @@ impl<G: GameMode> BentoBox<G> {
     }
 
     /// The island command, arriving at the named home. An unknown name gives the default.
+    /// Where the game mode has a teleport delay, a player who has an island stands still
+    /// for it first.
     pub fn go_home<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U, home: &str) {
+        if self.delays_teleports() && self.island_of(&player.id()).is_some() {
+            let (this, id, home) = (self.clone(), player.id(), home.to_string());
+            let go = move |platform: P| -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> {
+                Box::pin(async move {
+                    if let Some(player) = platform.player(&id) {
+                        this.go_home_now(&platform, &player, &home);
+                    }
+                })
+            };
+            self.delay_teleport(platform, player, Box::new(go));
+            return;
+        }
+        self.go_home_now(platform, player, home);
+    }
+
+    fn go_home_now<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U, home: &str) {
         if let Err(error) = self.start_go_or_create(platform, player, home, None) {
             self.tell(player, "bentobox-rs.errors.general", &[("error", &error)]);
         }
@@ -129,6 +147,9 @@ impl<G: GameMode> BentoBox<G> {
                     Ok(island) => {
                         if settings.deaths_reset_on_new_island {
                             self.change_player(&id, |record| record.deaths = 0);
+                        }
+                        if settings.reset_cooldown_on_create {
+                            self.set_cooldown(platform.now_ms(), "reset", &id.0, None, settings.reset_cooldown);
                         }
                         let first_ever = islands.is_first_ever(&island);
                         (island, true, first_ever)
