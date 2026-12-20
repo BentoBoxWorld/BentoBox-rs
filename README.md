@@ -108,7 +108,12 @@ roadmap for what is still to come.
   left out).
 - Phase requirements: permission and cooldown.
 - Phase finales: the boss that must be beaten before the next phase, with its health bar,
-  minions, drops and commands, and the heartbeat and bell that warn of it.
+  minions, drops and commands, and the heartbeat and bell that warn of it. The boss and its
+  minions do not change the island's blocks.
+- Mobs come out on top of the magic block, which stays and is not counted. They get the
+  room they need (`mobs-clear-blocks`), and water if they live in it
+  (`water-mob-protection`). Glow lichen, vines and the like get a block to grow on, and
+  filling a bucket from the magic block counts as breaking it.
 - Phase start and end commands, with Java's placeholders and `[SUDO]`.
 - Phase holograms and biomes, a welcome hologram on a new island, and warning sounds
   before hostile mobs appear.
@@ -239,6 +244,10 @@ roadmap for what is still to come.
     islands have a part in those worlds.
   - The Level addon counts those parts with `nether: true` and `end: true` in its
     config. What a part is made of when it is built does not count, as with a new island.
+  - With `nether-islands` or `end-islands` off, that world is an ordinary one with the
+    server's own terrain, which all players share. A portal there leads home.
+  - A nether with islands has a roof of bedrock, netherrack and glowstone, unless
+    `nether-roof` is false.
 - `reload` (admin) reads the game mode's config, the addons' configs, OneBlock's phase
   files, blueprints, panel templates and locale files again without a restart. A file
   with a mistake is reported and what was loaded stays in use. The world name, the
@@ -264,18 +273,17 @@ The [roadmap](ROADMAP.md) has the order things will be done in. In short:
   - What the server gives a plugin no way to read or set: what item frames hold,
     paintings' pictures, horses' looks and saddles, villager types and trades.
 - **Nether and End**
-  - A vanilla nether or end for a game mode without islands there, with the nether's
-    spawn protection; making a portal where a player arrives (`create-and-link-portals`,
+  - The spawn protection of a nether without islands; making a portal where a player arrives (`create-and-link-portals`,
     `make-nether-portals`, `make-end-portals`); block values of their own for a world
     in Level's `blockconfig.yml`.
 - **AcidIsland**: purified water (`acid.purified-water`); geyser offerings (items thrown
-  into a vent coming back as rewards); the nether roof; rain that does not burn in cold and dry biomes (it
+  into a vent coming back as rewards); rain that does not burn in cold and dry biomes (it
   burns in every biome);
   throwing a player who fell under the world back up; armour taking some of a mob's
   burn. The sea floor's shape is not Java's Perlin noise, and has no sulfur or cinnabar.
 - **Game modes**: CaveBlock, SkyGrid and Boxed.
-- **OneBlock**: MythicMobs bosses in finales; a finale boss can still change blocks
-  (creepers, withers); the bank and economy phase requirements.
+- **OneBlock**: MythicMobs bosses in finales; fires lit by a finale's fireballs, which the
+  server does not tell plugins about; the bank and economy phase requirements.
 - **Level**: the top ten by day, week and month; the detail, donation and value panels;
   donated blocks; chest contents; `admin level setvalue`.
 - **Warps**: the `PLACE_WARP` flag (team members may place signs).
@@ -505,7 +513,8 @@ cd bot-tests
   commands; player counts and the spawn island; a BSkyBlock island and its End; a reset
   refused by its cool down and a teleport that waits for the player to stand still; an
   AcidIsland island, its sea and the burn of its water; an inventory for each game; a challenge
-  that takes blocks and a mob; the
+  that takes blocks and a mob; magic blocks of every kind (plant, water, mob); the nether
+  roof and an ordinary nether; the
   admin blueprint commands: a box with a chest, a coloured sign, a torch, a nether portal
   and a named baby sheep copied and pasted, saved to a file, listed, loaded, made into an
   island through a bundle, and deleted.

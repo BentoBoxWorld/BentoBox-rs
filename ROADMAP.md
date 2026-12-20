@@ -70,7 +70,7 @@ Flags still to add, as the server's events allow:
 | 14 | **Island spawn and world spawn** | Done: a spawn island (`setspawn`), `spawn`. Left: protection settings of its own for the spawn, removing the spawn again. |
 | 15 | **More game modes** | Done: BSkyBlock, and several game modes in one plugin. AcidIsland: sea worlds with an ocean floor in all three dimensions, acid water and acid rain for players (delay, effects, armour, boats, potions, permissions, operators), acid for mobs and dropped items, Java's blueprints, bundles and locales, the default biomes (sulfur caves in the overworld) and sulfur vents. Level's underwater multiplier from the sea height. AcidIsland left: purified water, geyser offerings, the nether roof, rain and snow by biome, the bounce from under the world, mobs' armour. Next: CaveBlock, SkyGrid, Boxed. |
 | 16 | **More addons** | Border, Limits, Biomes, Magic Cobblestone Generator, Bank, Likes, Visit, Island Fly, Upgrades, Control Panel, Inventory Switcher, Greenhouses, Check Me Out. In the order server owners ask for them. |
-| 17 | **OneBlock leftovers** | `setchest`, the phase order editor, level, bank and economy requirements (after items 2 and the Bank addon), finale bosses that cannot break blocks. |
+| 17 | **OneBlock leftovers** | `setchest`, the phase order editor, level, bank and economy requirements (after items 2 and the Bank addon). Done: finale bosses that cannot break blocks, mobs that leave the magic block in place, plants, buckets. |
 
 ## Tier 4: to discuss before doing
 
