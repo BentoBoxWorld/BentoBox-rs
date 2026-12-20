@@ -1489,17 +1489,17 @@ async fn console_says(bot: &Bot, command: &str) -> String {
 
 async fn visitors_potions_touch_nobody_else() {
     let owner = island("Paula").await;
-    let visitor = Bot::join("Vince").await;
+    let visitor = Bot::join("Vinny").await;
     console("gamemode creative Paula");
     // Room to stand apart: a click goes to whoever the bot stands in.
     console("execute at Paula run fill ~-3 ~-1 ~-3 ~3 ~-1 ~3 minecraft:stone keep");
-    console("execute at Paula run tp Vince ~2 ~ ~");
+    console("execute at Paula run tp Vinny ~2 ~ ~");
     visitor.pause(2000).await;
     console("execute at Paula run summon minecraft:cow ~1 ~ ~1 {NoAI:1b}");
     visitor.pause(1500).await;
     let cow = "execute as Paula at Paula run data get entity @e[type=minecraft:cow,limit=1,sort=nearest] active_effects";
     let poisoned = async |of: &str| console_says(&visitor, of).await.contains("poison");
-    let visitors = "data get entity Vince active_effects";
+    let visitors = "data get entity Vinny active_effects";
     for kind in ["splash", "lingering"] {
         visitor.give(&format!("minecraft:{kind}_potion[potion_contents={{potion:\"minecraft:long_poison\"}}]"), 1).await;
         visitor.forget();
@@ -1512,15 +1512,15 @@ async fn visitors_potions_touch_nobody_else() {
             // Out from under it, as its cloud lies flat where it breaks, and then in.
             tokio::join!(visitor.shoot_at(up), async {
                 visitor.pause(700).await;
-                console("execute at Paula run tp Vince ~-3 ~ ~");
+                console("execute at Paula run tp Vinny ~-3 ~ ~");
             });
-            console("execute at Paula run tp Vince ~2 ~ ~");
+            console("execute at Paula run tp Vinny ~2 ~ ~");
         }
         visitor.expect_action_bar("disabled").await;
         visitor.pause(2500).await;
         assert!(poisoned(visitors).await, "the {kind} potion does reach who threw it");
         assert!(!poisoned(cow).await, "the visitor's {kind} potion leaves the cow alone");
-        console("effect clear Vince");
+        console("effect clear Vinny");
         // The cloud is gone after thirty seconds.
         visitor.pause(if kind == "lingering" { 32_000 } else { 500 }).await;
     }
