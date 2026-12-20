@@ -147,6 +147,19 @@ impl SeaGenerator {
 }
 
 impl ChunkGenerator for SeaGenerator {
+    async fn generate_biomes(&self, chunk: pumpkin_plugin_api::host::world::ChunkBuffer) {
+        // One biome for the whole world. A name this server does not know leaves the
+        // overworld a warm ocean, as in Java.
+        let fallback = match self.environment {
+            bentobox_core::Environment::Normal => "minecraft:warm_ocean",
+            bentobox_core::Environment::Nether => "minecraft:nether_wastes",
+            bentobox_core::Environment::TheEnd => "minecraft:the_end",
+        };
+        if let Some(biome) = biomes::biome(&self.sea.biome).or_else(|| biomes::biome(fallback)) {
+            chunk.fill_biome(biome);
+        }
+    }
+
     async fn generate_noise(&self, chunk: pumpkin_plugin_api::host::world::ChunkBuffer) {
         use bentobox_core::sea::{FLOOR_TOP_DEPTH, floor_blocks, floor_surface, floor_top};
         let (bottom, top) = (chunk.min_y(), self.sea.height);
@@ -185,6 +198,18 @@ impl ChunkGenerator for SeaGenerator {
                 if overworld && let Some(block) = state(floor_surface(wx, wz)) {
                     chunk.set_block(x, floor, z, block);
                 }
+            }
+        }
+    }
+
+    async fn generate_features(&self, chunk: pumpkin_plugin_api::host::world::ChunkBuffer) {
+        // Sulfur vents, where the sea has them. They lie within their chunk.
+        let (start_x, start_z) = (chunk.x() << 4, chunk.z() << 4);
+        for (pos, block) in bentobox_core::vents::vent_blocks(chunk.x(), chunk.z(), &self.sea) {
+            let spec = bentobox_core::BlockSpec::parse(block);
+            let properties: Vec<(String, String)> = spec.properties.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
+            if let Some(state) = resolve_block_state(&spec.name, &properties) {
+                chunk.set_block((pos.x - start_x) as u8, pos.y, (pos.z - start_z) as u8, state);
             }
         }
     }

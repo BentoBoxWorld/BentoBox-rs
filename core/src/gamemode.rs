@@ -116,6 +116,14 @@ pub struct WorldSettings {
     pub nether_water_block: String,
     pub end_sea_height: i32,
     pub end_water_block: String,
+    /// The default biome for the sea in the overworld, nether, and end.
+    /// Falls back to warm_ocean (overworld), nether_wastes (nether), or the_end (end)
+    /// if unknown or unset.
+    pub default_biome: String,
+    pub default_nether_biome: String,
+    pub default_end_biome: String,
+    /// Percentage chance (0-100) that a chunk in the overworld sea will have a sulfur vent.
+    pub sulfur_vent_chance: u32,
 }
 
 /// The sea of one of a game mode's worlds.
@@ -126,6 +134,10 @@ pub struct Sea {
     /// The block it is made of, e.g. `minecraft:water`.
     pub block: String,
     pub floor: bool,
+    /// The biome of the sea, e.g. `minecraft:sulfur_caves`.
+    pub biome: String,
+    /// Percentage chance (0-100) that a chunk has a sulfur vent (overworld only).
+    pub vent_chance: u32,
 }
 
 impl Default for WorldSettings {
@@ -183,6 +195,10 @@ impl Default for WorldSettings {
             nether_water_block: "minecraft:water".into(),
             end_sea_height: 0,
             end_water_block: "minecraft:water".into(),
+            default_biome: "minecraft:warm_ocean".into(),
+            default_nether_biome: "minecraft:nether_wastes".into(),
+            default_end_biome: "minecraft:the_end".into(),
+            sulfur_vent_chance: 0,
         }
     }
 }
@@ -216,13 +232,14 @@ impl WorldSettings {
     /// The sea of the game mode's world of a kind, if it has one. A block may be named as
     /// Java BentoBox's configs name it (`WATER`).
     pub fn sea(&self, environment: Environment) -> Option<Sea> {
-        let (height, block) = match environment {
-            Environment::Normal => (self.sea_height, &self.water_block),
-            Environment::Nether => (self.nether_sea_height, &self.nether_water_block),
-            Environment::TheEnd => (self.end_sea_height, &self.end_water_block),
+        let (height, block, biome, vent_chance) = match environment {
+            Environment::Normal => (self.sea_height, &self.water_block, &self.default_biome, self.sulfur_vent_chance),
+            Environment::Nether => (self.nether_sea_height, &self.nether_water_block, &self.default_nether_biome, 0),
+            Environment::TheEnd => (self.end_sea_height, &self.end_water_block, &self.default_end_biome, 0),
         };
         let block = if block.contains(':') { block.to_lowercase() } else { format!("minecraft:{}", block.to_lowercase()) };
-        (height > 0).then_some(Sea { height, block, floor: self.ocean_floor })
+        let biome = if biome.contains(':') { biome.to_lowercase() } else { format!("minecraft:{}", biome.to_lowercase()) };
+        (height > 0).then_some(Sea { height, block, floor: self.ocean_floor, biome, vent_chance })
     }
 
     /// True if `world` is the game world or its nether or end.

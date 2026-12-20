@@ -101,8 +101,14 @@ fn the_world_is_a_sea_with_javas_commands() {
     assert_eq!((settings.friendly_name.as_str(), settings.world_name.as_str()), ("AcidIsland", WORLD));
     assert_eq!((settings.distance_between_islands, settings.protection_range, settings.island_height), (64, 50, 60));
     assert_eq!((settings.player_command_aliases.as_slice(), settings.admin_command_aliases.as_slice()), (&["ai".to_string()][..], &["acid".to_string()][..]));
-    assert_eq!(settings.sea(Environment::Normal), Some(Sea { height: 64, block: "minecraft:water".into(), floor: true }));
-    assert_eq!(settings.sea(Environment::Nether), Some(Sea { height: 54, block: "minecraft:water".into(), floor: true }));
+    assert_eq!(
+        settings.sea(Environment::Normal),
+        Some(Sea { height: 64, block: "minecraft:water".into(), floor: true, biome: "minecraft:sulfur_caves".into(), vent_chance: 10 })
+    );
+    assert_eq!(
+        settings.sea(Environment::Nether),
+        Some(Sea { height: 54, block: "minecraft:water".into(), floor: true, biome: "minecraft:nether_wastes".into(), vent_chance: 0 })
+    );
     assert_eq!(settings.sea(Environment::TheEnd).map(|sea| sea.height), Some(54));
     assert_eq!((settings.world_for(Environment::Nether).as_deref(), settings.world_for(Environment::TheEnd).as_deref()), (Some(NETHER), Some(END)));
     assert!(game.bentobox.extra_permissions().iter().any(|(node, ..)| *node == "mod.noburn"));

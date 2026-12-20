@@ -39,6 +39,7 @@ pub mod storage;
 pub mod templates;
 pub mod text;
 pub mod types;
+pub mod vents;
 pub mod world_flags;
 
 #[cfg(any(test, feature = "testing"))]
