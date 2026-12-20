@@ -1019,9 +1019,15 @@ async fn magic_blocks_of_every_kind() {
     bot.command_says("ob count", "15503").await;
 
     // A mob leaves the magic block, is not counted, and breaks what it would be stuck in.
+    // From one block lower, where the glass is not in the way: the bot's aim can slip to it.
+    for (dy, block) in [(-1, "bedrock"), (0, "air")] {
+        console(&format!("execute at Magda run setblock {} {} {} minecraft:{block}", stand.x, stand.y + dy, stand.z));
+    }
     console(&format!("execute at Magda run setblock {} {} {} minecraft:glass", magic.x, magic.y + 1, magic.z));
     bot.pause(500).await;
+    let began = std::time::Instant::now();
     bot.mine(magic).await;
+    println!("  mined it in {:?} from {:?}", began.elapsed(), bot.position());
     bot.pause(1000).await;
     for waited in 1..=5 {
         if !bot.mobs("Cow").is_empty() {
