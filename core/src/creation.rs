@@ -185,22 +185,30 @@ impl<G: GameMode> BentoBox<G> {
     /// Sends a player to an island in one of its worlds. Its part in the nether or the end
     /// is built the first time anyone goes there.
     pub fn travel<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U, island: Island, environment: Environment, home: &str) {
+        self.travel_to(platform, player, island, environment, home, environment == Environment::Normal);
+    }
+
+    /// Takes a player to where an island starts in one of its worlds, and says nothing.
+    pub(crate) fn take_to_start<P: Platform, U: PlayerHandle>(self: &Arc<Self>, platform: &P, player: &U, island: Island, environment: Environment) {
+        self.travel_to(platform, player, island, environment, "", false);
+    }
+
+    fn travel_to<P: Platform, U: PlayerHandle>(
+        self: &Arc<Self>,
+        platform: &P,
+        player: &U,
+        island: Island,
+        environment: Environment,
+        home: &str,
+        to_a_home: bool,
+    ) {
         let id = player.id();
         let settings = self.game_mode.settings();
         let Some(world) = settings.world_for(environment).and_then(|name| platform.world(&name)) else {
             self.tell(player, "bentobox-rs.errors.no-world", &[("gamemode", &settings.friendly_name)]);
             return;
         };
-        let arrival = Arrival {
-            island,
-            is_new: false,
-            first_ever: false,
-            player: id.clone(),
-            home: home.to_string(),
-            environment,
-            to_a_home: environment == Environment::Normal,
-            tries: 0,
-        };
+        let arrival = Arrival { island, is_new: false, first_ever: false, player: id.clone(), home: home.to_string(), environment, to_a_home, tries: 0 };
         // There must be something to stand on there.
         if environment != Environment::Normal
             && !arrival.island.built_in.iter().any(|built| built == environment.id())

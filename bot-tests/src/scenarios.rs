@@ -46,6 +46,7 @@ scenarios!(
     magic_blocks_of_every_kind,
     a_nether_without_islands_and_one_with_a_roof,
     flags_guard_things_fire_and_blasts,
+    visitors_come_and_go_unharmed,
 );
 
 /// A new island for the bot, standing on it.
@@ -1159,4 +1160,76 @@ async fn flags_guard_things_fire_and_blasts() {
     assert_eq!((owner.block_at(glass), owner.block_at(magic)), ("Air".into(), "GrassBlock".into()), "creeper damage is on");
     console("gamemode survival Percy");
     owner.leave();
+}
+
+async fn visitors_come_and_go_unharmed() {
+    let owner = island("Odette").await;
+    let magic = owner.block_below();
+    // A floor to the island's edge, which is 50 blocks from the middle, and beyond.
+    let (edge, high) = (magic.x + 50, magic.y + 1);
+    let floor = format!("fill {} {} {} {} {} {} minecraft:bedrock", edge - 4, magic.y, magic.z - 1, edge + 4, magic.y, magic.z + 1);
+    let visitor = Bot::join("Vasco").await;
+    let put = |x: i32, y: i32| console(&format!("execute at Odette run tp Vasco {} {y} {}", mid(x), mid(magic.z)));
+
+    // Told of arriving and leaving.
+    visitor.forget();
+    put(magic.x, high);
+    visitor.expect_chat("Now entering Odette's island").await;
+    console(&format!("execute at Odette run {floor}"));
+    put(edge + 2, high);
+    visitor.expect_chat("Now leaving Odette's island").await;
+
+    // Neither falls nor the void hurt a visitor.
+    put(magic.x, high + 20);
+    visitor.pause(4000).await;
+    assert_eq!((visitor.health(), visitor.deaths()), (20.0, 0), "a fall does not hurt a visitor");
+    console(&format!("execute at Odette run tp Vasco {} -70 {}", mid(magic.x + 5), mid(magic.z)));
+    visitor.pause(8000).await;
+    assert_eq!(visitor.deaths(), 0, "nor does the void");
+    assert!(visitor.position().y > 100.0, "they are brought back: {:?}", visitor.position());
+
+    assert!(!visitor.heard("to your island"), "it is not theirs");
+
+    // A visitor who dies all the same keeps what they had.
+    visitor.give("diamond", 5).await;
+    console("experience set Vasco 7 levels");
+    visitor.pause(500).await;
+    console("kill Vasco");
+    visitor.pause(8000).await;
+    assert!(visitor.deaths() > 0, "they died");
+    assert!(owner.mobs("Item").is_empty(), "nothing was dropped");
+    // They have no island, so they are at the server's spawn, where there is ground. What
+    // they had belongs to the game, and is there when they are back.
+    let stands = visitor.position();
+    visitor.pause(1500).await;
+    assert!((visitor.position().y - stands.y).abs() < 0.1, "they stand somewhere: {stands:?}, {:?}", visitor.position());
+    assert_eq!(visitor.count_of("Diamond"), 0, "the spawn is another world");
+    put(magic.x, high);
+    visitor.pause(2500).await;
+    assert_eq!(visitor.count_of("Diamond"), 5, "the visitor still has the diamonds");
+
+    // Monsters near the owner's home are thrown back when they come home.
+    console(&format!("execute at Odette run fill {} {} {} {} {} {} minecraft:bedrock", magic.x + 1, magic.y, magic.z - 2, magic.x + 20, magic.y, magic.z + 2));
+    console(&format!("execute at Odette run tp Odette {} {high} {}", mid(magic.x + 18), mid(magic.z)));
+    owner.pause(1500).await;
+    console(&format!("execute at Odette run summon minecraft:husk {} {high} {}", mid(magic.x + 2), mid(magic.z)));
+    owner.pause(500).await;
+    owner.command("ob");
+    owner.pause(1200).await;
+    // The server knows where the husk is; the bot does not see it fly.
+    console("execute at Odette unless entity @e[type=minecraft:husk,distance=..5] run say the husk was thrown back");
+    owner.expect_chat("the husk was thrown back").await;
+
+    // A locked island is closed at its edge.
+    console(&format!("execute at Odette run {floor}"));
+    put(edge + 2, high);
+    visitor.pause(1500).await;
+    owner.command("ob lock");
+    owner.expect_chat("locked").await;
+    visitor.forget();
+    visitor.walk_to(BlockPos::new(edge - 3, high, magic.z), 3000).await;
+    visitor.expect_chat("This island is locked").await;
+    assert!(visitor.position().x >= f64::from(edge), "the visitor is kept out: {:?}", visitor.position());
+    owner.leave();
+    visitor.leave();
 }

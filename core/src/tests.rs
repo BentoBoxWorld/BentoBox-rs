@@ -1378,6 +1378,16 @@ fn visitors_keep_what_they_carry_if_the_world_says_so() {
 }
 
 #[test]
+fn whoever_has_no_island_does_not_stay_where_there_is_nothing() {
+    let (bb, platform, alice, _, _) = two_islands();
+    let carol = platform.join("carol");
+    let (on, off) = ([3.5, 120.0, 0.5], [5000.5, 70.0, 0.5]);
+    assert!(bb.respawned_nowhere("test_world", off, &carol.id()));
+    assert!(!bb.respawned_nowhere("test_world", on, &carol.id()), "on an island");
+    assert!(!bb.respawned_nowhere("test_world", off, &alice.id()) && !bb.respawned_nowhere("world", off, &carol.id()));
+}
+
+#[test]
 fn a_locked_island_is_closed_at_its_edge() {
     let (bb, _, alice, bob, _) = two_islands();
     let island = bb.islands.lock().unwrap().island_of("Test", &alice.id()).unwrap().clone();

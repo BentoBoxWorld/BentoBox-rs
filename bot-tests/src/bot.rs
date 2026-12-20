@@ -451,6 +451,15 @@ impl Bot {
         pause(500).await;
     }
 
+    /// Walks straight towards a block for a time.
+    pub async fn walk_to(&self, pos: BlockPos, ms: u64) {
+        self.look_at(Vec3::new(f64::from(pos.x) + 0.5, f64::from(pos.y) + 1.6, f64::from(pos.z) + 0.5)).await;
+        self.client.walk(azalea::WalkDirection::Forward);
+        pause(ms).await;
+        self.client.walk(azalea::WalkDirection::None);
+        pause(300).await;
+    }
+
     /// Opens the container block there, as a right click does, and says what is in it.
     pub async fn container_at(&self, pos: BlockPos) -> Vec<Item> {
         // More than one try: a busy server can be slow to open it, or close it again

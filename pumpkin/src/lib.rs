@@ -2305,6 +2305,9 @@ fn arrive_soon<G: GameMode>(bentobox: &Arc<BentoBox<G>>, id: PlayerId, ticks: u6
             return;
         }
         let near = |from: [f64; 3]| (0..3).map(|n| (at[n] - from[n]).powi(2)).sum::<f64>() < bentobox.game_mode.settings().clear_radius.powi(2);
+        if from.is_none() && bentobox.respawned_nowhere(&world_name, at, &id) {
+            return bentobox.send_away(&platform, &player).await;
+        }
         if from.is_some_and(|(world, from)| world == world_name && near(from)) {
             return;
         }

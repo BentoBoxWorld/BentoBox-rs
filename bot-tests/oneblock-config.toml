@@ -10,3 +10,6 @@ ITEM_PICKUP = 500
 
 [world.default-island-settings]
 TNT_DAMAGE = false
+
+[world.flags]
+VISITOR_KEEP_INVENTORY = true

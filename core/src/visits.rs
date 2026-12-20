@@ -99,6 +99,13 @@ impl<G: GameMode> BentoBox<G> {
         self.tell(player, &key(&format!("{what}{yours}")), &[("name", &name)]);
     }
 
+    /// True if a player with no island to respawn on is off every island in one of the game
+    /// mode's worlds, where there may be nothing to stand on. The server lets whoever dies
+    /// there respawn at the ordinary spawn's place, but in that world.
+    pub fn respawned_nowhere(&self, world: &str, at: [f64; 3], player: &PlayerId) -> bool {
+        self.game_mode.settings().has_world(world) && self.island_of(player).is_none() && self.protected_island_at(world, block_at(at)).is_none()
+    }
+
     /// Forgets where a player was, when they log off.
     pub(crate) fn stop_visiting(&self, player: &PlayerId) {
         self.visiting.lock().unwrap().remove(player);

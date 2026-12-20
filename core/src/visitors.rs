@@ -132,15 +132,15 @@ impl<G: GameMode> BentoBox<G> {
             return true;
         }
         let world = player.world();
-        let environment = self.game_mode.settings().environment_of(&world);
-        let island = self.island_at(&world, block_at(player.position()));
-        match island.or_else(|| self.island_of(&player.id())).zip(environment) {
-            Some((island, environment)) => {
-                self.travel(platform, player, island, environment, "");
-                true
-            }
-            None => false,
+        let Some(environment) = self.game_mode.settings().environment_of(&world) else { return false };
+        if let Some(island) = self.island_at(&world, block_at(player.position())) {
+            self.take_to_start(platform, player, island, environment);
+        } else if let Some(island) = self.island_of(&player.id()) {
+            self.travel(platform, player, island, environment, "");
+        } else {
+            return false;
         }
+        true
     }
 
     // ----- the panel -------------------------------------------------------------------
