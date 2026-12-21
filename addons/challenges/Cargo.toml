@@ -11,9 +11,12 @@ bentobox-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
-include_dir.workspace = true
+bentobox-embed.workspace = true
 
 [dev-dependencies]
 bentobox-core = { workspace = true, features = ["testing"] }
 bentobox-oneblock.workspace = true
 bentobox-level.workspace = true
+
+[build-dependencies]
+bentobox-embed.workspace = true

@@ -39,11 +39,11 @@ jobs:
           - name: bentobox
             features: ""
           - name: bentobox-oneblock
-            features: "--no-default-features --features oneblock"
+            features: "--no-default-features --features oneblock,level,warps,challenges,invswitcher"
           - name: bentobox-bskyblock
-            features: "--no-default-features --features bskyblock"
+            features: "--no-default-features --features bskyblock,level,warps,challenges,invswitcher"
           - name: bentobox-acidisland
-            features: "--no-default-features --features acidisland"
+            features: "--no-default-features --features acidisland,level,warps,challenges,invswitcher"
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Install Rust (from rust-toolchain.toml)
