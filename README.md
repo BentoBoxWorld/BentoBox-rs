@@ -5,8 +5,8 @@
 BentoBox turns a
 [Pumpkin](https://pumpkinmc.org) Minecraft server into a skyblock server: players type one
 command, get an island, and build it up alone or with friends while the plugin keeps it
-safe from everyone else. One plugin file holds three games and four add-ons, and you can
-run them all at once.
+safe from everyone else. There are three games, each with four add-ons, and one plugin file
+can run them all at once.
 
 BentoBox is the world's leading island-game plugin with millions of downloads and thousands of servers. It is supported by contributors, open source, and maintained by tastybento.
 
@@ -49,9 +49,14 @@ version that build supports (26.4.1 at the time of writing).
    allow_flight = true
    ```
 
-3. Download `bentobox.wasm` from the
-   [releases page](https://github.com/BentoBoxWorld/BentoBox-rs/releases) and put it in the
-   server's `plugins` folder.
+3. From the [releases page](https://github.com/BentoBoxWorld/BentoBox-rs/releases), download
+   one file and put it in the server's `plugins` folder:
+   - `bentobox-oneblock.wasm`, `bentobox-bskyblock.wasm` or `bentobox-acidisland.wasm` for
+     one game with all four add-ons. These are also on Pumpkin's plugin marketplace.
+   - `bentobox.wasm` for all three games on one server.
+
+   Use only one file. Pumpkin loads just one of them, and they keep their data in the same
+   place, so you can change to another later and keep your islands.
 4. Start the server. When it asks, allow the plugin to write to its data folder.
 5. Join and type `/ob`, `/island` or `/ai`.
 

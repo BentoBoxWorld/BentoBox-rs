@@ -24,7 +24,7 @@ const ACTIVE: &str = "<green>";
 const REFUSED: &str = "<red>";
 
 static CONFIG: &str = include_str!("../resources/config.yml");
-static LOCALES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales");
+static LOCALES: bentobox_embed::Folder = bentobox_embed::embed!("locales");
 
 /// The settings in `config.yml` that this port uses.
 #[derive(Clone, Debug, PartialEq)]

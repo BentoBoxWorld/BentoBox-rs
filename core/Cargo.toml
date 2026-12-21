@@ -13,9 +13,12 @@ toml.workspace = true
 toml_edit.workspace = true
 bentobox-config-derive.workspace = true
 serde_yaml_ng.workspace = true
-include_dir.workspace = true
+bentobox-embed.workspace = true
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 
 [features]
 # Fakes for testing game modes without a server (bentobox_core::testing).
 testing = []
+
+[build-dependencies]
+bentobox-embed.workspace = true

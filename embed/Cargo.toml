@@ -1,0 +1,10 @@
+[package]
+name = "bentobox-embed"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Folders of files built into BentoBox-rs, compressed"
+
+[dependencies]
+miniz_oxide = "0.8"

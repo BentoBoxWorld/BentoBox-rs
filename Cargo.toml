@@ -1,11 +1,11 @@
 # BentoBox-rs workspace. Build the plugin with ./build.sh; test with `cargo test`.
 [workspace]
 resolver = "3"
-members = ["core", "config-derive", "pumpkin", "gamemodes/oneblock", "gamemodes/bskyblock", "gamemodes/acidisland", "addons/level", "addons/warps", "addons/challenges", "addons/invswitcher", "plugin"]
-default-members = ["core", "gamemodes/oneblock", "gamemodes/bskyblock", "gamemodes/acidisland", "addons/level", "addons/warps", "addons/challenges", "addons/invswitcher"]
+members = ["embed", "core", "config-derive", "pumpkin", "gamemodes/oneblock", "gamemodes/bskyblock", "gamemodes/acidisland", "addons/level", "addons/warps", "addons/challenges", "addons/invswitcher", "plugin"]
+default-members = ["embed", "core", "gamemodes/oneblock", "gamemodes/bskyblock", "gamemodes/acidisland", "addons/level", "addons/warps", "addons/challenges", "addons/invswitcher"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 authors = ["tastybento"]
 license = "EPL-2.0"
@@ -26,7 +26,11 @@ serde_json = "1"
 toml = "0.8"
 toml_edit = "0.22"
 serde_yaml_ng = "0.10"
-include_dir = "0.7"
+bentobox-embed = { path = "embed" }
 
 [profile.release]
 lto = true
+# Pumpkin's marketplace takes plugins of up to 5 MB.
+opt-level = "s"
+codegen-units = 1
+strip = true

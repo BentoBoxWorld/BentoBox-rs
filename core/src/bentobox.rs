@@ -89,7 +89,7 @@ pub struct BentoBox<G: GameMode> {
 }
 
 /// Java BentoBox's locale files, unchanged.
-static CORE_LOCALES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales");
+static CORE_LOCALES: bentobox_embed::Folder = bentobox_embed::embed!("locales");
 /// The framework's panel templates, from Java BentoBox.
 static CORE_PANELS: [(&str, &str); 3] = [
     ("settings_panel", include_str!("../panels/settings_panel.yml")),
@@ -97,7 +97,7 @@ static CORE_PANELS: [(&str, &str); 3] = [
     ("island_creation_panel", include_str!("../panels/island_creation_panel.yml")),
 ];
 /// Messages only BentoBox-rs has.
-static CORE_LOCALES_RS: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales-rs");
+static CORE_LOCALES_RS: bentobox_embed::Folder = bentobox_embed::embed!("locales-rs");
 
 impl<G: GameMode> BentoBox<G> {
     /// Loads saved islands and the game mode.

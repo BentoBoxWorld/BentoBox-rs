@@ -276,12 +276,12 @@ pub struct OneBlockWith<A: AddonSet> {
 }
 
 /// Java AOneBlock's locale files.
-static LOCALES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales");
+static LOCALES: bentobox_embed::Folder = bentobox_embed::embed!("locales");
 
 /// The phase files shipped with the plugin, copied to the data folder on first run.
-static RESOURCES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/resources");
+static RESOURCES: bentobox_embed::Folder = bentobox_embed::embed!("resources");
 
-fn write_resources(dir: &include_dir::Dir<'_>, to: &Path) -> std::io::Result<()> {
+fn write_resources(dir: &'static bentobox_embed::Folder, to: &Path) -> std::io::Result<()> {
     for file in dir.files() {
         let path = to.join(file.path());
         if let Some(parent) = path.parent() {
@@ -289,7 +289,7 @@ fn write_resources(dir: &include_dir::Dir<'_>, to: &Path) -> std::io::Result<()>
         }
         std::fs::write(path, file.contents())?;
     }
-    dir.dirs().try_for_each(|sub| write_resources(sub, to))
+    Ok(())
 }
 
 /// One step of the splitmix64 random number generator.

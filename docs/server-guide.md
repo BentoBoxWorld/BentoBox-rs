@@ -41,8 +41,10 @@ To let the plugin write its files without being asked at the console, add this t
 allowed_permissions = ["fs.write.data"]
 ```
 
-Each release also has files with one game and no add-ons, such as
-`bentobox-oneblock.wasm`. Install only one of the files.
+Each release has a file for each game with all four add-ons, such as
+`bentobox-oneblock.wasm`, and `bentobox.wasm` with all three games. Install only one of the
+files: Pumpkin loads just one, as they all have the same name, and they keep their data in
+the same place.
 
 Messages use [MiniMessage](https://docs.papermc.io/adventure/minimessage/format/), and the
 older `&` colour codes work too. Players see the language their game is set to, or English.

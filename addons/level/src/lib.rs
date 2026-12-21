@@ -47,7 +47,7 @@ const LINE_BREAK: &str = "==================================";
 
 static CONFIG: &str = include_str!("../resources/config.yml");
 static BLOCK_CONFIG: &str = include_str!("../resources/blockconfig.yml");
-static LOCALES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales");
+static LOCALES: bentobox_embed::Folder = bentobox_embed::embed!("locales");
 
 /// The settings in `config.yml` that this port uses.
 #[derive(Clone, Debug, PartialEq)]

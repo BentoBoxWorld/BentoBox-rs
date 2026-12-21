@@ -68,8 +68,8 @@ impl Default for Config {
     }
 }
 
-static LOCALES: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/locales");
-static BLUEPRINTS: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/blueprints");
+static LOCALES: bentobox_embed::Folder = bentobox_embed::embed!("locales");
+static BLUEPRINTS: bentobox_embed::Folder = bentobox_embed::embed!("blueprints");
 
 /// The game mode, with no addons.
 pub type AcidIsland = AcidIslandWith<()>;
