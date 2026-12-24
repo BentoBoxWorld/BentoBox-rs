@@ -975,7 +975,8 @@ impl Addon for Challenges {
             Root::Admin => vec![CommandSpec::addon("challenges", "admin.challenges", false, "Challenges:admin", "challenges.commands.admin.main").with(vec![
                     CommandSpec::addon("complete", "admin.challenges", false, "Challenges:admin-complete", "challenges.commands.admin.complete")
                         .completing(players),
-                    CommandSpec::addon("reset", "admin.challenges", false, "Challenges:admin-reset", "challenges.commands.admin.reset").completing(players),
+                    CommandSpec::addon("reset", "admin.challenges", false, "Challenges:admin-reset", "challenges.commands.admin.reset")
+.completing(&[Completes::PlayersOrAll, Completes::GameMode]),
                     CommandSpec::addon("show", "admin.challenges", false, "Challenges:admin-show", "challenges.commands.admin.show"),
                     CommandSpec::addon("reload", "admin.challenges", false, "Challenges:admin-reload", "challenges.commands.admin.reload"),
                 ])],
@@ -1045,6 +1046,18 @@ impl Addon for Challenges {
                 }
                 Ok(())
             }
+            // "all" could be somebody's name, so it means everyone only if there is no such player.
+            ("admin-reset", [player, challenge]) if *player == "*" || (player.eq_ignore_ascii_case("all") && bentobox.id_of(player).is_err()) => {
+                let challenge = definitions.challenge(challenge).ok_or_else(|| Fail::key("challenges.errors.unknown-challenge", &[]))?;
+                let name = ("name", challenge.friendly_name.as_str());
+                // The console is not asked, so that scripts can use this.
+                if call.user.is_player() {
+                    bentobox.ask_confirmation_with(call, Some("challenges.messages.reset-everyone-confirm"), &[name])?;
+                }
+                let count = self.mark_undone_for_everyone(challenge);
+                tell("messages.reset-everyone", &[name, ("number", &count.to_string())]);
+                Ok(())
+            }
             ("admin-reset", [player, challenge]) => {
                 let id = player_named(player)?;
                 if challenge.eq_ignore_ascii_case("all") {
@@ -1067,7 +1080,7 @@ impl Addon for Challenges {
             }
             ("admin-reload", []) => {
                 let definitions =
-                    Self::read_definitions(&self.files).map_err(|(name, e)| Fail::key("challenges.errors.no-load", &[("file", &name), ("message", &e)]))?;
+                    Self::read_definitions(&self.files).map_err(|(name, e)| Fail::key("challenges.errors.no-load", &[("file", &name), ("description", &e)]))?;
                 for warning in &definitions.warnings {
                     call.platform.log(false, &format!("Challenges: {warning}"));
                 }
@@ -1490,7 +1503,7 @@ mod tests {
         assert_eq!(ids(&bentobox), ["added"]);
         std::fs::write(dir.join("challenges/oneblock.json"), "{").unwrap();
         let heard = run(&bentobox, &platform, &admin, Root::Admin, &["challenges", "reload"]);
-        assert!(heard.contains("Could not load oneblock.json"), "{heard}");
+        assert!(heard.contains("Could not load oneblock.json. Error: ") && !heard.contains("[description]"), "{heard}");
         assert_eq!(ids(&bentobox), ["added"], "what was there stays");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1783,6 +1796,39 @@ mod tests {
         run(&bentobox, &platform, &alice, Root::Player, &["reset"]);
         run(&bentobox, &platform, &alice, Root::Player, &["reset"]);
         assert_eq!(challenges.progress_of(&bentobox, &alice.id()).times("cobblegenerator"), 0);
+    }
+
+    #[test]
+    fn admins_reset_a_challenge_for_everyone() {
+        let (bentobox, platform, alice, _island) = loaded("everyone");
+        let challenges = bentobox.addon::<Challenges>().unwrap();
+        let admin = platform.join_admin("admin");
+        let definitions = challenges.definitions();
+        // One of them is not online, and has no island.
+        let players = [alice.id(), PlayerId("00000000-0000-0000-0000-0000000000aa".into())];
+        for player in &players {
+            for id in ["cobblegenerator", "cobblecollector"] {
+                assert!(challenges.mark_complete(&bentobox, player, definitions.challenge(id).unwrap(), 5));
+            }
+        }
+        let offered = |index, typed| bentobox.tab_complete(&platform, &admin, Root::Admin, &["challenges", "reset"], index, typed);
+        assert_eq!(offered(0, ""), ["*", "admin", "alice"]);
+        assert_eq!(offered(1, "cobbleg"), ["cobblegenerator"]);
+        let reset = |who: &str, id: &str| run(&bentobox, &platform, &admin, Root::Admin, &["challenges", "reset", who, id]);
+        assert!(reset("*", "nothing").contains("Unknown challenge"));
+        let heard = reset("*", "cobblegenerator");
+        assert!(heard.contains("This resets the challenge  Cobble Stone Generator for every player"), "{heard}");
+        assert!(players.iter().all(|p| challenges.progress_of(&bentobox, p).is_done("cobblegenerator")), "it asks first");
+        let heard = reset("*", "cobblegenerator");
+        assert!(heard.contains("for everyone who completed it (2)!"), "{heard}");
+        for player in &players {
+            let progress = challenges.progress_of(&bentobox, player);
+            assert!(!progress.is_done("cobblegenerator") && !progress.challenges_timestamp.contains_key("cobblegenerator"));
+            assert!(progress.is_done("cobblecollector"), "the others stay");
+        }
+        // "all" is everyone too, unless a player is called that.
+        assert!(reset("all", "cobblecollector").contains("for every player"));
+        assert!(reset("all", "cobblecollector").contains("completed it (2)!"));
     }
 
     /// Clicks the item of that name on the panel a player has open, and returns the panel

@@ -1224,9 +1224,7 @@ fn every_shipped_language_loads_and_players_hear_their_own() {
     assert_eq!(english, "That player is not in your team!");
     assert_ne!(french, "You do not have an island!");
     assert_eq!(french, text::to_plain(&bb.tr("fr", "general.errors.no-island", &[])));
-    // Every language's protection message comes out as clean text. Languages listed here
-    // have a mistake in Java BentoBox's file (a translated placeholder), kept as it is.
-    let known_bad = ["pt"];
+    // Every language's protection message comes out as clean text.
     let mut bad = Vec::new();
     for language in languages {
         let hint = bb.tr(&language, "protection.flags.BREAK_BLOCKS.hint", &[]);
@@ -1235,7 +1233,7 @@ fn every_shipped_language_loads_and_players_hear_their_own() {
             bad.push(language);
         }
     }
-    assert_eq!(bad, known_bad);
+    assert!(bad.is_empty(), "{bad:?}");
 }
 
 #[test]

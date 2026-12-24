@@ -336,6 +336,9 @@ Accept Selected. Right-click the reset button first to reset all of a player's c
 once; the player then has to be clicked twice. Completing one this way gives no rewards. The
 commands `challenges complete`, `reset` and `show` do the same from the console.
 
+`/oba challenges reset * <challenge>` resets one challenge for everyone who has completed it,
+online or not. It asks you to confirm first, except from the console.
+
 ### InvSwitcher
 
 Each game keeps its own inventory, ender chest, experience, health, food, game mode,

@@ -408,3 +408,15 @@ fn lava_running_into_the_acid_sea_makes_no_stone() {
     // Only in the overworld.
     assert_eq!(game.refuses_block_forming(&format!("{world}_nether"), "minecraft:water", "minecraft:lava"), None);
 }
+
+#[test]
+fn players_may_use_what_they_find_at_sea() {
+    let settings = crate::Config::default().world;
+    let known: Vec<&str> = bentobox_core::Flag::ALL.iter().map(|flag| flag.id()).collect();
+    for flag in crate::ALLOWED_AT_SEA.iter().chain(&["ITEM_DROP", "ITEM_PICKUP", "HURT_MONSTERS", "ENDER_PEARL"]) {
+        assert!(known.contains(flag), "{flag} is not a flag");
+        assert_eq!(settings.flags.get(*flag), Some(&true), "{flag}");
+    }
+    assert!(!settings.flags.contains_key("BREAK_BLOCKS") && !settings.flags.contains_key("PLACE_BLOCKS"));
+    assert!(settings.hidden_flags.iter().any(|flag| flag == "TNT_DAMAGE"));
+}

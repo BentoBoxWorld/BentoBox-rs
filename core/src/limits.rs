@@ -112,10 +112,8 @@ impl<G: GameMode> BentoBox<G> {
     /// Refuses a change of rank that would put more coop or trusted players on the
     /// island than it may have, with Java BentoBox's messages.
     pub(crate) fn check_room_for_rank(&self, island: &Island, new_rank: Option<i32>) -> Result<(), Fail> {
-        // Java BentoBox asks for `coop.is-full`, but its locale files have the text under
-        // `uncoop`, so that is where it is read from.
         let key = match new_rank {
-            Some(RanksManager::COOP_RANK) => "commands.island.team.uncoop.is-full",
+            Some(RanksManager::COOP_RANK) => "commands.island.team.coop.is-full",
             Some(RanksManager::TRUSTED_RANK) => "commands.island.team.trust.is-full",
             _ => return Ok(()),
         };
