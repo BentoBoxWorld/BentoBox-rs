@@ -51,6 +51,39 @@ fn bare(name: &str) -> &str {
     name.trim_start_matches("minecraft:")
 }
 
+/// The name on a line of YAML that starts an entry, as [`name`] would read it.
+fn entry(line: &str) -> Option<String> {
+    let line = line.trim();
+    let end = line.match_indices(':').map(|(at, _)| at).find(|at| line[at + 1..].is_empty() || line[at + 1..].starts_with([' ', '\t']))?;
+    (!line.starts_with(['#', '-'])).then(|| line[..end].trim_matches(['"', '\'']).to_string())
+}
+
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+/// Where the section `name` is among `lines[within]`, and the places of its own entries.
+fn section(lines: &[String], within: std::ops::Range<usize>, name: &str) -> Option<(usize, Vec<usize>)> {
+    let is_text = |at: &usize| !lines[*at].trim().is_empty() && !lines[*at].trim_start().starts_with('#');
+    let level = within.clone().find(is_text).map(|at| indent(&lines[at]))?;
+    let start = within.clone().filter(is_text).find(|at| indent(&lines[*at]) == level && entry(&lines[*at]).as_deref() == Some(name))?;
+    let inside: Vec<usize> = (start + 1..within.end).filter(is_text).take_while(|at| indent(&lines[*at]) > level).collect();
+    let depth = inside.first().map_or(0, |at| indent(&lines[*at]));
+    Some((start, inside.into_iter().filter(|at| indent(&lines[*at]) == depth).collect()))
+}
+
+/// Where the section of one world is, and the places of its entries.
+fn world_section(lines: &[String], world: &str) -> Option<(usize, Vec<usize>)> {
+    let (_, worlds) = section(lines, 0..lines.len(), "worlds")?;
+    let first = *worlds.first()?;
+    let end = (first..lines.len()).find(|at| indent(&lines[*at]) == 0 && entry(&lines[*at]).is_some()).unwrap_or(lines.len());
+    section(lines, first..end, world)
+}
+
+fn is_block(line: &str, block: &str) -> bool {
+    entry(line).is_some_and(|key| bare(&key.to_ascii_lowercase()) == block)
+}
+
 fn name(key: &Value) -> Option<String> {
     key.as_str().map(|key| bare(&key.trim().to_ascii_lowercase()).to_string())
 }
@@ -115,6 +148,80 @@ impl BlockValues {
         let missing: Vec<String> = missing.into_iter().cloned().collect();
         self.values.extend(missing.into_iter().map(|block| (block, MISSING_VALUE)));
         written.filter(|yaml| Self::parse(yaml).is_ok_and(|parsed| Self { known: self.known.clone(), ..parsed } == *self))
+    }
+
+    /// The worlds that have a value of their own for a block, in order of name.
+    pub fn worlds_with(&self, block: &str) -> Vec<&str> {
+        let mut worlds: Vec<&str> = self.worlds.iter().filter(|(_, values)| values.contains_key(block)).map(|(world, _)| world.as_str()).collect();
+        worlds.sort_unstable();
+        worlds
+    }
+
+    /// Sets what a block is worth: in one world, or in all of them, which takes it out of
+    /// the sections of single worlds. Returns the file's text with that changed and
+    /// everything else in it as it was, or `None` if the text is laid out in a way this
+    /// cannot change. Then nothing is set.
+    pub fn set(&mut self, block: &str, value: i64, world: Option<&str>, yaml: &str) -> Option<String> {
+        let mut wanted = self.clone();
+        let mut lines: Vec<String> = yaml.lines().map(str::to_string).collect();
+        if let Some(world) = world {
+            wanted.worlds.entry(world.to_string()).or_default().insert(block.to_string(), value);
+        } else {
+            wanted.values.insert(block.to_string(), value);
+            for world in self.worlds_with(block) {
+                let (start, entries) = world_section(&lines, world)?;
+                let (gone, left): (Vec<usize>, Vec<usize>) = entries.into_iter().partition(|at| is_block(&lines[*at], block));
+                for at in gone.into_iter().rev() {
+                    lines.remove(at);
+                }
+                let values = wanted.worlds.get_mut(world)?;
+                values.remove(block);
+                // A section with nothing left in it goes too.
+                if left.is_empty() {
+                    lines.remove(start);
+                    wanted.worlds.remove(world);
+                }
+            }
+        }
+        let found = match world {
+            None => section(&lines, 0..lines.len(), "blocks"),
+            Some(world) => world_section(&lines, world),
+        };
+        let (start, entries) = match (found, world) {
+            (Some(found), _) => found,
+            (None, None) => {
+                lines.push("blocks:".into());
+                (lines.len() - 1, Vec::new())
+            }
+            (None, Some(world)) => {
+                let (at, worlds) = section(&lines, 0..lines.len(), "worlds").unwrap_or_else(|| {
+                    lines.push("worlds:".into());
+                    (lines.len() - 1, Vec::new())
+                });
+                let depth = worlds.first().map_or(2, |at| indent(&lines[*at]));
+                lines.insert(at + 1, format!("{}{world}:", " ".repeat(depth)));
+                (at + 1, Vec::new())
+            }
+        };
+        let depth = entries.first().map_or(indent(&lines[start]) + 2, |at| indent(&lines[*at]));
+        let same: Vec<usize> = entries.iter().copied().filter(|at| is_block(&lines[*at], block)).collect();
+        let written = format!("{}{block}: {value}", " ".repeat(depth));
+        match same.split_first() {
+            None => lines.insert(entries.last().unwrap_or(&start) + 1, written),
+            Some((first, others)) => {
+                let note = lines[*first].find(" #").map(|at| lines[*first][at..].to_string()).unwrap_or_default();
+                lines[*first] = written + &note;
+                for at in others.iter().rev() {
+                    lines.remove(*at);
+                }
+            }
+        }
+        let yaml = lines.join("\n") + "\n";
+        let parsed = Self { known: self.known.clone(), ..Self::parse(&yaml).ok()? };
+        (parsed == wanted).then(|| {
+            *self = wanted;
+            yaml
+        })
     }
 
     /// What a block is worth in a world of the game mode whose overworld is `main`: the
@@ -220,6 +327,26 @@ mod tests {
         let mut listed: Vec<&str> = values.listed().collect();
         listed.sort_unstable();
         assert_eq!(listed, ["cinnabar", "dirt", "stone"], "not what is hidden, nor one mob's spawner");
+    }
+
+    #[test]
+    fn setting_a_value_changes_its_line_and_no_other() {
+        let set = |yaml: &str, block: &str, value: i64, world: Option<&str>| BlockValues::parse(yaml).unwrap().set(block, value, world, yaml);
+        // In place, whatever the spelling, with its section's other lines as they were.
+        let yaml = YAML.replace("dirt: 2", "dirt: 2 # cheap");
+        assert_eq!(set(&yaml, "sand", 9, None).unwrap(), yaml.replace("zombie_spawner: 5\n", "zombie_spawner: 5\n  sand: 9\n"));
+        // For all worlds: the worlds' own values go, and a section that leaves empty.
+        assert_eq!(set(&yaml, "dirt", 4, None).unwrap(), yaml.replace("dirt: 2 #", "dirt: 4 #").replace("  cave_nether:\n    dirt: 7\n", ""));
+        assert_eq!(set(&yaml, "stone", -1, None).unwrap(), yaml.replace("STONE: 3", "stone: -1").replace("  cave:\n    stone: 0\n", ""));
+        // For one world.
+        assert_eq!(set(&yaml, "dirt", 8, Some("cave_nether")).unwrap(), yaml.replace("dirt: 7", "dirt: 8"));
+        assert_eq!(set(&yaml, "dirt", 8, Some("cave")).unwrap(), yaml.replace("stone: 0\n", "stone: 0\n    dirt: 8\n"));
+        assert_eq!(set(&yaml, "dirt", 8, Some("sky")).unwrap(), yaml.replace("worlds:\n", "worlds:\n  sky:\n    dirt: 8\n"));
+        assert_eq!(set("blocks:\n  dirt: 2\n", "dirt", 8, Some("sky")).unwrap(), "blocks:\n  dirt: 2\nworlds:\n  sky:\n    dirt: 8\n");
+        // What cannot be changed line by line is left alone.
+        let mut values = BlockValues::parse("blocks: {dirt: 2}\n").unwrap();
+        assert_eq!(values.set("dirt", 3, None, "blocks: {dirt: 2}\n"), None);
+        assert_eq!(values.value_in("sky", "sky", "dirt"), Some(2));
     }
 
     #[test]

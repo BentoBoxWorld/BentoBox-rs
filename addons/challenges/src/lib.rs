@@ -1052,7 +1052,7 @@ impl Addon for Challenges {
                 let name = ("name", challenge.friendly_name.as_str());
                 // The console is not asked, so that scripts can use this.
                 if call.user.is_player() {
-                    bentobox.ask_confirmation_with(call, Some("challenges.messages.reset-everyone-confirm"), &[name])?;
+                    bentobox.ask_confirmation_saying(call, vec![bentobox.tr(&call.user.locale(), "challenges.messages.reset-everyone-confirm", &[name])])?;
                 }
                 let count = self.mark_undone_for_everyone(challenge);
                 tell("messages.reset-everyone", &[name, ("number", &count.to_string())]);

@@ -300,6 +300,7 @@ Add-ons work with every game.
 | `value <hand\|block>` | What one block is worth, how many your island has and how many count |
 | `detail` | A menu of the blocks found on your island at the last count |
 | admin `level <player>`, `level sethandicap` | Count an island, or set where its level starts |
+| admin `level setvalue <block> <value> [world]` | Change what a block is worth in `blockconfig.yml`, in all worlds or in one. Asks you to confirm. |
 | admin `levelstatus`, `stats`, `top`, `top remove` | What is being counted, totals, and the top ten |
 
 `level/blockconfig.yml` holds the value and limit of each block. A world can have values of

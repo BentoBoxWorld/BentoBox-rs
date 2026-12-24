@@ -10,6 +10,7 @@ mod placeholders;
 mod values;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -246,7 +247,10 @@ struct Outcome {
 
 pub struct Level {
     config: Reloadable<Config>,
-    values: Reloadable<BlockValues>,
+    /// Shared by the game modes, as `blockconfig.yml` is.
+    values: Arc<Reloadable<BlockValues>>,
+    /// Where `blockconfig.yml` is.
+    values_file: PathBuf,
     /// False in a game mode the config turns the addon off for.
     enabled: bool,
     storage: Arc<dyn Storage>,
@@ -267,7 +271,8 @@ impl Level {
         let saved = storage::load_all::<IslandLevels>(&*storage, TABLE).map_err(|e| format!("loading {TABLE}: {e}"))?;
         Ok(Self {
             config: Reloadable::new(config),
-            values: Reloadable::new(values),
+            values: Arc::new(Reloadable::new(values)),
+            values_file: PathBuf::new(),
             enabled: true,
             storage,
             levels: Mutex::new(saved.into_iter().map(|l| (l.unique_id.clone(), l)).collect()),
@@ -917,6 +922,31 @@ impl Level {
 }
 
 impl Level {
+    /// The values all game modes use that read this file, which are now `values`.
+    fn share(file: &Path, values: &BlockValues) -> Arc<Reloadable<BlockValues>> {
+        static ALL: Mutex<BTreeMap<PathBuf, Arc<Reloadable<BlockValues>>>> = Mutex::new(BTreeMap::new());
+        let mut all = ALL.lock().unwrap();
+        let shared = all.entry(file.to_path_buf()).or_insert_with(|| Arc::new(Reloadable::new(values.clone())));
+        if ***shared != *values {
+            shared.set(values.clone());
+        }
+        shared.clone()
+    }
+
+    /// Sets what a block is worth in `blockconfig.yml` and from the next count on.
+    fn set_value(&self, block: &str, value: i64, world: Option<&str>) -> Result<(), String> {
+        let yaml = std::fs::read_to_string(&self.values_file).map_err(|e| e.to_string())?;
+        // From the file, which may have been edited since it was read.
+        let mut values = BlockValues { known: self.values.known.clone(), ..BlockValues::parse(&yaml)? };
+        let mut yaml = values.set(block, value, world, &yaml).ok_or("its layout is not one this command can change: edit it by hand")?;
+        if let Some(added) = values.add_missing(&self.values.known, &yaml) {
+            yaml = added;
+        }
+        std::fs::write(&self.values_file, yaml).map_err(|e| e.to_string())?;
+        self.values.set(values);
+        Ok(())
+    }
+
     /// The addon's files, from the data folder where there is one, with what was wrong
     /// in them.
     fn read(env: &Env) -> Result<(Config, BlockValues, Vec<String>), String> {
@@ -968,7 +998,9 @@ impl Addon for Level {
     fn load<G: GameMode>(env: &Env, game_mode: &G) -> Result<Self, String> {
         let (config, values, warnings) = Self::read(env)?;
         let enabled = !config.disabled_game_modes.iter().any(|name| name.eq_ignore_ascii_case(game_mode.name()));
-        Ok(Self { enabled, warnings, ..Self::new(config, values, env.storage.clone())? })
+        let values_file = env.data_dir.join("level").join("blockconfig.yml");
+        let shared = Self::share(&values_file, &values);
+        Ok(Self { enabled, warnings, values: shared, values_file, ..Self::new(config, values, env.storage.clone())? })
     }
 
     fn reload(&self, env: &Env) -> Result<(), String> {
@@ -996,6 +1028,11 @@ impl Addon for Level {
                 CommandSpec::addon("level", "admin.level", false, "Level:admin-level", "admin.level").completing(&[Completes::Players]).with(vec![
                     CommandSpec::addon("sethandicap", "admin.level.sethandicap", false, "Level:sethandicap", "admin.level.sethandicap")
                         .completing(&[Completes::Players]),
+                    CommandSpec::addon("setvalue", "admin.level.setvalue", false, "Level:setvalue", "admin.level.setvalue").completing(&[
+                        Completes::GameMode,
+                        Completes::Nothing,
+                        Completes::GameMode,
+                    ]),
                 ]),
                 CommandSpec::addon("levelstatus", "admin.levelstatus", false, "Level:status", "admin.levelstatus"),
                 CommandSpec::addon("stats", "admin.stats", false, "Level:stats", "admin.stats"),
@@ -1135,6 +1172,47 @@ impl Addon for Level {
                 tell("admin.level.sethandicap.changed", &[("number", &old.to_string()), ("new_number", &new.to_string())]);
                 Ok(())
             }
+            ("setvalue", [named, value] | [named, value, _]) => {
+                let refused = |key: &str, vars: &[(&str, &str)]| Fail::key(&format!("admin.level.setvalue.{key}"), vars);
+                let block = named.to_ascii_lowercase();
+                let block = block.trim_start_matches("minecraft:");
+                if self.values.known.binary_search_by(|known| known.as_str().cmp(block)).is_err() && !self.values.values.contains_key(block) {
+                    return Err(refused("unknown-block", &[("block", named)]));
+                }
+                let value: i32 = value.parse().map_err(|_| refused("invalid-value", &[]))?;
+                let settings = bentobox.game_mode.settings();
+                let world = match call.args.get(2) {
+                    None => None,
+                    Some(name) => {
+                        let found = settings.all_worlds().into_iter().find(|world| world.eq_ignore_ascii_case(name));
+                        Some(found.ok_or_else(|| refused("unknown-world", &[("name", name)]))?)
+                    }
+                };
+                let number = value.to_string();
+                let tr = |key: &str, vars: &[(&str, &str)]| bentobox.tr(&call.user.locale(), &format!("admin.level.setvalue.{key}"), vars);
+                let mut prompt = Vec::new();
+                match &world {
+                    None => {
+                        prompt.push(tr("confirm-all", &[("block", block), ("number", &number)]));
+                        let own = self.values.worlds_with(block);
+                        if !own.is_empty() {
+                            prompt.push(tr("confirm-removes", &[("worlds", &own.join(", "))]));
+                        }
+                    }
+                    Some(world) => {
+                        prompt.push(tr("confirm-world", &[("block", block), ("number", &number), ("name", world)]));
+                        prompt.push(tr(if *world == settings.world_name { "overworld-note" } else { "dimension-note" }, &[]));
+                    }
+                }
+                prompt.push(tr("next-calculation", &[]));
+                bentobox.ask_confirmation_saying(call, prompt)?;
+                if let Err(e) = self.set_value(block, value.into(), world.as_deref()) {
+                    call.platform.log(true, &format!("Level: could not change blockconfig.yml: {e}"));
+                    return Err(refused("not-saved", &[]));
+                }
+                tell("admin.level.setvalue.changed", &[("block", block), ("number", &number)]);
+                Ok(())
+            }
             ("status", []) => {
                 tell("admin.levelstatus.islands-in-queue", &[("number", &self.queued().to_string())]);
                 Ok(())
@@ -1193,8 +1271,11 @@ impl Addon for Level {
     }
 
     fn complete<G: GameMode>(&self, bentobox: &BentoBox<G>, name: &str, index: usize) -> Vec<String> {
-        if (name, index) != ("value", 0) {
-            return Vec::new();
+        match (name, index) {
+            ("value", 0) => {}
+            ("setvalue", 0) => return self.values.known.clone(),
+            ("setvalue", 2) => return bentobox.game_mode.settings().all_worlds(),
+            _ => return Vec::new(),
         }
         let hand = bentobox.tr(bentobox_core::locale::DEFAULT_LANGUAGE, "island.donate.hand.keyword", &[]);
         std::iter::once(bentobox_core::text::to_plain(&hand).trim().to_string()).chain(self.values.known.iter().cloned()).collect()
@@ -1357,6 +1438,51 @@ mod tests {
         for i in 0..count {
             world.blocks.borrow_mut().insert(BlockPos::new(island.center.x + i % 20, island.center.y + 5 + i / 20, island.center.z + 3), block.into());
         }
+    }
+
+    #[test]
+    fn admins_set_what_a_block_is_worth() {
+        let data_dir = std::env::temp_dir().join(format!("bentobox-level-test-{}-setvalue", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let blocks = ["diamond_block", "dirt", "stone"].map(String::from).to_vec();
+        let env = Env { data_dir: data_dir.clone(), storage: Arc::new(MemoryStorage::default()), minecraft_version: "26.4".into(), blocks: blocks.into() };
+        let bentobox = Arc::new(BentoBox::<Mode>::load(&env).unwrap());
+        // Another game mode of the same server.
+        let other = Arc::new(BentoBox::<Mode>::load(&env).unwrap());
+        let platform = FakePlatform::with_world(FakeWorld::default());
+        let admin = platform.join_admin("admin");
+        let main = bentobox.game_mode.settings().world_name.clone();
+        let say = |words: &[&str]| {
+            admin.messages.borrow_mut().clear();
+            run(&bentobox, &platform, &admin, Root::Admin, &[&["level", "setvalue"], words].concat())
+        };
+        let worth = |of: &Arc<BentoBox<Mode>>| of.addon::<Level>().unwrap().values().value_in(&main, &main, "diamond_block");
+        let file = || std::fs::read_to_string(data_dir.join("level/blockconfig.yml")).unwrap();
+        let before = file();
+
+        assert!(say(&["nothing", "5"]).contains("Unknown block: nothing"));
+        assert!(say(&["stone", "5."]).contains("Use an integer"));
+        assert!(say(&["stone", "5", "nowhere"]).contains("Unknown world: nowhere"));
+        let heard = say(&["minecraft:Diamond_Block", "7"]);
+        assert!(heard.contains("Set diamond_block to 7 in all worlds.") && !heard.contains("This removes"), "{heard}");
+        assert_eq!((worth(&bentobox), file() == before), (Some(300), true), "it asks first");
+        assert!(say(&["minecraft:Diamond_Block", "7"]).contains("diamond_block is now worth 7"));
+        assert_eq!((worth(&bentobox), worth(&other)), (Some(7), Some(7)), "all game modes share the file");
+        assert_eq!(file(), before.replace("\n  diamond_block: 300\n", "\n  diamond_block: 7\n"));
+
+        // In this world only, and then in all again.
+        assert!(say(&["diamond_block", "9", &main]).contains("only."));
+        say(&["diamond_block", "9", &main]);
+        assert_eq!((worth(&bentobox), bentobox.addon::<Level>().unwrap().values().values["diamond_block"]), (Some(9), 7));
+        assert!(say(&["diamond_block", "300"]).contains(&format!("in these world sections: {main}")));
+        say(&["diamond_block", "300"]);
+        assert_eq!((worth(&bentobox), file()), (Some(300), before));
+
+        let offered = |index, typed: &str| bentobox.tab_complete(&platform, &admin, Root::Admin, &["level", "setvalue"], index, typed);
+        assert_eq!((offered(0, "d"), offered(1, "")), (vec!["diamond_block".to_string(), "dirt".into()], vec![]));
+        assert!(offered(2, "").contains(&main));
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 
     #[test]

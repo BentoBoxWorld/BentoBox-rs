@@ -55,4 +55,4 @@ until grep -q "Server is now running" "$SERVER/server.log" 2>/dev/null; do
   sleep 1
 done
 
-BOT_SERVER=127.0.0.1:25590 BOT_CONSOLE=$SERVER/console BOT_LOG=$SERVER/server.log ./target/debug/bentobox-bot-tests "$@"
+BOT_SERVER=127.0.0.1:25590 BOT_CONSOLE=$SERVER/console BOT_LOG=$SERVER/server.log "${CARGO_TARGET_DIR:-./target}/debug/bentobox-bot-tests" "$@"
