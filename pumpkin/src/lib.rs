@@ -1602,31 +1602,55 @@ fn command_node<G: GameMode>(bentobox: &Arc<BentoBox<G>>, root: Root, spec: &Com
         let taken = params.contains(&name);
         params.push(if taken { format!("{name}{}", params.len() + 1) } else { name });
     }
-    let run = || CommandRunner { bentobox: bentobox.clone(), root, path: path.clone(), params: params.clone() };
-    let mut node = CommandNode::literal(label).execute(run());
+    let run = |path: &[&'static str]| CommandRunner { bentobox: bentobox.clone(), root, path: path.to_vec(), params: params.clone() };
+    let mut node = CommandNode::literal(label).execute(run(&path));
     for child in &spec.children {
         for word in std::iter::once(child.label).chain(child.aliases.iter().copied()) {
             node = node.then(command_node(bentobox, root, child, word, &path));
         }
     }
-    // Each argument hangs under the one before it, so build from the last one back.
+    if let Some(chain) = argument_nodes(bentobox, root, spec, &path, &params, 0, &run(&path)) {
+        node = node.then(chain);
+    }
+    // The server takes no `*` for a word, so it is one of the command's own here.
+    if spec.completes.first() == Some(&Completes::PlayersOrAll) {
+        let everyone: Vec<&'static str> = path.iter().copied().chain(["*"]).collect();
+        let runner = run(&everyone);
+        let mut all = CommandNode::literal("*").execute(runner.clone());
+        if let Some(chain) = argument_nodes(bentobox, root, spec, &path, &params, 1, &runner) {
+            all = all.then(chain);
+        }
+        node = node.then(all);
+    }
+    node
+}
+
+/// The nodes of a command's arguments from the one at `first` on, each under the one
+/// before it. `path` leads to the command.
+fn argument_nodes<G: GameMode>(
+    bentobox: &Arc<BentoBox<G>>,
+    root: Root,
+    spec: &CommandSpec,
+    path: &[&'static str],
+    params: &[String],
+    first: usize,
+    runner: &CommandRunner<G>,
+) -> Option<CommandNode> {
+    // Built from the last one back.
     let mut chain: Option<CommandNode> = None;
-    for (index, name) in params.iter().enumerate().rev() {
+    for (index, name) in params.iter().enumerate().skip(first).rev() {
         // The last argument takes the rest of the line, for names of several words.
         let kind = if index + 1 == params.len() { StringType::Greedy } else { StringType::SingleWord };
-        let mut arg = CommandNode::argument(name, &ArgumentType::String(kind)).execute(run());
+        let mut arg = CommandNode::argument(name, &ArgumentType::String(kind)).execute(runner.clone());
         if spec.completes.get(index).is_some_and(|c| *c != Completes::Nothing) {
-            arg = arg.suggest(Suggester { bentobox: bentobox.clone(), root, path: path.clone(), index });
+            arg = arg.suggest(Suggester { bentobox: bentobox.clone(), root, path: path.to_vec(), index });
         }
         if let Some(next) = chain.take() {
             arg = arg.then(next);
         }
         chain = Some(arg);
     }
-    match chain {
-        Some(chain) => node.then(chain),
-        None => node,
-    }
+    chain
 }
 
 /// Runs any command of either tree: it only hands the words to the core.
@@ -1637,6 +1661,13 @@ struct CommandRunner<G: GameMode> {
     path: Vec<&'static str>,
     /// The names of the arguments that may follow, in order.
     params: Vec<String>,
+}
+
+// Not derived: that would ask it of the game mode as well.
+impl<G: GameMode> Clone for CommandRunner<G> {
+    fn clone(&self) -> Self {
+        Self { bentobox: self.bentobox.clone(), root: self.root, path: self.path.clone(), params: self.params.clone() }
+    }
 }
 
 impl<G: GameMode> CommandHandler for CommandRunner<G> {

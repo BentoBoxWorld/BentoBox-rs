@@ -55,6 +55,7 @@ scenarios!(
     visitors_potions_touch_nobody_else,
     a_bat_is_gone_once_it_leaves_its_island,
     levels_menus_show_values_and_the_islands_blocks,
+    admins_set_block_values_and_reset_a_challenge_for_everyone,
 );
 
 /// A new island for the bot, standing on it.
@@ -1694,4 +1695,32 @@ async fn levels_menus_show_values_and_the_islands_blocks() {
     bot.pause(1000).await;
     assert!(bot.panel("Vally's island").await.has("Sort by Value"), "the next order");
     bot.leave();
+}
+
+async fn admins_set_block_values_and_reset_a_challenge_for_everyone() {
+    let player = island("Ruby").await;
+    let admin = Bot::join("Vera").await;
+    console("op Vera");
+    admin.pause(1000).await;
+    // Cancelled first: nothing changes.
+    admin.command("oba level setvalue emerald_block 1234");
+    admin.answer_dialog(1).await;
+    admin.pause(500).await;
+    assert!(!player.command_says("ob value emerald_block", "The value of 'Emerald Block' is").await.contains("1234"));
+    admin.command("oba level setvalue emerald_block 1234");
+    admin.answer_dialog(0).await;
+    admin.expect_chat("emerald_block is now worth 1234").await;
+    // The games share the file, and it holds the new value.
+    player.command_says("ob value emerald_block", "The value of 'Emerald Block' is: 1234").await;
+    player.command_says("is value emerald_block", "The value of 'Emerald Block' is: 1234").await;
+    admin.command_says("oba reload", "Languages reloaded").await;
+    player.command_says("ob value emerald_block", "The value of 'Emerald Block' is: 1234").await;
+
+    admin.command_says("oba challenges complete Ruby cobblegenerator", "You completed the challenge").await;
+    admin.command("oba challenges reset * cobblegenerator");
+    admin.answer_dialog(0).await;
+    admin.expect_chat("for everyone who completed it (1)").await;
+    admin.command_says("oba challenges reset Ruby cobblegenerator", "has not been completed yet").await;
+    player.leave();
+    admin.leave();
 }

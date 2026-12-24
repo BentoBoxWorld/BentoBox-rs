@@ -300,6 +300,7 @@ Add-ons work with every game.
 | `value <hand\|block>` | What one block is worth, how many your island has and how many count |
 | `detail` | A menu of the blocks found on your island at the last count |
 | admin `level <player>`, `level sethandicap` | Count an island, or set where its level starts |
+| admin `level setvalue <block> <value> [world]` | Change what a block is worth in `blockconfig.yml`, in all worlds or in one. Asks you to confirm. |
 | admin `levelstatus`, `stats`, `top`, `top remove` | What is being counted, totals, and the top ten |
 
 `level/blockconfig.yml` holds the value and limit of each block. A world can have values of
@@ -335,6 +336,9 @@ complete challenges for a player or reset them. Pick a player, pick challenges, 
 Accept Selected. Right-click the reset button first to reset all of a player's challenges at
 once; the player then has to be clicked twice. Completing one this way gives no rewards. The
 commands `challenges complete`, `reset` and `show` do the same from the console.
+
+`/oba challenges reset * <challenge>` resets one challenge for everyone who has completed it,
+online or not. It asks you to confirm first, except from the console.
 
 ### InvSwitcher
 

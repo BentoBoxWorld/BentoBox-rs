@@ -22,6 +22,37 @@ pub struct Config {
     pub world: WorldSettings,
 }
 
+/// What Java AcidIsland's config lets players do between islands, where there are
+/// shipwrecks and ocean ruins to find, on top of what every game mode allows there.
+const ALLOWED_AT_SEA: [&str; 26] = [
+    "HURT_ANIMALS",
+    "HURT_VILLAGERS",
+    "CONTAINER",
+    "FURNACE",
+    "BREWING",
+    "ITEM_FRAME",
+    "LECTERN",
+    "JUKEBOX",
+    "COMPOSTER",
+    "HIVE",
+    "FLOWER_POT",
+    "ANVIL",
+    "CRAFTING",
+    "ENCHANTING",
+    "GRINDSTONE",
+    "LOOM",
+    "DOOR",
+    "GATE",
+    "TRAPDOOR",
+    "LEVER",
+    "BUTTON",
+    "NOTE_BLOCK",
+    "BELL_RINGING",
+    "TRADING",
+    "FLINT_AND_STEEL",
+    "TNT_PRIMING",
+];
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -40,10 +71,10 @@ impl Default for Config {
                 max_homes: 1,
                 remove_mobs_whitelist: ["enderman", "zombie_villager", "wither", "zombified_piglin"].map(String::from).to_vec(),
                 geo_limit_settings: Vec::new(),
-                // Java AcidIsland allows these on islands only.
+                hidden_flags: bentobox_core::flags::HIDDEN.map(String::from).to_vec(),
                 flags: {
                     let mut flags = bentobox_core::flags::world_defaults();
-                    flags.extend(["ITEM_DROP", "ITEM_PICKUP", "HURT_MONSTERS", "ENDER_PEARL"].map(|flag| (flag.to_string(), false)));
+                    flags.extend(ALLOWED_AT_SEA.map(|flag| (flag.to_string(), true)));
                     flags
                 },
                 nether_generate: true,

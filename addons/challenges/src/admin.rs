@@ -106,6 +106,20 @@ impl Challenges {
         true
     }
 
+    /// Makes a challenge one that nobody has ever completed, whether they are online or
+    /// not. Returns how many players or islands had completed it.
+    pub(crate) fn mark_undone_for_everyone(&self, challenge: &Challenge) -> usize {
+        let done: Vec<_> = self.progress.lock().unwrap().values().filter(|progress| progress.is_done(&challenge.id)).cloned().collect();
+        let count = done.len();
+        for mut progress in done {
+            progress.challenge_status.remove(&challenge.id);
+            progress.challenges_timestamp.remove(&challenge.id);
+            progress.levels_done.remove(&challenge.level);
+            self.store(progress);
+        }
+        count
+    }
+
     /// Shows the admin menu. `context` is empty, or [`ALL`].
     pub(crate) async fn open_admin<G: GameMode, P: Platform>(&self, bentobox: &BentoBox<G>, platform: &P, player: &P::Player, context: &str) {
         let language = player.locale();

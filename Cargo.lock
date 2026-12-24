@@ -25,7 +25,7 @@ dependencies = [
 
 [[package]]
 name = "bentobox-acidisland"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bentobox-core",
  "bentobox-embed",
@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "bentobox-bskyblock"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bentobox-core",
  "bentobox-embed",
@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "bentobox-challenges"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bentobox-core",
  "bentobox-embed",
@@ -59,11 +59,11 @@ dependencies = [
 
 [[package]]
 name = "bentobox-config-derive"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "bentobox-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bentobox-config-derive",
  "bentobox-embed",
@@ -77,14 +77,14 @@ dependencies = [
 
 [[package]]
 name = "bentobox-embed"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "miniz_oxide",
 ]
 
 [[package]]
 name = "bentobox-invswitcher"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bentobox-core",
  "bentobox-oneblock",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "bentobox-level"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bentobox-bskyblock",
  "bentobox-core",
@@ -107,7 +107,7 @@ dependencies = [
 
 [[package]]
 name = "bentobox-oneblock"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bentobox-core",
  "bentobox-embed",
@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "bentobox-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bentobox-acidisland",
  "bentobox-bskyblock",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "bentobox-pumpkin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bentobox-core",
  "pumpkin-plugin-api",
@@ -144,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "bentobox-warps"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bentobox-bskyblock",
  "bentobox-core",

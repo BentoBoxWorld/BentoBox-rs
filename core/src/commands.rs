@@ -172,6 +172,8 @@ pub enum Completes {
     Nothing,
     /// The players who are online.
     Players,
+    /// The players who are online, or `*` for everyone.
+    PlayersOrAll,
     /// The other members of the sender's island.
     TeamMembers,
     /// The named homes of the sender's island.
@@ -543,6 +545,10 @@ impl<G: GameMode> BentoBox<G> {
         let mut options = match spec.completes.get(index) {
             None | Some(Completes::Nothing) => Vec::new(),
             Some(Completes::Players) => platform.online_players().iter().map(|p| p.name()).collect(),
+            Some(Completes::PlayersOrAll) => {
+                let online = platform.online_players();
+                online.iter().map(|p| p.name()).chain(["*".to_string()]).collect()
+            }
             Some(Completes::TeamMembers) => {
                 let me = user.id();
                 let island = self.island_of(&me);
@@ -741,6 +747,12 @@ impl<G: GameMode> BentoBox<G> {
     /// does. Returns `Ok` when this call is the repeat. `prompt` is shown the first time,
     /// before the instruction to repeat.
     pub fn ask_confirmation<P: Platform, U: PlayerHandle>(&self, call: &CommandCall<'_, P, U>, prompt: Option<&str>) -> Result<(), Fail> {
+        self.ask_confirmation_saying(call, prompt.map(|key| self.tr(&call.user.locale(), key, &[])).into_iter().collect())
+    }
+
+    /// [`ask_confirmation`](Self::ask_confirmation), with the lines of the prompt already
+    /// in the sender's language.
+    pub fn ask_confirmation_saying<P: Platform, U: PlayerHandle>(&self, call: &CommandCall<'_, P, U>, prompt: Vec<String>) -> Result<(), Fail> {
         let now = call.platform.now_ms();
         let mut pending = self.pending.lock().unwrap();
         let id = call.user.id();
@@ -763,7 +775,7 @@ impl<G: GameMode> BentoBox<G> {
             let mut words = call.line.split_whitespace().map(str::to_string);
             let label = words.next().unwrap_or_default();
             let root = if self.game_mode.settings().admin_command_aliases.contains(&label) { Root::Admin } else { Root::Player };
-            let body = prompt.map(tr).into_iter().chain([tr("commands.confirmation.dialog-body")]).collect();
+            let body = prompt.into_iter().chain([tr("commands.confirmation.dialog-body")]).collect();
             let buttons = vec![
                 (tr("commands.confirmation.buttons.confirm"), DialogAction::Run { root, words: words.collect(), twice: false }),
                 (tr("commands.confirmation.buttons.cancel"), DialogAction::Cancel),
@@ -771,8 +783,8 @@ impl<G: GameMode> BentoBox<G> {
             self.show_dialog(call.platform, &id, tr("commands.confirmation.title"), body, buttons, true);
             return Err(Fail::Told);
         }
-        if let Some(prompt) = prompt {
-            self.tell(call.user, prompt, &[]);
+        for line in prompt {
+            call.user.send_message(&self.replace_placeholders(call.user, &line));
         }
         self.tell(call.user, "commands.confirmation.confirm", &[("seconds", &given.to_string())]);
         Err(Fail::Told)
