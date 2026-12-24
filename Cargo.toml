@@ -5,7 +5,7 @@ members = ["embed", "core", "config-derive", "pumpkin", "gamemodes/oneblock", "g
 default-members = ["embed", "core", "gamemodes/oneblock", "gamemodes/bskyblock", "gamemodes/acidisland", "addons/level", "addons/warps", "addons/challenges", "addons/invswitcher"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 authors = ["tastybento"]
 license = "EPL-2.0"
