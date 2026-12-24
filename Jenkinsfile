@@ -42,9 +42,12 @@ pipeline {
           rm -rf dist && mkdir -p dist
           cargo build -p bentobox-plugin --target wasm32-wasip3 --release --locked
           cp target/wasm32-wasip3/release/bentobox.wasm dist/bentobox.wasm
-          cargo build -p bentobox-plugin --target wasm32-wasip3 --release --locked \
-            --no-default-features --features oneblock --target-dir target/oneblock
-          cp target/oneblock/wasm32-wasip3/release/bentobox.wasm dist/bentobox-oneblock.wasm
+          # A file for each game mode, with the addons: the same as in .github/workflows/build.yml.
+          for game in oneblock bskyblock acidisland; do
+            cargo build -p bentobox-plugin --target wasm32-wasip3 --release --locked \
+              --no-default-features --features "$game,level,warps,challenges,invswitcher"
+            cp target/wasm32-wasip3/release/bentobox.wasm "dist/bentobox-$game.wasm"
+          done
           ls -l dist
         '''
       }
