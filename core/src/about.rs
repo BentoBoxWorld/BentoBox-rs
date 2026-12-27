@@ -12,6 +12,9 @@ pub const COMMAND: [&str; 2] = ["bentobox", "bbox"];
 /// The names of its `version` subcommand.
 pub const VERSION: [&str; 5] = ["version", "v", "ver", "versions", "addons"];
 
+/// The name of its `help` subcommand, which says the same as the command alone.
+pub const HELP: &str = "help";
+
 /// A game mode that is running.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameInfo {

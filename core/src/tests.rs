@@ -749,6 +749,18 @@ fn arguments_are_named_from_the_help_text_and_completed() {
     assert_eq!(complete(&alice, Root::Player, &["team", "kick"], 0, ""), ["bob"]);
 }
 
+/// The server only passes on arguments it was told of, and those come from the help text.
+#[test]
+fn commands_that_complete_an_argument_name_it_in_their_help() {
+    let (bb, ..) = two_islands();
+    for root in [Root::Player, Root::Admin] {
+        for spec in bb.command_tree(root).all() {
+            let named = bb.parameters(spec).len();
+            assert!(named >= spec.completes.len(), "{} completes {} arguments and names {named}", spec.locale_key(), spec.completes.len());
+        }
+    }
+}
+
 #[test]
 fn info_without_a_name_is_about_the_island_the_sender_stands_on() {
     let (bb, platform, alice, _bob, _) = two_islands();
@@ -2481,9 +2493,11 @@ fn the_frameworks_own_command_says_what_is_running() {
             format!("Things {version} (ENABLED)"),
         ]
     );
-    admin.messages.borrow_mut().clear();
-    bb.about_command(&admin, &[], ("Pumpkin", "26.4"), &games);
-    assert!(admin.heard().contains("/bentobox version"), "{}", admin.heard());
+    for words in [&[][..], &[crate::about::HELP]] {
+        admin.messages.borrow_mut().clear();
+        bb.about_command(&admin, words, ("Pumpkin", "26.4"), &games);
+        assert!(admin.heard().contains("/bentobox version"), "{}", admin.heard());
+    }
 }
 
 #[test]

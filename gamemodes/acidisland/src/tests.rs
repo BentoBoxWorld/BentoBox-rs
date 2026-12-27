@@ -100,7 +100,10 @@ fn the_world_is_a_sea_with_javas_commands() {
     let settings = game.bentobox.game_mode.settings();
     assert_eq!((settings.friendly_name.as_str(), settings.world_name.as_str()), ("AcidIsland", WORLD));
     assert_eq!((settings.distance_between_islands, settings.protection_range, settings.island_height), (64, 50, 60));
-    assert_eq!((settings.player_command_aliases.as_slice(), settings.admin_command_aliases.as_slice()), (&["ai".to_string()][..], &["acid".to_string()][..]));
+    assert_eq!(
+        (settings.player_command_aliases.as_slice(), settings.admin_command_aliases.as_slice()),
+        (&["ai".to_string(), "acidisland".to_string()][..], &["acid".to_string()][..])
+    );
     assert_eq!(
         settings.sea(Environment::Normal),
         Some(Sea { height: 64, block: "minecraft:water".into(), floor: true, biome: "minecraft:sulfur_caves".into(), vent_chance: 10 })

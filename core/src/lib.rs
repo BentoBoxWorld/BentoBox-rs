@@ -64,7 +64,7 @@ pub mod testing;
 #[cfg(test)]
 mod tests;
 
-pub use about::{COMMAND as ABOUT_COMMAND, GameInfo, VERSION as ABOUT_VERSION};
+pub use about::{COMMAND as ABOUT_COMMAND, GameInfo, HELP as ABOUT_HELP, VERSION as ABOUT_VERSION};
 pub use addons::{Addon, AddonSet, NoAddon};
 pub use bentobox::BentoBox;
 pub use blueprint_admin::BlueprintCommand;
