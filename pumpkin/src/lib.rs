@@ -356,6 +356,7 @@ pub async fn on_load<G: GameMode>(context: &Context, game_modes: &[&str]) -> Res
         }
         let names: Vec<String> = bentobox_core::ABOUT_COMMAND.map(String::from).to_vec();
         let mut command = Command::new(&names, &tr("commands.bentobox.description")).execute(AboutRunner { bentobox: bentobox.clone(), words: &[] });
+        command = command.then(CommandNode::literal(bentobox_core::ABOUT_HELP).execute(AboutRunner { bentobox: bentobox.clone(), words: &[] }));
         for word in bentobox_core::ABOUT_VERSION {
             let words = &bentobox_core::ABOUT_VERSION[..1];
             command = command.then(CommandNode::literal(word).execute(AboutRunner { bentobox: bentobox.clone(), words }));

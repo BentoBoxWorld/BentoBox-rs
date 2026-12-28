@@ -56,6 +56,7 @@ scenarios!(
     a_bat_is_gone_once_it_leaves_its_island,
     levels_menus_show_values_and_the_islands_blocks,
     admins_set_block_values_and_reset_a_challenge_for_everyone,
+    help_works_by_plugin_name_and_names_are_taken_as_arguments,
 );
 
 /// A new island for the bot, standing on it.
@@ -1723,4 +1724,25 @@ async fn admins_set_block_values_and_reset_a_challenge_for_everyone() {
     admin.command_says("oba challenges reset Ruby cobblegenerator", "has not been completed yet").await;
     player.leave();
     admin.leave();
+}
+
+async fn help_works_by_plugin_name_and_names_are_taken_as_arguments() {
+    let owner = island("Hetty").await;
+    let boss = Bot::join("Hugo").await;
+    console("op Hugo");
+    boss.pause(1000).await;
+    // Every game answers to its own name, and the plugin to its own.
+    for (command, line) in [("oneblock help", "/ob team invite"), ("skyblock help", "/island team invite"), ("acidisland help", "/ai team invite")] {
+        owner.command_says(command, line).await;
+    }
+    boss.command_says("bentobox help", "/bentobox version").await;
+    // The server only takes a player's name where it was told to expect one.
+    owner.command("ob team invite Hugo");
+    owner.pause(1000).await;
+    owner.command_says("ob team uninvite Hugo", "Invitation to Hugo withdrawn").await;
+    owner.command("ob setname Haven");
+    owner.pause(500).await;
+    boss.command_says("oba resetname Hetty", "reset Hetty's island name").await;
+    owner.leave();
+    boss.leave();
 }

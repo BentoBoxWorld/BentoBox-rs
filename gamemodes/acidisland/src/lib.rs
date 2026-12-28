@@ -65,7 +65,7 @@ impl Default for Config {
                 start_x: 0,
                 start_z: 0,
                 island_height: 60,
-                player_command_aliases: ["ai"].map(String::from).to_vec(),
+                player_command_aliases: ["ai", "acidisland"].map(String::from).to_vec(),
                 admin_command_aliases: ["acid"].map(String::from).to_vec(),
                 max_team_size: 4,
                 max_homes: 1,
