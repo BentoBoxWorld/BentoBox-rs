@@ -56,7 +56,7 @@ Text can hold [placeholders](placeholders.md).
 | --- | --- | --- |
 | OneBlock | `/ob`, `/oneblock` | `/oba` |
 | BSkyBlock | `/island`, `/is`, `/skyblock`, `/sb` | `/bsbadmin`, `/bsb` |
-| AcidIsland | `/ai` | `/acid` |
+| AcidIsland | `/ai`, `/acidisland` | `/acid` |
 
 The player command alone makes an island, or goes to it. These work in every game; `help`
 lists them with what they take.

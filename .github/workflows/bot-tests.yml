@@ -17,7 +17,12 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  PUMPKIN_TAG: ${{ inputs.pumpkin || 'nightly' }}
+  # Pull requests are tested on the server build that the plugin is pinned to, so that a change
+  # in Pumpkin does not fail them. The nightly run follows Pumpkin's nightly build.
+  PUMPKIN_TAG: ${{ inputs.pumpkin || (github.event_name == 'schedule' && 'nightly' || '') }}
+  # Commit 731287d (2026-12-24), the last nightly before teleport-world began to freeze the
+  # server (Pumpkin issue 5438).
+  PUMPKIN_IMAGE: ghcr.io/pumpkin-mc/pumpkin:sha-731287d@sha256:444876f1156f23b4eca8c5309c778491b42f2169a0a47aae8582a66a4777d9ae
 
 jobs:
   bot-tests:
@@ -35,8 +40,14 @@ jobs:
             bot-tests
       - name: Download Pumpkin
         run: |
-          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/pumpkin" \
-            "https://github.com/Pumpkin-MC/Pumpkin/releases/download/$PUMPKIN_TAG/pumpkin-X64-Linux"
+          if [ -n "$PUMPKIN_TAG" ]; then
+            curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/pumpkin" \
+              "https://github.com/Pumpkin-MC/Pumpkin/releases/download/$PUMPKIN_TAG/pumpkin-X64-Linux"
+          else
+            container=$(docker create "$PUMPKIN_IMAGE")
+            docker cp "$container:/usr/local/bin/pumpkin" "$RUNNER_TEMP/pumpkin"
+            docker rm "$container"
+          fi
           chmod +x "$RUNNER_TEMP/pumpkin"
       - name: Run the bots
         run: PUMPKIN="$RUNNER_TEMP/pumpkin" ./bot-tests/run.sh

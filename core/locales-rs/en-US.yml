@@ -10,3 +10,14 @@ bentobox-rs:
   placeholders:
     parameters: '[player]'
     description: 'list every placeholder with its value for you or for a player'
+# Arguments that Java BentoBox's files leave out. Without them the server is not told that the
+# command takes a player's name, and refuses it.
+commands:
+  admin:
+    resetname:
+      parameters: '<player>'
+  island:
+    team:
+      invite:
+        cancel:
+          parameters: '<player>'

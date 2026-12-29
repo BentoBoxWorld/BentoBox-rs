@@ -70,8 +70,8 @@ cd bot-tests
   (pinned in `bot-tests/rust-toolchain.toml`) and speaks one Minecraft version at a time.
   When Pumpkin moves to a new Minecraft version, move the Azalea commit in
   `bot-tests/Cargo.toml` to the one for that version.
-- GitHub Actions runs them on pull requests and every night, against Pumpkin's nightly
-  build (`.github/workflows/bot-tests.yml`).
+- GitHub Actions runs them on pull requests against the Pumpkin build named below, and every
+  night against Pumpkin's nightly build (`.github/workflows/bot-tests.yml`).
 
 ## Pumpkin version
 
@@ -80,10 +80,12 @@ cd bot-tests
 | `pumpkin-plugin-api` (crates.io) | `=0.3.0` (0.3.0+26.4-26.70) |
 | WIT package | `pumpkin:plugin@0.2.0` |
 | Rust target | `wasm32-wasip3` |
-| Server | Pumpkin nightly from 2026-12-17 or later; tested with 2026-12-20 |
+| Server | Pumpkin nightly of 2026-12-24 (commit `731287d`, Docker image `ghcr.io/pumpkin-mc/pumpkin:sha-731287d`) |
 | Minecraft client | 26.4.1 on nightlies from 2026-12-20, 26.4 on older ones |
 
 On the 0.3.0 release, clients draw blocks in void chunks dark; the nightly fixes that. The
+0.3.1 release and later nightlies freeze when a player is teleported to another world
+([Pumpkin issue 5438](https://github.com/Pumpkin-MC/Pumpkin/issues/5438)). The
 plugin API is pre-release, so expect changes with each Pumpkin version.
 
 ## Commands
