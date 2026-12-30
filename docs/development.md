@@ -80,11 +80,11 @@ cd bot-tests
 | `pumpkin-plugin-api` (crates.io) | `=0.3.0` (0.3.0+26.4-26.70) |
 | WIT package | `pumpkin:plugin@0.2.0` |
 | Rust target | `wasm32-wasip3` |
-| Server | Pumpkin nightly of 2026-12-24 (commit `731287d`, Docker image `ghcr.io/pumpkin-mc/pumpkin:sha-731287d`) |
+| Server | Pumpkin nightly of 2026-12-30 (commit `b2e8a21`, Docker image `ghcr.io/pumpkin-mc/pumpkin:sha-b2e8a21`) |
 | Minecraft client | 26.4.1 on nightlies from 2026-12-20, 26.4 on older ones |
 
 On the 0.3.0 release, clients draw blocks in void chunks dark; the nightly fixes that. The
-0.3.1 release and later nightlies freeze when a player is teleported to another world
+0.3.1 release and nightlies from 26 to 29 December freeze when a player is teleported to another world
 ([Pumpkin issue 5438](https://github.com/Pumpkin-MC/Pumpkin/issues/5438)). The
 plugin API is pre-release, so expect changes with each Pumpkin version.
 
