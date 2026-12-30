@@ -13,9 +13,9 @@ meet them.
   plugin warns at start-up if it is not.
 - **Players are kicked for flying when they fall into the void.** Set `allow_flight = true`
   in `pumpkin.toml`.
-- **The server freezes when a player is sent to an island** on Pumpkin 0.3.1 and later
-  nightlies ([Pumpkin issue 5438](https://github.com/Pumpkin-MC/Pumpkin/issues/5438)). Use the
-  nightly of 24 December 2026, `ghcr.io/pumpkin-mc/pumpkin:sha-731287d`, until it is fixed.
+- **The server freezes when a player is sent to an island** on Pumpkin 0.3.1 and nightlies from
+  26 to 29 December 2026 ([Pumpkin issue 5438](https://github.com/Pumpkin-MC/Pumpkin/issues/5438)). Use the nightly of 30 December 2026, commit `b2e8a21`, or a
+  newer one.
 - **Islands look dark** on the 0.3.0 release. Use the build above.
 - **"A new update is available" may name an older version.** The 26.4.1 nightly offers the
   0.3.0 release for 26.4, which is older. Do not go back to it.

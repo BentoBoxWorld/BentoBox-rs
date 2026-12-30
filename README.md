@@ -36,13 +36,12 @@ BentoBox is the world's leading island-game plugin with millions of downloads an
 
 ## Install
 
-You need Pumpkin's **nightly build of 24 December 2026** (commit `731287d`) and Minecraft
-26.4.1. It is the last build that works for now, and is still available as the Docker image
-`ghcr.io/pumpkin-mc/pumpkin:sha-731287d`.
+You need Pumpkin's **nightly build of 30 December 2026** (commit `b2e8a21`) or a newer one, and
+Minecraft 26.4.1. If a newer nightly gives trouble, the tested build stays available as the
+Docker image `ghcr.io/pumpkin-mc/pumpkin:sha-b2e8a21`.
 
-**Do not use Pumpkin 0.3.1 or a later nightly yet.** The server freezes when a player is sent
-to an island ([Pumpkin issue 5438](https://github.com/Pumpkin-MC/Pumpkin/issues/5438)). A
-[fix](https://github.com/Pumpkin-MC/Pumpkin/pull/5450) is waiting to be merged.
+**Do not use Pumpkin 0.3.1 or a nightly from 26 to 29 December 2026.** The server freezes when a
+player is sent to an island ([Pumpkin issue 5438](https://github.com/Pumpkin-MC/Pumpkin/issues/5438)).
 
 1. [Install Pumpkin](https://pumpkinmc.org), start it once so that it writes
    `pumpkin.toml`, then stop it.

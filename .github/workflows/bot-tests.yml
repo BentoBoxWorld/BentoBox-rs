@@ -20,9 +20,9 @@ env:
   # Pull requests are tested on the server build that the plugin is pinned to, so that a change
   # in Pumpkin does not fail them. The nightly run follows Pumpkin's nightly build.
   PUMPKIN_TAG: ${{ inputs.pumpkin || (github.event_name == 'schedule' && 'nightly' || '') }}
-  # Commit 731287d (2026-12-24), the last nightly before teleport-world began to freeze the
-  # server (Pumpkin issue 5438).
-  PUMPKIN_IMAGE: ghcr.io/pumpkin-mc/pumpkin:sha-731287d@sha256:444876f1156f23b4eca8c5309c778491b42f2169a0a47aae8582a66a4777d9ae
+  # Commit b2e8a21 (2026-12-30). Nightlies from 26 to 29 December froze on teleport-world
+  # (Pumpkin issue 5438).
+  PUMPKIN_IMAGE: ghcr.io/pumpkin-mc/pumpkin:sha-b2e8a21@sha256:28cbd74cda3f2f127b4b24205cb9e95379c48939e19aa138a616621b31553301
 
 jobs:
   bot-tests:
